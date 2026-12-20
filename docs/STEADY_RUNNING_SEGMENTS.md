@@ -198,7 +198,30 @@ Kjør fra `backend` i PowerShell:
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --activity-id 123456789 --reset-checkpoint
 ```
 
-Inkrementell synk er ikke koblet på ennå.
+### Ordinær synkronisering
+
+Automatisk segmentberegning kjøres etter at aktivitetsgrunndata og normaliserte FIT-data er lagret, og etter at ordinære metrikker er forsøkt. Det gjelder både vanlig aktivitetssynk og senere FIT-nedlasting for eksisterende aktiviteter. Beregningen leser Parquet med `allow_raw_materialize=False` og bruker `calculate_and_store_segments` med `force=False`. Samme `source_hash` og parameterhash gjenbruker lagret resultat.
+
+Bare utendørs løp i `RUNNING_TYPE_KEYS` behandles. Tredemølle, sykling, svømming, styrke og andre typer hoppes over. Nye og oppdaterte løp, løp som nettopp har fått FIT-data, og løp som venter på nytt forsøk, tas med. En synk uten nye Garmin-aktiviteter kan fortsatt behandle ventende forsøk. Høyst fem eldre retry-aktiviteter behandles per synk, og nye aktiviteter prioriteres. Ordinær synk starter ikke historisk masseberegning.
+
+Hver aktivitet beregnes i en egen prosess med samme isolasjon og tidsfrist som metrikkberegningen, men med egen resultatstatus. Segmenttiden inngår ikke i metrikkfristen. En segmentfeil ruller ikke tilbake lagrede aktiviteter eller ordinære metrikker, sletter ikke tidligere vellykkede segmenter og stopper ikke resten av synken. Timeout, midlertidig databasefeil, Parquet-lesefeil og uventet beregningsfeil kan forsøkes på nytt, med høyst tre forsøk. `NO_VALID_SEGMENTS` gir ikke retry. `MISSING_FIT_DATA` venter til FIT-data finnes.
+
+Synkresultatet får seksjonen `steady_running_segments` med `activities_checked`, `calculated`, `recalculated`, `cache_hits`, `no_valid_segments`, `missing_fit_data`, `failed`, `timed_out`, `pending_retry`, `approved_segments`, `grade_unknown_segments`, `approved_duration_seconds`, `approved_distance_m` og `elapsed_seconds`. Hvis segmentanalysen er ufullstendig, settes `segment_analysis_incomplete`. Coaching-confidence senkes ikke av isolerte segmentfeil, fordi segmentene ikke inngår i coachingens beslutningsgrunnlag.
+
+Historisk rebuild er fortsatt en egen, eksplisitt jobb. Den og ordinær synk skriver samme lagrede resultat for samme FIT-serie og algoritmeversjon. Rebuild bruker egne sjekkpunkter og lås, og startes ikke av synken.
+
+### Målt inkrementell synk
+
+Ett syntetisk utendørsløp på 20 minutter. Tidene er enkeltmålinger. Prosessoppstart dominerer den samlede ekstratiden.
+
+| Steg | Første beregning | Cachetreff |
+| --- | ---: | ---: |
+| FIT-lesing | 0,013 s | 0,012 s |
+| Hash | 0,003 s | 0,003 s |
+| Segmentberegning | 0,022 s | 0,000 s |
+| Lagring | 0,009 s | 0,000 s |
+| Arbeid i barneprosessen | 0,119 s | 0,084 s |
+| Samlet med prosessisolasjon | 0,968 s | 0,897 s |
 
 ### Målt historisk oppbygging
 

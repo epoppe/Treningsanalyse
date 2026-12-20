@@ -386,6 +386,7 @@ class ActivitySyncService:
                     "from_sync": sync_result.get("metrics_calculated", {}),
                     "from_fit_data": fit_result.get("metrics_calculated", {})
                 },
+                "steady_running_segments": sync_result.get("steady_running_segments") or {},
                 "sync_status": sync_result["sync_status"],
                 "fit_status": fit_result.get("status", "Ukjent"),
                 "hrv_status": hrv_result.get("status", "Ukjent"),
@@ -660,6 +661,29 @@ class ActivitySyncService:
         summary["metrics_calculated"] = metrics
         summary.update(aggregate_confidence(summary, metrics))
 
+    async def _run_steady_segment_batch(self, summary: dict, fresh_ids: list[str]) -> None:
+        """Segmentfeil skal ikke endre metrikk-confidence eller stoppe synken."""
+        from .steady_segment_sync import empty_segment_summary, run_steady_segment_batch
+
+        fit_ids = (summary.get("fit_data_result") or {}).get("activity_ids") or []
+        confidence = summary.get("metrics_confidence")
+        factor = summary.get("confidence_factor")
+        try:
+            summary["steady_running_segments"] = await run_steady_segment_batch(
+                self.db,
+                self.storage,
+                list(fresh_ids) + list(fit_ids),
+            )
+        except Exception:
+            logger.exception("Kunne ikke beregne stabile løpssegmenter etter synk")
+            summary["steady_running_segments"] = empty_segment_summary()
+            summary["steady_running_segments"]["segment_analysis_incomplete"] = True
+            summary["steady_running_segments"]["failed"] = 1
+        if confidence is not None:
+            summary["metrics_confidence"] = confidence
+        if factor is not None:
+            summary["confidence_factor"] = factor
+
     async def sync_activities(
         self,
         start_date: datetime,
@@ -745,6 +769,7 @@ class ActivitySyncService:
         if candidates:
             summary.setdefault("fit_data_result", {}).setdefault("remaining_count", len(candidates))
         await self._run_isolated_metric_batch(summary, merge_pending_metric_ids(self.db, fresh))
+        await self._run_steady_segment_batch(summary, fresh)
         if summary["success"] and summary.get("metrics_confidence") == "reduced":
             summary["status"] = "Fullført med ufullstendige metrikker"
         return summary

@@ -220,6 +220,7 @@ class FitSyncService:
         *,
         metrics_calculator: IsolatedMetricCalculator | None = None,
         defer_snapshots: bool = False,
+        defer_segments: bool = False,
     ) -> tuple[bool, dict | None]:
         owned_calculator = False
         calculator = metrics_calculator
@@ -301,6 +302,23 @@ class FitSyncService:
                     )
                 except Exception as exc:
                     logger.warning("Kunne ikke berike vær for aktivitet %s: %s", activity_id, exc)
+                if not defer_segments:
+                    from .steady_segment_sync import run_steady_segment_batch
+
+                    try:
+                        segment_summary = await run_steady_segment_batch(
+                            self.sync_service.db,
+                            self.sync_service.storage,
+                            [str(activity_id)],
+                        )
+                        metrics_result = dict(metrics_result or {})
+                        metrics_result["steady_running_segments"] = segment_summary
+                    except Exception as exc:
+                        logger.warning(
+                            "Segmentberegning feilet for aktivitet %s etter FIT-lagring: %s",
+                            activity_id,
+                            exc,
+                        )
             return True, metrics_result
         except Exception as exc:
             self.sync_service.db.rollback()
@@ -352,12 +370,24 @@ class FitSyncService:
                 activity_ids = list(dict.fromkeys(int(key) for key in activity_ids))
 
             if not activity_ids:
-                return {"status": "Fullført", "message": "Ingen aktiviteter mangler FIT-data"}
+                from .steady_segment_sync import run_steady_segment_batch
+
+                segment_summary = await run_steady_segment_batch(
+                    self.sync_service.db,
+                    self.sync_service.storage,
+                    [],
+                )
+                return {
+                    "status": "Fullført",
+                    "message": "Ingen aktiviteter mangler FIT-data",
+                    "steady_running_segments": segment_summary,
+                }
 
             success_count = 0
             total_count = len(activity_ids)
             metrics_calculated = {"negative_split": 0, "decoupling": 0, "hrv_available": 0, "skipped": 0}
             calculator = IsolatedMetricCalculator(self.sync_service.db)
+            succeeded_ids = []
 
             try:
                 for i, activity_id in enumerate(activity_ids):
@@ -366,9 +396,11 @@ class FitSyncService:
                         activity_id,
                         metrics_calculator=calculator,
                         defer_snapshots=True,
+                        defer_segments=True,
                     )
                     if ok:
                         success_count += 1
+                        succeeded_ids.append(str(activity_id))
                         self._aggregate_metrics_counts(metrics_calculated, metrics_result)
                     await asyncio.sleep(0.5)
                 snapshot = await calculator.recalculate_snapshots_async() if success_count else None
@@ -379,6 +411,20 @@ class FitSyncService:
                     metrics_calculated["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
             finally:
                 calculator.close()
+
+            from .steady_segment_sync import empty_segment_summary, run_steady_segment_batch
+
+            try:
+                segment_summary = await run_steady_segment_batch(
+                    self.sync_service.db,
+                    self.sync_service.storage,
+                    succeeded_ids,
+                )
+            except Exception:
+                logger.exception("Segmentberegning feilet etter FIT-nedlasting")
+                segment_summary = empty_segment_summary()
+                segment_summary["segment_analysis_incomplete"] = True
+                segment_summary["failed"] = 1
 
             message = f"Lastet ned FIT-data for {success_count} av {total_count} aktiviteter"
             logger.info(message)
@@ -395,6 +441,7 @@ class FitSyncService:
                 "success_count": success_count,
                 "total_count": total_count,
                 "metrics_calculated": metrics_calculated,
+                "steady_running_segments": segment_summary,
             }
         except Exception as exc:
             logger.error(f"Feil under FIT-data nedlasting: {exc}")

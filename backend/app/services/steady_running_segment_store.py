@@ -404,6 +404,7 @@ def calculate_and_store_segments(
     force: bool = False,
     source_hash: Optional[str] = None,
     params_hash: Optional[str] = None,
+    timings: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Beregn ved behov og lagre segmenter for én aktivitet."""
     activity_key = str(activity_id)
@@ -416,6 +417,7 @@ def calculate_and_store_segments(
             force=force,
             source_hash=source_hash,
             params_hash=params_hash,
+            timings=timings,
         )
 
 
@@ -428,10 +430,16 @@ def _calculate_and_store_locked(
     force: bool,
     source_hash: Optional[str] = None,
     params_hash: Optional[str] = None,
+    timings: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
+    import time
+
     started_at = _utcnow()
+    hash_started = time.perf_counter()
     params_hash = params_hash or parameter_hash()
     source_hash = source_hash or compute_steady_running_source_hash(fit_series, activity_type_key)
+    if timings is not None:
+        timings["hash_seconds"] = timings.get("hash_seconds", 0.0) + (time.perf_counter() - hash_started)
     state = db.get(SteadyRunningSegmentState, activity_id)
 
     if not force and state is not None and _hashes_match(state, source_hash, params_hash):
@@ -488,6 +496,7 @@ def _calculate_and_store_locked(
             )
             return _result(OUTCOME_FAILED, db, activity_id)
 
+    calc_started = time.perf_counter()
     try:
         computed = identify_steady_running_segments(
             activity_id,
@@ -505,6 +514,8 @@ def _calculate_and_store_locked(
             attempted_at=_utcnow(),
         )
         return _result(OUTCOME_FAILED, db, activity_id)
+    if timings is not None:
+        timings["calculation_seconds"] = time.perf_counter() - calc_started
 
     approved = list(computed.get("segments") or [])
     status = STATUS_CALCULATED if approved else STATUS_NO_VALID_SEGMENTS
@@ -516,8 +527,9 @@ def _calculate_and_store_locked(
     else:
         outcome = OUTCOME_CALCULATED
 
+    store_started = time.perf_counter()
     try:
-        return _persist_calculation(
+        stored = _persist_calculation(
             db,
             activity_id,
             computed,
@@ -528,6 +540,9 @@ def _calculate_and_store_locked(
             outcome=outcome,
             force=force,
         )
+        if timings is not None:
+            timings["storage_seconds"] = time.perf_counter() - store_started
+        return stored
     except Exception as exc:
         db.rollback()
         logger.warning("Lagring av løpssegmenter feilet for %s: %s", activity_id, exc)
