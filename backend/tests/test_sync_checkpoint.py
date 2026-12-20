@@ -94,6 +94,16 @@ class SyncCheckpointTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_can_rollback_checkpoint_and_sync_state_together(self):
+        with self.Session() as db:
+            run = create_sync_run(db, job_type="activities_sync")
+            advance_activities_sync_state(db, date(2026, 1, 5), commit=False)
+            update_sync_run_checkpoint(db, run.id, {"complete": True}, commit=False)
+            db.flush()
+            db.rollback()
+            self.assertIsNone(run.checkpoint)
+            self.assertIsNone(db.query(SyncState).filter_by(key="activities").first())
+
 
 if __name__ == "__main__":
     unittest.main()

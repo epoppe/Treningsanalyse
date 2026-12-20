@@ -125,8 +125,9 @@ def update_sync_run_checkpoint(
     inserted: Optional[int] = None,
     updated: Optional[int] = None,
     skipped: Optional[int] = None,
+    commit: bool = True,
 ) -> Optional[SyncRun]:
-    """Lagre checkpoint midt i en kjøring (restartbar synk)."""
+    """Ved commit=False inngår sjekkpunktet i samme transaksjon som aktiviteten."""
     run = db.query(SyncRun).filter_by(id=run_id).first()
     if run is None:
         return None
@@ -137,16 +138,19 @@ def update_sync_run_checkpoint(
         run.updated = updated
     if skipped is not None:
         run.skipped = skipped
-    db.commit()
-    db.refresh(run)
+    if commit:
+        db.commit()
+        db.refresh(run)
     return run
 
 
 def advance_activities_sync_state(
     db: Session,
     last_synced_date: date,
+    *,
+    commit: bool = True,
 ) -> SyncState:
-    """Flytt SyncState for aktiviteter frem — gjør synk restartbar etter batch-commit."""
+    """Flytt SyncState frem etter bekreftet intervall, aldri per delbatch."""
     act_state = db.query(SyncState).filter_by(key="activities").first()
     if not act_state:
         act_state = SyncState(key="activities")
@@ -154,7 +158,8 @@ def advance_activities_sync_state(
     if act_state.last_synced_date is None or last_synced_date > act_state.last_synced_date:
         act_state.last_synced_date = last_synced_date
     act_state.last_synced_at = _utcnow()
-    db.commit()
+    if commit:
+        db.commit()
     return act_state
 
 
