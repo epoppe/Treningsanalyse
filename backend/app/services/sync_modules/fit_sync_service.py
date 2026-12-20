@@ -9,20 +9,20 @@ import zipfile
 import io
 import xml.etree.ElementTree as ET
 
-import polars as pl
 from dateutil import parser as date_parser
 from fitparse import FitFile
-from sqlalchemy import and_
-from sqlalchemy.orm import joinedload
+from sqlalchemy import case, func
 
-from ...database.models.activity import Activity
+from ...database.models.activity import Activity, ActivityType
 from ...services.route_analysis_service import RouteAnalysisService
 from ...services.activity_data_validation import (
     max_hr_from_fit_records,
     validate_and_repair_activity,
 )
-from ...utils.activity_filters import should_download_fit
-from ...config import data_path
+from ...utils.activity_filters import is_indoor_type_key
+from ..activity_time import activity_local_date
+from ..phase_timing import measure_phase
+from ..training_stress_service import activity_date_bounds
 from .metric_isolation import DERIVED_METRICS_INCOMPLETE_FACTOR, IsolatedMetricCalculator
 
 logger = logging.getLogger(__name__)
@@ -251,22 +251,25 @@ class FitSyncService:
         calculator = metrics_calculator
         try:
             logger.info(f"Laster ned FIT-data for aktivitet {activity_id}...")
-            fit_data = await self.sync_service.garmin_client.get_activity_details(activity_id)
+            with measure_phase("fit_download"):
+                fit_data = await self.sync_service.garmin_client.get_activity_details(activity_id)
             if not fit_data:
                 logger.warning(f"Ingen FIT-data tilgjengelig for aktivitet {activity_id}")
                 return False, None
 
-            details_json = self.parse_fit_data(fit_data)
+            with measure_phase("fit_parse"):
+                details_json = await asyncio.to_thread(self.parse_fit_data, fit_data)
             if not details_json or "records" not in details_json:
                 logger.warning(f"Kunne ikke parse FIT-data for aktivitet {activity_id}")
                 return False, None
 
-            parquet_records = self._to_parquet_records(activity_id, details_json)
+            parquet_records = await asyncio.to_thread(self._to_parquet_records, activity_id, details_json)
             if not parquet_records:
                 logger.warning(f"Ingen gyldige FIT-records funnet for aktivitet {activity_id}")
                 return False, None
 
-            self.sync_service.storage.save_activity_details(
+            await asyncio.to_thread(
+                self.sync_service.storage.save_activity_details,
                 parquet_records,
                 replace_activity_ids=[activity_id],
             )
@@ -292,12 +295,13 @@ class FitSyncService:
                 if calculator is None:
                     calculator = IsolatedMetricCalculator(self.sync_service.db)
                     owned_calculator = True
-                metrics_result = calculator.calculate(str(activity_id))
+                metrics_result = await calculator.calculate_async(str(activity_id))
                 if owned_calculator and not defer_snapshots:
-                    snapshot = calculator.recalculate_snapshots()
+                    snapshot = await calculator.recalculate_snapshots_async()
                     if not snapshot.get("ok"):
                         metrics_result = dict(metrics_result or {})
-                        metrics_result["snapshot_timed_out"] = True
+                        metrics_result["snapshot_timed_out"] = bool(snapshot.get("timed_out"))
+                        metrics_result["snapshot_failed"] = True
                 logger.info(
                     "Metrics-beregning for aktivitet %s: Negative split=%s, Decoupling=%s",
                     activity_id,
@@ -325,6 +329,7 @@ class FitSyncService:
                     logger.warning("Kunne ikke berike vær for aktivitet %s: %s", activity_id, exc)
             return True, metrics_result
         except Exception as exc:
+            self.sync_service.db.rollback()
             logger.error(f"Feil ved nedlasting av FIT-data for aktivitet {activity_id}: {exc}")
             return False, None
         finally:
@@ -332,17 +337,35 @@ class FitSyncService:
                 calculator.close()
 
     def get_existing_fit_ids(self) -> set[int]:
-        try:
-            path = data_path("activity_details.parquet")
-            ids = (
-                pl.scan_parquet(str(path))
-                .select("activity_id")
-                .unique()
-                .collect()["activity_id"]
-            )
-            return set(ids.to_list())
-        except Exception:
-            return set()
+        return {int(key) for key in self.sync_service.storage.existing_fit_ids() if key.isdecimal()}
+
+    async def _missing_fit_ids(self, start=None, end=None, limit=None) -> list[int]:
+        # activity_id er tekst i SQLite og heltall i Parquet. Ikke hent eller
+        # deserialiser de store JSON-feltene bare for å teste om de har rader.
+        existing = await asyncio.to_thread(self.get_existing_fit_ids)
+        records = case(
+            (func.json_valid(Activity.detailed_metrics) == 1,
+             func.json_array_length(Activity.detailed_metrics, "$.records")),
+            else_=0,
+        )
+        query = self.sync_service.db.query(
+            Activity.activity_id, Activity.start_time, Activity.local_start_date,
+            ActivityType.type_key, records.label("records"),
+        ).outerjoin(ActivityType, ActivityType.id == Activity.activity_type_id)
+        if start is not None:
+            query = query.filter(activity_date_bounds(start.date(), end.date()))
+        missing = []
+        for row in query.order_by(Activity.start_time.desc()).yield_per(200):
+            if is_indoor_type_key(row.type_key) or not row.activity_id.isdecimal():
+                continue
+            if start is not None and not start.date() <= activity_local_date(row) <= end.date():
+                continue
+            key = int(row.activity_id)
+            if key not in existing or not row.records:
+                missing.append(key)
+                if limit and len(missing) >= limit:
+                    break
+        return missing
 
     async def download_fit_data_for_activities(self, activity_ids: list | None = None, limit: int | None = None):
         if not await self.sync_service.garmin_client.initialize():
@@ -350,36 +373,9 @@ class FitSyncService:
             return {"status": "Feil", "message": "Kunne ikke initialisere Garmin-klient"}
         try:
             if activity_ids is None:
-                existing_fit_activity_ids = self.get_existing_fit_ids()
-                query = (
-                    self.sync_service.db.query(Activity)
-                    .options(joinedload(Activity.activity_type))
-                    .order_by(Activity.activity_id.desc())
-                )
-                if limit:
-                    query = query.limit(limit * 3)
-                all_activities = query.all()
-                activity_ids = []
-                skipped_indoor = 0
-                for activity in all_activities:
-                    if not should_download_fit(activity):
-                        skipped_indoor += 1
-                        continue
-                    has_parquet_data = activity.activity_id in existing_fit_activity_ids
-                    has_db_details = (
-                        activity.detailed_metrics is not None
-                        and activity.detailed_metrics != {}
-                        and "records" in str(activity.detailed_metrics)
-                    )
-                    if not (has_parquet_data and has_db_details):
-                        activity_ids.append(activity.activity_id)
-                        if limit and len(activity_ids) >= limit:
-                            break
-                logger.info(
-                    f"Fant {len(activity_ids)} aktiviteter som mangler FIT-data "
-                    f"(hoppet over {skipped_indoor} innendørs)"
-                )
-                logger.info(f"Første 10 aktiviteter som mangler data: {activity_ids[:10]}")
+                activity_ids = await self._missing_fit_ids(limit=limit)
+            else:
+                activity_ids = list(dict.fromkeys(int(key) for key in activity_ids))
 
             if not activity_ids:
                 return {"status": "Fullført", "message": "Ingen aktiviteter mangler FIT-data"}
@@ -401,9 +397,10 @@ class FitSyncService:
                         success_count += 1
                         self._aggregate_metrics_counts(metrics_calculated, metrics_result)
                     await asyncio.sleep(0.5)
-                snapshot = calculator.recalculate_snapshots()
-                if not snapshot.get("ok"):
-                    metrics_calculated["snapshot_timed_out"] = True
+                snapshot = await calculator.recalculate_snapshots_async() if success_count else None
+                if snapshot and not snapshot.get("ok"):
+                    metrics_calculated["snapshot_failed"] = True
+                    metrics_calculated["snapshot_timed_out"] = bool(snapshot.get("timed_out"))
                     metrics_calculated["metrics_confidence"] = "reduced"
                     metrics_calculated["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
             finally:
@@ -420,6 +417,7 @@ class FitSyncService:
             return {
                 "status": "Fullført",
                 "message": message,
+                "failed_count": total_count - success_count,
                 "success_count": success_count,
                 "total_count": total_count,
                 "metrics_calculated": metrics_calculated,
@@ -429,92 +427,11 @@ class FitSyncService:
             return {"status": "Feil", "message": str(exc)}
 
     async def download_fit_data_for_period(self, start_date: datetime, end_date: datetime):
-        if not await self.sync_service.garmin_client.initialize():
-            logger.error("Kunne ikke initialisere Garmin-klient for FIT-nedlasting.")
-            return {"status": "Feil", "message": "Kunne ikke initialisere Garmin-klient"}
         try:
-            existing_fit_activity_ids = self.get_existing_fit_ids()
-            activities_in_period = (
-                self.sync_service.db.query(Activity)
-                .options(joinedload(Activity.activity_type))
-                .filter(and_(Activity.start_time >= start_date, Activity.start_time <= end_date))
-                .order_by(Activity.start_time.desc())
-                .all()
-            )
-            logger.info(
-                f"Fant {len(activities_in_period)} aktiviteter i perioden {start_date.date()} til {end_date.date()}"
-            )
-            missing_fit_activities = []
-            skipped_indoor = 0
-            for activity in activities_in_period:
-                if not should_download_fit(activity):
-                    skipped_indoor += 1
-                    continue
-                has_parquet_data = activity.activity_id in existing_fit_activity_ids
-                has_db_details = (
-                    activity.detailed_metrics is not None
-                    and activity.detailed_metrics != {}
-                    and "records" in str(activity.detailed_metrics)
-                )
-                if not (has_parquet_data and has_db_details):
-                    missing_fit_activities.append(activity)
-
-            logger.info(
-                f"Av disse mangler {len(missing_fit_activities)} aktiviteter FIT-data "
-                f"(hoppet over {skipped_indoor} innendørs)"
-            )
-            if not missing_fit_activities:
-                return {"status": "Fullført", "message": "Alle aktiviteter i perioden har allerede FIT-data"}
-
-            success_count = 0
-            total_count = len(missing_fit_activities)
-            metrics_calculated = {"negative_split": 0, "decoupling": 0, "hrv_available": 0, "skipped": 0}
-            calculator = IsolatedMetricCalculator(self.sync_service.db)
-            try:
-                for i, activity in enumerate(missing_fit_activities):
-                    logger.debug(
-                        "Prosesserer aktivitet %s (%s/%s) %s",
-                        activity.activity_id,
-                        i + 1,
-                        total_count,
-                        activity.start_time.strftime("%Y-%m-%d"),
-                    )
-                    ok, metrics_result = await self.download_and_store_fit_file(
-                        activity.activity_id,
-                        metrics_calculator=calculator,
-                        defer_snapshots=True,
-                    )
-                    if ok:
-                        success_count += 1
-                        self._aggregate_metrics_counts(metrics_calculated, metrics_result)
-                    await asyncio.sleep(1)
-                snapshot = calculator.recalculate_snapshots()
-                if not snapshot.get("ok"):
-                    metrics_calculated["snapshot_timed_out"] = True
-                    metrics_calculated["metrics_confidence"] = "reduced"
-                    metrics_calculated["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
-            finally:
-                calculator.close()
-
-            message = (
-                f"Lastet ned FIT-data for {success_count} av {total_count} aktiviteter i perioden "
-                f"{start_date.date()} til {end_date.date()}"
-            )
-            logger.info(message)
-            logger.info(
-                "FIT-metrics beregnet: negative_split=%s, decoupling=%s, hrv=%s",
-                metrics_calculated["negative_split"],
-                metrics_calculated["decoupling"],
-                metrics_calculated["hrv_available"],
-            )
-            return {
-                "status": "Fullført",
-                "message": message,
-                "success_count": success_count,
-                "total_count": total_count,
-                "period": f"{start_date.date()} til {end_date.date()}",
-                "metrics_calculated": metrics_calculated,
-            }
-        except Exception as exc:
-            logger.error(f"Feil under FIT-data nedlasting for periode: {exc}")
-            return {"status": "Feil", "message": str(exc)}
+            ids = await self._missing_fit_ids(start_date, end_date)
+            result = await self.download_fit_data_for_activities(ids)
+            result["period"] = f"{start_date.date()} til {end_date.date()}"
+            return result
+        except Exception:
+            logger.exception("Kunne ikke kontrollere FIT-data i perioden")
+            return {"status": "Feil", "message": "Kunne ikke kontrollere lagrede FIT-data."}

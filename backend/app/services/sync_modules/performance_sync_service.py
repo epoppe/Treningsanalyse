@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 import asyncio
 import logging
+from sqlalchemy.orm import joinedload, defer
 
 from ...database.models.activity import Activity, GarminPerformanceMetric
 from ...database.models.sync_state import SyncState
@@ -19,6 +20,8 @@ from ..activity_data_validation import (
 )
 from ..body_battery_service import BodyBatteryService
 from ...utils.activity_filters import is_running_activity
+from ..activity_time import activity_local_date
+from ..training_stress_service import activity_date_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +65,8 @@ class PerformanceSyncService:
             "min_available_stamina": "min_available_stamina",
             "recovery_time": "recovery_time",
             "activity_body_battery_delta": "activity_body_battery_delta",
-            "training_load": "epoc",
+            "training_load": "garmin_training_load",
+            "epoc": "epoc",
             "aerobic_training_effect": "total_training_effect",
             "anaerobic_training_effect": "total_anaerobic_training_effect",
             "training_effect_label": "training_effect_label",
@@ -144,10 +148,17 @@ class PerformanceSyncService:
         updated_count = 0
         skipped_count = 0
         failed_count = 0
+        complete = True
+        stored = {
+            row.date.date(): row for row in self.db.query(GarminPerformanceMetric).filter(
+                GarminPerformanceMetric.date >= datetime.combine(current_day, datetime.min.time()),
+                GarminPerformanceMetric.date <= datetime.combine(end_day, datetime.max.time()),
+            )
+        }
 
         while current_day <= end_day:
             row_date = datetime.combine(current_day, datetime.min.time(), tzinfo=timezone.utc)
-            existing = self.db.query(GarminPerformanceMetric).filter_by(date=row_date).first()
+            existing = stored.get(current_day)
             is_recent = current_day >= recent_cutoff
             if existing and not (force_refresh_recent and is_recent):
                 skipped_count += 1
@@ -157,6 +168,7 @@ class PerformanceSyncService:
             try:
                 data = await self.garmin_client.get_daily_garmin_performance_metrics(current_day)
                 if not data:
+                    complete = False
                     skipped_count += 1
                     current_day += timedelta(days=1)
                     continue
@@ -184,10 +196,22 @@ class PerformanceSyncService:
                     "hill_strength_score", "raw_maxmet", "raw_training_load_balance",
                     "raw_training_status", "raw_endurance_score", "raw_hill_score",
                 ]
+                if data.get("_incomplete"):
+                    complete = False
+                    failed_count += 1
+                changed = False
                 for field in fields:
-                    setattr(row, field, data.get(field))
-                row.calculated_at = datetime.now(timezone.utc)
-                updated_count += 1
+                    # Delvis Garmin-svar skal aldri nullstille tidligere målinger.
+                    if data.get(field) is not None and getattr(row, field) != data[field]:
+                        setattr(row, field, data[field])
+                        changed = True
+                if changed:
+                    row.calculated_at = datetime.now(timezone.utc)
+                    updated_count += 1
+                else:
+                    if existing is None:
+                        self.db.expunge(row)
+                    skipped_count += 1
             except Exception as e:
                 logger.warning(f"Kunne ikke synkronisere Garmin performance metrics for {current_day}: {e}")
                 failed_count += 1
@@ -211,13 +235,13 @@ class PerformanceSyncService:
         except Exception as e:
             logger.warning(f"Kunne ikke backfille vo2_max_precise etter performance-synk: {e}")
 
-        if updated_count > 0:
+        if complete and not failed_count and (updated_count or skipped_count):
             try:
                 state = self.db.query(SyncState).filter_by(key="garmin_performance_metrics").first()
                 if not state:
                     state = SyncState(key="garmin_performance_metrics")
                     self.db.add(state)
-                state.last_synced_date = end_day
+                state.last_synced_date = max(state.last_synced_date or end_day, end_day)
                 state.last_synced_at = datetime.now(timezone.utc)
                 self.db.commit()
             except Exception as e:
@@ -268,14 +292,16 @@ class PerformanceSyncService:
             
             # Finn alltid siste aktivitet (globalt) og tving oppdatering for den,
             # uavhengig av valgt periode. Dette sikrer komplette verdier på nyeste økt.
-            latest_activity = self.db.query(Activity).order_by(Activity.start_time.desc()).first()
+            latest_activity = self.db.query(Activity.activity_id).order_by(Activity.start_time.desc()).first()
             latest_activity_id = str(latest_activity.activity_id) if latest_activity else None
 
             # Hent aktiviteter fra databasen i den gitte perioden
-            activities = self.db.query(Activity).filter(
-                Activity.start_time >= effective_start,
-                Activity.start_time <= end_date
-            ).order_by(Activity.start_time.desc()).all()
+            activities = [
+                act for act in self.db.query(Activity).options(
+                    joinedload(Activity.activity_type), defer(Activity.detailed_metrics)
+                ).filter(activity_date_bounds(effective_start.date(), end_date.date())).order_by(Activity.start_time.desc())
+                if effective_start.date() <= activity_local_date(act) <= end_date.date()
+            ]
             
             logger.info(f"Fant {len(activities)} aktiviteter i perioden {start_date.date()} til {end_date.date()}")
             
@@ -349,10 +375,13 @@ class PerformanceSyncService:
 
                 try:
                     summary_metrics = await self.garmin_client.get_activity_summary_metrics(activity_id)
-                    if summary_metrics:
-                        self._apply_activity_summary_metrics(activity, summary_metrics)
-                    await bb_service.enrich_activity_body_battery_from_wellness(activity)
-                    updated_count += 1
+                    if not summary_metrics:
+                        failed_count += 1
+                    changed = bool(summary_metrics and self._apply_activity_summary_metrics(activity, summary_metrics))
+                    if await bb_service.enrich_activity_body_battery_from_wellness(activity) or changed:
+                        updated_count += 1
+                    elif summary_metrics:
+                        skipped_count += 1
                 except Exception as e:
                     logger.warning(
                         "Feil ved henting av Training Effect for aktivitet %s: %s",
@@ -366,12 +395,12 @@ class PerformanceSyncService:
 
             # Oppdater SyncState for training_effect
             try:
-                if updated_count > 0:
+                if activities and not failed_count:
                     te_state = self.db.query(SyncState).filter_by(key="training_effect").first()
                     if not te_state:
                         te_state = SyncState(key="training_effect")
                         self.db.add(te_state)
-                    te_state.last_synced_date = end_date.date()
+                    te_state.last_synced_date = max(te_state.last_synced_date or end_date.date(), end_date.date())
                     te_state.last_synced_at = datetime.now(timezone.utc)
                     self.db.commit()
             except Exception as e:

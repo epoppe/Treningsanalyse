@@ -986,6 +986,8 @@ class GarminClient:
         else:
             date_str = str(target_date)
 
+        failed_sources: list[str] = []
+
         async def _fetch(name: str, endpoint: str, params: Optional[Dict[str, Any]] = None):
             try:
                 data = await self._connect_api(endpoint, params=params)
@@ -997,6 +999,7 @@ class GarminClient:
                 return name, None
             except Exception as exc:
                 logger.warning(f"Kunne ikke hente {endpoint} for {date_str}: {exc}")
+                failed_sources.append(name)
                 return name, None
 
         results = await asyncio.gather(
@@ -1007,7 +1010,7 @@ class GarminClient:
             _fetch("hill_score", "/metrics-service/metrics/hillscore", {"calendarDate": date_str}),
         )
         data = {name: value for name, value in results}
-        return self._extract_daily_garmin_performance_metrics(
+        metrics = self._extract_daily_garmin_performance_metrics(
             date_str,
             data.get("maxmet"),
             data.get("load_balance"),
@@ -1015,6 +1018,9 @@ class GarminClient:
             data.get("endurance_score"),
             data.get("hill_score"),
         )
+        if failed_sources:
+            metrics["_incomplete"] = failed_sources
+        return metrics
 
     async def get_training_status(self) -> Optional[Dict[str, Any]]:
         """Henter treningstatus fra Garmin Connect."""
