@@ -5,6 +5,7 @@ const WINDOWS = [7, 28, 90] as const;
 const ORIGIN = { measured: "Målt", imported: "Importert", estimated: "Estimert", calculated: "Beregnet" };
 const STATUS: Record<string, string> = {
   failed: "Lesing feilet", missing: "Mangler", stale: "Foreldet", aging: "Eldre", incomplete: "Ufullstendig",
+  not_applicable: "Ingen aktuelle økter",
 };
 
 const calendar = new Intl.DateTimeFormat("nb-NO", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -75,12 +76,25 @@ export function DataQualityCard({ overview }: { overview: DataQualityOverview })
               {derived.snapshot_incomplete ? " Samlede prestasjonstall ble ikke oppdatert." : ""}
             </p>
           ) : null}
-          {retry.pending || retry.quarantined ? (
+          {retry.pending || retry.quarantined || retry.missing_data ? (
             <p className="mt-1 text-xs">
               Alle perioder: {retry.pending} venter på nytt forsøk ved synk
               {retry.next_retry_at ? ` (tidligst ${clock.format(new Date(retry.next_retry_at))}, Oslo)` : ""}.
               {retry.quarantined ? ` ${retry.quarantined} krever manuelt nytt forsøk.` : ""}
+              {retry.missing_data ? ` ${retry.missing_data} venter på grunndata.` : ""}
             </p>
+          ) : null}
+          {retry.snapshot_status === "pending" ? (
+            <p className="text-xs">
+              Ny beregning av prestasjonstall venter
+              {retry.snapshot_next_retry_at ? ` (tidligst ${clock.format(new Date(retry.snapshot_next_retry_at))}, Oslo)` : ""}.
+            </p>
+          ) : null}
+          {retry.snapshot_status === "failed" ? (
+            <p className="text-xs text-amber-800">Beregning av prestasjonstall feilet. Prøv igjen manuelt.</p>
+          ) : null}
+          {retry.snapshot_status === "missing_data" ? (
+            <p className="text-xs">Beregning av prestasjonstall venter på grunndata.</p>
           ) : null}
         </div>
         <div>

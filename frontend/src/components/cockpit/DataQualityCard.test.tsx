@@ -22,7 +22,10 @@ const overview: DataQualityOverview = {
     },
   ],
   calculations: [],
-  retry: { pending: 0, quarantined: 0, next_retry_at: null },
+  retry: {
+    pending: 0, quarantined: 0, missing_data: 0, next_retry_at: null,
+    snapshot_status: null, snapshot_next_retry_at: null,
+  },
   latest_sync: null,
   derived: { status: "fresh", skipped_count: 0, timed_out_count: 0, snapshot_incomplete: false },
 };
@@ -71,7 +74,10 @@ describe("Datakvalitet", () => {
       },
       activity: { ...overview.activity, count: 2, active_days: 1, unverified_dates: [], with_load: 1 },
       derived: { status: "incomplete", skipped_count: 2, timed_out_count: 1, snapshot_incomplete: true },
-      retry: { pending: 3, quarantined: 1, next_retry_at: "2026-08-28T18:15:00+00:00" },
+      retry: {
+        ...overview.retry, pending: 3, quarantined: 1, missing_data: 2,
+        next_retry_at: "2026-08-28T18:15:00+00:00", snapshot_status: "failed",
+      },
       calculations: [{
         key: "critical_speed", label: "Kritisk fart", status: "stale", origin: "estimated",
         age_days: 65, last_success_at: "2026-06-24T15:00:00Z",
@@ -82,6 +88,8 @@ describe("Datakvalitet", () => {
     expect(screen.getByText(/2 \(herav 1 med tidsavbrudd\).*ikke oppdatert/)).toBeVisible();
     expect(screen.getByText(/Av 2 økter.*1 belastning/)).toBeVisible();
     expect(screen.getByText(/3 venter på nytt forsøk.*20:15.*1 krever manuelt/)).toBeVisible();
+    expect(screen.getByText(/2 venter på grunndata/)).toBeVisible();
+    expect(screen.getByText(/prestasjonstall feilet/)).toBeVisible();
     fireEvent.click(screen.getByText(/Siste vellykkede beregning/));
     expect(screen.getByText(/Kritisk fart/)).toBeVisible();
     expect(screen.getByText(/· Foreldet$/)).toBeVisible();

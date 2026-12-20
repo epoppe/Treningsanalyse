@@ -159,10 +159,12 @@ class DashboardDataQualityTests(unittest.TestCase):
         self.db.add(SyncState(key="activity_derived_metrics", meta={"retry_by_activity_id": {
             "1": {"next_retry_at": "2026-08-28T18:15:00+00:00", "last_error": "privat"},
             "2": {"quarantined": True, "last_error": "privat"},
-        }}))
+            "3": {"status": "missing_data"},
+        }, "snapshot_retry": {"status": "failed", "last_error": "privat"}}))
         self.db.commit()
         result = dashboard_data_quality(self.db, self.day)
         self.assertEqual(result["retry"], {
             "pending": 1, "quarantined": 1, "next_retry_at": "2026-08-28T18:15:00+00:00",
+            "missing_data": 1, "snapshot_status": "failed", "snapshot_next_retry_at": None,
         })
         self.assertNotIn("privat", str(result))

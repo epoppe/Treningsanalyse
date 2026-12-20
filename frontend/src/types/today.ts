@@ -95,7 +95,14 @@ export interface DataQualityOverview {
     coverage: Record<7 | 28 | 90, { present: number | null; expected: number }>;
   }>;
   calculations: QualitySource[];
-  retry: { pending: number; quarantined: number; next_retry_at: string | null };
+  retry: {
+    pending: number;
+    quarantined: number;
+    missing_data: number;
+    next_retry_at: string | null;
+    snapshot_status: string | null;
+    snapshot_next_retry_at: string | null;
+  };
   latest_sync: {
     job_type: string;
     status: string;

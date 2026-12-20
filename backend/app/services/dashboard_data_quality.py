@@ -102,12 +102,18 @@ def _retry_status(db: Session) -> dict:
     meta = db.query(SyncState.meta).filter(SyncState.key == STATE_KEY).scalar() or {}
     retries = meta.get("retry_by_activity_id") or {}
     ids = set(meta.get("skipped_activity_ids") or []) | retries.keys()
-    pending = [retries.get(key, {}) for key in ids if not retries.get(key, {}).get("quarantined")]
+    rows = [retries.get(key, {}) for key in ids]
+    missing = [r for r in rows if r.get("status") == "missing_data"]
+    pending = [r for r in rows if r.get("status") != "missing_data" and not r.get("quarantined")]
+    snapshot = meta.get("snapshot_retry") or {}
     next_attempt = min((r["next_retry_at"] for r in pending if r.get("next_retry_at")), default=None)
     return {
         "pending": len(pending),
-        "quarantined": len(ids) - len(pending),
+        "quarantined": len(rows) - len(pending) - len(missing),
+        "missing_data": len(missing),
         "next_retry_at": next_attempt,
+        "snapshot_status": snapshot.get("status"),
+        "snapshot_next_retry_at": snapshot.get("next_retry_at"),
     }
 
 
@@ -119,11 +125,13 @@ def _calculations(db: Session, day: date) -> list[dict]:
         .filter(MetricProvenance.entity_type == "activity", MetricProvenance.metric_key.in_(METRICS))
         .group_by(MetricProvenance.metric_key)
     )
-    for key, last_ok, last_attempt in metrics:
+    by_key = {key: (last_ok, last_attempt) for key, last_ok, last_attempt in metrics}
+    for key, label in METRICS.items():
+        last_ok, last_attempt = by_key.get(key, (None, None))
         rows.append({
-            "key": key, "label": METRICS[key], "last_success_at": _iso(last_ok),
+            "key": key, "label": label, "last_success_at": _iso(last_ok),
             "origin": "estimated" if key == "average_power" else "calculated",
-            "status": "incomplete" if last_attempt != last_ok else "ok",
+            "status": "unknown" if not last_attempt else "incomplete" if last_attempt != last_ok else "ok",
         })
     snapshots = {row.metric_key: row for row in db.query(AnalyticsSnapshot).filter(
         AnalyticsSnapshot.metric_key.in_(("critical_speed", "duration_curve"))
@@ -131,7 +139,7 @@ def _calculations(db: Session, day: date) -> list[dict]:
     for key, label in (("critical_speed", "Kritisk fart"), ("duration_curve", "Varighetskurve")):
         snapshot = snapshots.get(key)
         stamp = snapshot.calculated_at if snapshot else None
-        available = stamp and snapshot.payload and snapshot.data_quality_score != 0
+        available = stamp and stamp.date() <= day and snapshot.payload and snapshot.data_quality_score != 0
         age = FreshnessPolicy.assess(key, as_of=day, observed_on=stamp.date() if available else None)
         rows.append({
             "key": key, "label": label, "last_success_at": _iso(stamp) if available else None,
@@ -172,7 +180,7 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
         sources.append({
             "key": key, "label": label, "origin": origin, "coverage": coverage,
             "age_days": (day - latest).days if latest else None,
-            "status": "failed" if failed else "ok" if latest else "missing",
+            "status": "failed" if failed else "not_applicable" if expected == [] else "ok" if latest else "missing",
             "last_success_at": _iso(times.get(key)),
         })
 
@@ -222,6 +230,6 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
             "status": derived["status"],
             "skipped_count": len(derived["skipped_activity_ids"]),
             "timed_out_count": len(derived["timed_out_activity_ids"]),
-            "snapshot_incomplete": derived["snapshot_timed_out"],
+            "snapshot_incomplete": bool(derived.get("snapshot_failed") or derived["snapshot_timed_out"]),
         },
     }
