@@ -483,6 +483,23 @@ class ValidateSteadyRunningSegmentsScriptTests(unittest.TestCase):
         self.assertEqual(statuses["103"], "INVALID_TIMESERIES")
         self.assertEqual(report["consistency_errors"], [])
 
+    def test_reference_time_excludes_later_activities(self):
+        self.write_database(
+            [
+                ("101", datetime(2026, 12, 1, 8, 0, 0)),
+                ("202", datetime(2027, 1, 15, 8, 0, 0)),
+            ]
+        )
+        frame = series(40 * 60)
+        frame.insert(0, "activity_id", 101)
+        later = series(40 * 60)
+        later.insert(0, "activity_id", 202)
+        self.write_parquet([frame, later])
+        code, report = self.run_validation("--limit", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(report["examined_activities"], 1)
+        self.assertEqual(report["activities"][0]["activity_id"], "101")
+
     def test_empty_period_and_protected_output_paths(self):
         self.write_database([("101", datetime(2026, 1, 1, 8, 0, 0))])
         frame = series(40 * 60)
