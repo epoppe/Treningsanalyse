@@ -98,14 +98,23 @@ function yDomain(values: number[]) {
   return [Math.floor(mid - span / 2), Math.ceil(mid + span / 2)] as [number, number];
 }
 
+function formatSigned(value: number) {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${formatNumber(rounded)}`;
+  if (rounded < 0) return `−${formatNumber(Math.abs(rounded))}`;
+  return "0";
+}
+
 export function SegmentHrHistoryTooltip({
   active,
   label,
   series,
+  showAdjustment = false,
 }: {
   active?: boolean;
   label?: string;
   series: SegmentHrHistorySeries[];
+  showAdjustment?: boolean;
 }) {
   if (!active || !label) return null;
   const rows = series
@@ -125,7 +134,34 @@ export function SegmentHrHistoryTooltip({
             {formatNumber(item.target_speed_kmh)} km/t
             {item.pace_min_per_km ? ` (${item.pace_min_per_km} min/km)` : ""}
           </p>
-          {point?.median_hr != null && <p>Medianpuls: {formatNumber(Math.round(point.median_hr))} bpm</p>}
+          {point?.median_hr != null && <p>{showAdjustment ? "Observert puls" : "Medianpuls"}: {formatNumber(Math.round(point.median_hr))} bpm</p>}
+          {showAdjustment && point?.adjusted_median_hr != null && (
+            <>
+              {point.matched_observed_median_hr != null &&
+                point.median_hr != null &&
+                Math.round(point.matched_observed_median_hr) !== Math.round(point.median_hr) && (
+                  <p>Observert puls for justerte løpeturer: {formatNumber(Math.round(point.matched_observed_median_hr))} bpm</p>
+                )}
+              <p>Temperaturjustert puls: {formatNumber(Math.round(point.adjusted_median_hr))} bpm</p>
+              {point.matched_observed_median_hr != null && (
+                <p>Beregnet forskjell: {formatSigned(point.adjusted_median_hr - point.matched_observed_median_hr)} bpm</p>
+              )}
+              {point.median_temperature != null && <p>Median temperatur: {formatNumber(point.median_temperature, 0)} °C</p>}
+              <p>Referansetemperatur: {formatNumber(point.reference_temperature_c ?? 10, 0)} °C</p>
+              {point.model_coefficient_bpm_per_c != null && (
+                <p>Temperaturkoeffisient: {formatNumber(point.model_coefficient_bpm_per_c, 2)} bpm/°C</p>
+              )}
+              <p>
+                Justerte løpeturer: {point.adjustment_applied_activity_count ?? 0} av {point.adjustment_eligible_activity_count ?? point.activity_count}
+              </p>
+              {item.temperature_adjustment?.model_pair_count != null && (
+                <p>Modellgrunnlag: {item.temperature_adjustment.model_pair_count} aktivitetspar</p>
+              )}
+              {point.model_quality && <p>Datakvalitet: {QUALITY_LABELS[point.model_quality as SegmentHrQuality] || point.model_quality}</p>}
+              <p>Justert puls er en modellberegning.</p>
+            </>
+          )}
+          {showAdjustment && point?.adjusted_median_hr == null && point?.adjustment_message && <p>{point.adjustment_message}</p>}
           {point?.actual_median_speed_kmh != null && (
             <p>Faktisk medianfart: {formatNumber(point.actual_median_speed_kmh, 2)} km/t</p>
           )}
@@ -138,7 +174,7 @@ export function SegmentHrHistoryTooltip({
           {point && <p>Antall segmenter: {point.segment_count}</p>}
           {point && <p>Samlet segmenttid: {formatDuration(point.total_duration_seconds)}</p>}
           {point?.median_grade_pct != null && <p>Median stigning: {formatNumber(point.median_grade_pct, 1)} %</p>}
-          {point?.median_temperature != null && <p>Median temperatur: {formatNumber(point.median_temperature, 0)} °C</p>}
+          {point?.median_temperature != null && !(showAdjustment && point?.adjusted_median_hr != null) && <p>Median temperatur: {formatNumber(point.median_temperature, 0)} °C</p>}
           {point?.temperature_quality && (
             <>
               <p>
@@ -171,7 +207,9 @@ export default function SegmentHrHistory() {
   const [months, setMonths] = useState<(typeof MONTH_OPTIONS)[number]>(12);
   const [selected, setSelected] = useState<number[]>([12]);
   const [showBand, setShowBand] = useState(true);
-  const query = useSegmentHrHistory(months);
+  const [showAdjustment, setShowAdjustment] = useState(false);
+  const adjustmentActive = showAdjustment && selected.length === 1;
+  const query = useSegmentHrHistory(months, adjustmentActive);
 
   const chart = useMemo(() => {
     const payload = query.data;
@@ -187,6 +225,12 @@ export default function SegmentHrHistory() {
         const point = series?.points.find((item) => item.month === month);
         row[`hr_${speed}`] = plottedHr(point);
         row[`quality_${speed}`] = point?.quality ?? "INSUFFICIENT_DATA";
+        if (adjustmentActive && speed === selected[0]) {
+          const matched = point?.matched_observed_median_hr;
+          const observed = plottedHr(point);
+          row.adjusted = point?.adjusted_median_hr ?? null;
+          row.matched = matched != null && observed != null && Math.round(matched) !== Math.round(observed) ? matched : null;
+        }
         if (
           selected.length === 1 &&
           showBand &&
@@ -200,7 +244,7 @@ export default function SegmentHrHistory() {
       }
       return row;
     });
-  }, [query.data, selected, showBand]);
+  }, [query.data, selected, showBand, adjustmentActive]);
 
   if (query.isLoading) return <AnalysisSkeleton className="h-64" />;
   if (query.isError) {
@@ -232,7 +276,9 @@ export default function SegmentHrHistory() {
       const value = row[`hr_${speed}`];
       const band = row.band;
       const extras = Array.isArray(band) ? band : [];
-      return typeof value === "number" ? [value, ...extras] : extras;
+      const adjusted = typeof row.adjusted === "number" ? [row.adjusted] : [];
+      const matched = typeof row.matched === "number" ? [row.matched] : [];
+      return typeof value === "number" ? [value, ...extras, ...adjusted, ...matched] : [...extras, ...adjusted, ...matched];
     }),
   );
   const summaryBlock = selected.length === 1 ? selectedSeries[0]?.summary : null;
@@ -312,6 +358,28 @@ export default function SegmentHrHistory() {
           Vis spredning mellom aktiviteter (P25–P75)
         </label>
       )}
+      {selected.length === 1 ? (
+        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={showAdjustment} onChange={(event) => setShowAdjustment(event.target.checked)} />
+          Vis temperaturjustert puls
+        </label>
+      ) : (
+        <p className="mt-2 text-xs text-slate-600">Temperaturjustering vises når én hastighet er valgt.</p>
+      )}
+      {adjustmentActive && selectedSeries[0]?.temperature_adjustment?.qualified && (
+        <p className="mt-2 text-sm text-slate-800">
+          Temperaturjustert til {formatNumber(data.temperature_adjustment?.reference_temperature_c ?? 10, 0)} °C basert på
+          din individuelle temperaturmodell. Dette er en retrospektiv modellberegning.
+        </p>
+      )}
+      {adjustmentActive && selectedSeries[0]?.temperature_adjustment && !selectedSeries[0].temperature_adjustment.qualified && (
+        <p className="mt-2 text-sm text-slate-700">{selectedSeries[0].temperature_adjustment.message}</p>
+      )}
+      {adjustmentActive && selectedSeries[0]?.points.some((point) => point.matched_observed_median_hr != null && point.median_hr != null && Math.round(point.matched_observed_median_hr) !== Math.round(point.median_hr)) && (
+        <p className="mt-2 text-xs text-slate-600">
+          Den stiplede kurven sammenlignes med observert puls for de samme løpeturene som inngår i justeringen. Den kan avvike fra den heltrukne kurven når aktivitetsutvalget er ulikt.
+        </p>
+      )}
       <div className="mt-3">
         <ChartShell
           isEmpty={plottedValues.length === 0}
@@ -326,7 +394,12 @@ export default function SegmentHrHistory() {
               <Tooltip
                 wrapperStyle={{ zIndex: 30 }}
                 content={({ active, label }) => (
-                  <SegmentHrHistoryTooltip active={active} label={typeof label === "string" ? label : undefined} series={selectedSeries} />
+                  <SegmentHrHistoryTooltip
+                    active={active}
+                    label={typeof label === "string" ? label : undefined}
+                    series={selectedSeries}
+                    showAdjustment={adjustmentActive}
+                  />
                 )}
               />
               {selected.length === 1 && showBand && (
@@ -340,12 +413,38 @@ export default function SegmentHrHistory() {
                   name="Spredning P25–P75"
                 />
               )}
+              {adjustmentActive && (
+                <Line
+                  type="linear"
+                  dataKey="adjusted"
+                  name="Temperaturjustert puls"
+                  stroke={speedColor(selected[0])}
+                  strokeWidth={1.75}
+                  strokeDasharray="6 4"
+                  connectNulls={false}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+              {adjustmentActive && (
+                <Line
+                  type="linear"
+                  dataKey="matched"
+                  name="Observert puls for justerte løpeturer"
+                  stroke="#64748b"
+                  strokeWidth={1.25}
+                  strokeDasharray="2 3"
+                  connectNulls={false}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
               {selected.map((speed) => (
                 <Line
                   key={speed}
                   type="linear"
                   dataKey={`hr_${speed}`}
-                  name={`${formatNumber(speed)} km/t`}
+                  name={adjustmentActive ? "Observert puls" : `${formatNumber(speed)} km/t`}
                   stroke={speedColor(speed)}
                   strokeWidth={1.75}
                   connectNulls={false}
@@ -374,7 +473,22 @@ export default function SegmentHrHistory() {
           </ResponsiveContainer>
         </ChartShell>
       </div>
-      <p className="mt-3 text-xs text-slate-500">{data.limitations}</p>
+      {adjustmentActive && (
+        <div className="mt-2 space-y-1 text-xs text-slate-600">
+          <p>Heltrukket linje er observert puls. Stiplet linje er temperaturjustert puls. Referansetemperatur {formatNumber(data.temperature_adjustment?.reference_temperature_c ?? 10, 0)} °C.</p>
+          <p className="flex flex-wrap gap-4">
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-block h-0.5 w-6 bg-slate-800" />
+              Observert puls
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-block h-0.5 w-6 border-t-2 border-dashed border-slate-800" />
+              Temperaturjustert puls
+            </span>
+          </p>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">{adjustmentActive && data.temperature_adjustment ? data.temperature_adjustment.limitations : data.limitations}</p>
     </section>
   );
 }

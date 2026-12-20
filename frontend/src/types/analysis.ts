@@ -375,6 +375,23 @@ export interface SegmentHrHistoryPoint {
   temperature_quality_reasons?: string[];
   quality: SegmentHrQuality;
   quality_reasons: string[];
+  observed_median_hr?: number | null;
+  matched_observed_median_hr?: number | null;
+  adjusted_median_hr?: number | null;
+  adjusted_hr_p25?: number | null;
+  adjusted_hr_p75?: number | null;
+  adjustment_eligible_activity_count?: number;
+  adjustment_applied_activity_count?: number;
+  adjustment_coverage_pct?: number | null;
+  median_adjustment_bpm?: number | null;
+  reference_temperature_c?: number | null;
+  model_coefficient_bpm_per_c?: number | null;
+  model_quality?: string | null;
+  model_temperature_source?: string | null;
+  adjustment_status?: string | null;
+  adjustment_quality_reasons?: string[];
+  adjustment_exclusion_counts?: Record<string, number>;
+  adjustment_message?: string | null;
 }
 
 export interface SegmentHrHistorySummary {
@@ -398,6 +415,23 @@ export interface SegmentHrHistorySeries {
   points: SegmentHrHistoryPoint[];
   usable_month_count: number;
   summary?: SegmentHrHistorySummary | null;
+  temperature_adjustment?: {
+    qualified: boolean;
+    status: string;
+    message: string;
+    model_pair_count?: number | null;
+    bootstrap_lower?: number | null;
+    bootstrap_upper?: number | null;
+    coefficient_bpm_per_c?: number | null;
+    quality?: string | null;
+    temperature_source?: string | null;
+    validation?: {
+      status: string;
+      validation_pair_count: number;
+      median_abs_hr_delta_before?: number | null;
+      median_abs_hr_delta_after?: number | null;
+    };
+  } | null;
 }
 
 export interface SegmentHrHistoryPayload {
@@ -417,6 +451,18 @@ export interface SegmentHrHistoryPayload {
   series: SegmentHrHistorySeries[];
   method: string;
   limitations: string;
+  temperature_adjustment?: {
+    enabled: boolean;
+    retrospective: boolean;
+    reference_temperature_c: number;
+    max_abs_adjustment_bpm: number;
+    model_version: string;
+    model_months: number;
+    start_date: string;
+    end_date: string;
+    method: string;
+    limitations: string;
+  };
 }
 
 export interface SegmentHrTrendPayload {

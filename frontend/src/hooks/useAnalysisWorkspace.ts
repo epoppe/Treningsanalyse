@@ -200,10 +200,10 @@ export function useSegmentHrTrend(windowDays: number) {
   });
 }
 
-export function useSegmentHrHistory(months: number, day?: string) {
+export function useSegmentHrHistory(months: number, temperatureAdjustment = false, day?: string) {
   return useQuery({
-    queryKey: ["analysis", "segment-hr-history", months, day ?? null],
-    queryFn: () => analysisApi.segmentHrHistory(months, day),
+    queryKey: ["analysis", "segment-hr-history", months, temperatureAdjustment, day ?? null],
+    queryFn: () => analysisApi.segmentHrHistory(months, day, temperatureAdjustment),
     staleTime: 60_000,
     retry: 1,
   });

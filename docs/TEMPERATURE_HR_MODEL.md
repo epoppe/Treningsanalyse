@@ -65,4 +65,28 @@ Mulig skjevhet markeres når nesten alle varme aktiviteter ligger sist, når obs
 
 Parene er sammenlignbare bare på de målte kriteriene. Dagsform, underlag, vind, søvn og treningsbelastning kan fortsatt påvirke pulsen. En diagnostisk koeffisient er ikke en korreksjon, og den skal ikke brukes som om pulsen allerede er justert.
 
-Senere temperaturkorreksjon krever minst en stabil retning, tilstrekkelig temperaturspenn, dokumentert temperaturkilde og en egen beslutning om at korreksjonen ikke skal skjule treningsutvikling. Denne oppgaven innfører ingen slik korreksjon og lagrer ingen modell.
+## Valgfri temperaturjustert historikk
+
+`GET /api/analysis/personal/segment-hr-history?temperature_adjustment=true` kan vise en separat, retrospektiv temperaturjustering. Standard er `false`, og da er responsen den samme som før. Observerte pulsverdier endres ikke. Justerte verdier beregnes ved forespørsel og lagres ikke.
+
+Referansetemperaturen er `REFERENCE_TEMPERATURE_C = 10`. Den brukes likt for alle måneder og hastigheter, og bare når 10 °C ligger innenfor modellens parede temperaturspenn.
+
+For hver kvalifisert aktivitet er
+
+`adjusted_hr = observed_hr - coefficient_bpm_per_c * (observed_temperature_c - 10)`.
+
+Fortegnet til koeffisienten beholdes. Verdien avrundes ikke før visning. Justeringen skjer per aktivitet før månedlig median. Den månedlige medianpulsen korrigeres ikke med månedens mediantemperatur.
+
+Automatisk justering krever dokumentert `EXTERNAL_WEATHER`, modellkvalitet `MODERATE` eller `GOOD`, minst 10 aktivitetspar, bootstrap-intervall som ikke inneholder null, stabil positiv eller negativ sammenheng, tilstrekkelig temperaturspenn og ingen `SENSITIVITY_UNSTABLE`. `FIT_RECORDED`, `UNKNOWN` og `MISSING` brukes ikke. `LARGE_SOURCE_DIFFERENCE` holdes utenfor. Observasjonens temperatur må ligge innenfor modellens parede område, og avstanden til 10 °C må være dekket av den største parede temperaturforskjellen.
+
+Absolutt justering over `MAX_ABS_ADJUSTMENT_BPM = 8` klippes ikke. Observasjonen utelates med `CORRECTION_OUT_OF_RANGE`. Grensen er en operativ heuristikk.
+
+Før justert kurve tillates, deles aktivitetene kronologisk. Omtrent de første 70 prosentene er kandidater til trening, men skillet legges på en kalenderdag. Alle aktiviteter før den dagen brukes til å estimere koeffisienten. Aktiviteter på og etter skillet er hold-out. Ingen aktivitet er i begge deler, og senere aktiviteter brukes ikke til å estimere modellen som testes. Minst 5 treningspar og 5 valideringspar kreves. På hold-out-parene sammenlignes median absolutt pulsforskjell før justering med median absolutt pulsforskjell etter at begge aktivitetene er justert med treningskoeffisienten. Forbedring krever at feilen etter justering er lavere. Ellers er status `VALIDATION_NO_IMPROVEMENT` eller `VALIDATION_INSUFFICIENT_DATA`, og justert kurve vises ikke.
+
+Når valideringen er bestått, brukes én felles modell estimert frem til referansedagen. Historiske justerte punkter er retrospektiv modelljustering, ikke prognoser som var tilgjengelige den gangen.
+
+Et månedspunkt vises bare med minst 3 justerte aktiviteter og minst 60 prosent dekning. `matched_observed_median_hr` bruker de samme aktivitetene som den justerte medianen. Ved lavere dekning er justert median null.
+
+Justering avvises blant annet ved for få par, udokumentert temperaturkilde, modellkvalitet under `MODERATE`, bootstrap-intervall som inneholder null, uklar retning, for lite temperaturspenn, ustabil sensitivitetsanalyse, referansetemperatur utenfor modellgrunnlaget, temperatur utenfor modellens parede område, temperaturavstand som de parede parene ikke dekker, justering over 8 slag, utilstrekkelig månedsdekning og manglende forbedring på hold-out-data. Modellvinduet er 24 måneder frem til dagen før referansedagen. Måneder utenfor det vinduet kan fortsatt vise observert puls, men ikke justert puls.
+
+Stigning korrigeres ikke.
