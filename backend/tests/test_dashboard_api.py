@@ -77,7 +77,10 @@ class DashboardApiTests(unittest.TestCase):
             "system_health": "healthy",
             "data_freshness": {"lt2": {"status": "aging", "age_days": 46}},
         }
-        with patch("app.routers.dashboard.CoachingOrchestrator") as orch:
+        with (
+            patch("app.routers.dashboard.CoachingOrchestrator") as orch,
+            patch("app.routers.dashboard.dashboard_data_quality", return_value={"window_days": 28}),
+        ):
             orch.return_value.training_decision_brief.return_value = brief
             client = TestClient(app)
             res = client.get("/api/dashboard/today")
@@ -89,6 +92,7 @@ class DashboardApiTests(unittest.TestCase):
         self.assertTrue(body["athlete_state"]["dimensions"])
         self.assertEqual(body["weekly_plan"]["sessions"][0]["type"], "threshold")
         self.assertIn("decision_explanation", body)
+        self.assertEqual(body["data_quality_overview"]["window_days"], 28)
 
     def test_what_changed_wraps_delta_service(self):
         from app.main import app
