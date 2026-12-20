@@ -31,6 +31,7 @@ import { CoachingEvidencePanel } from "@/components/analysis/CoachingEvidencePan
 import AdviceHistory from "@/components/analysis/AdviceHistory";
 import GoalHistory from "@/components/analysis/GoalHistory";
 import PersonalBaselines from "@/components/analysis/PersonalBaselines";
+import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
 import {
   AnalysisEmpty,
   AnalysisError,
@@ -424,6 +425,7 @@ export default function AnalyseWorkspace() {
       {state.tab === "personlig" ? (
         <div className="space-y-3">
           <PersonalBaselines />
+          <SegmentHrTrend />
           <GoalHistory />
           <AdviceHistory />
         </div>

@@ -19,6 +19,7 @@ import type {
   PersonalAdvicePayload,
   PersonalBaselinesPayload,
   PersonalGoalsPayload,
+  SegmentHrTrendPayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -120,6 +121,11 @@ export const analysisApi = {
   historyAnnotations: (limit = 24) =>
     getJson<HistoryAnnotationsPayload>(`/api/analysis/history/annotations?limit=${limit}`),
   personalBaselines: () => getJson<PersonalBaselinesPayload>(`/api/analysis/personal/baselines`),
+  segmentHrTrend: (windowDays = 42, day?: string) => {
+    const params = new URLSearchParams({ window_days: String(windowDays) });
+    if (day) params.set("day", day);
+    return getJson<SegmentHrTrendPayload>(`/api/analysis/personal/segment-hr-trend?${params.toString()}`);
+  },
   personalGoals: () => getJson<PersonalGoalsPayload>(`/api/analysis/personal/goals`),
   personalAdvice: () => getJson<PersonalAdvicePayload>(`/api/analysis/personal/advice`),
   dependencyCheck: (x: string, y: string, advanced = false) =>

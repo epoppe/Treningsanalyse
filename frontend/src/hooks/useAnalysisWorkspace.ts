@@ -191,6 +191,15 @@ export function usePersonalBaselines() {
   });
 }
 
+export function useSegmentHrTrend(windowDays: number) {
+  return useQuery({
+    queryKey: ["analysis", "segment-hr-trend", windowDays],
+    queryFn: () => analysisApi.segmentHrTrend(windowDays),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function usePersonalGoals() {
   return useQuery({
     queryKey: ["analysis", "personal-goals"],
