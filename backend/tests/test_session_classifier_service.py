@@ -215,6 +215,23 @@ class SessionClassifierServiceTests(unittest.TestCase):
         self.assertEqual(first, 1)
         self.assertEqual(second, first)
 
+    def test_classification_cache_key_includes_intensity_version(self):
+        from app.services.interval_intensity import INTERVAL_INTENSITY_VERSION
+
+        activity = self._run("1008", hr=140)
+        key = self.service._classification_key(activity, self.lt1, self.lt2, False)
+        self.assertIn(INTERVAL_INTENSITY_VERSION, key)
+        stale = ("1008", float(self.lt1), float(self.lt2), False, "work-recovery-v1")
+        self.service._classification_cache[stale] = {
+            "session_type": "vo2_intervals",
+            "confidence": 0.9,
+            "evidence": [],
+            "method": "test",
+        }
+        result = self.service.classify_activity(activity, lt1_hr=self.lt1, lt2_hr=self.lt2)
+        self.assertNotEqual(result["session_type"], "vo2_intervals")
+        self.assertIn(key, self.service._classification_cache)
+
 
 if __name__ == "__main__":
     unittest.main()

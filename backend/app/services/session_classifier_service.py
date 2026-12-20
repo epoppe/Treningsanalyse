@@ -15,6 +15,7 @@ from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
 from .coaching_request_cache import cached_get, cached_set, get_cache
+from .interval_intensity import INTERVAL_INTENSITY_VERSION, assess_interval_intensity
 from .interval_structure import (
     INTERVAL_MIN_WORK_REPEATS,
     INTERVAL_STRUCTURE_VERSION,
@@ -149,6 +150,7 @@ class SessionClassifierService:
             None if lt2_hr is None else float(lt2_hr),
             bool(include_treadmill),
             INTERVAL_STRUCTURE_VERSION,
+            INTERVAL_INTENSITY_VERSION,
         )
 
     @staticmethod
@@ -177,6 +179,9 @@ class SessionClassifierService:
             else None
         )
         interval_evidence = self._interval_structure(activity, lt1_hr, lt2_hr)
+        intensity = interval_evidence.get("interval_intensity") or assess_interval_intensity(
+            interval_evidence, lt1_hr, lt2_hr
+        )
 
         if RACE_NAME_PATTERN.search(activity.activity_name or ""):
             profile_evidence = []
@@ -200,12 +205,14 @@ class SessionClassifierService:
                     self._race_evidence(activity, profile, aerobic_te),
                 )
             )
-        if contributes_interval_candidate(interval_evidence):
+        interval_ready = contributes_interval_candidate(interval_evidence)
+        intensity_class = intensity.get("interval_intensity_class")
+        if interval_ready and intensity_class == "HIGH_INTENSITY":
             candidates.append(
                 _ClassificationScore(
                     "vo2_intervals",
                     0.75 + min(0.15, interval_evidence["work_repeats"] * 0.03),
-                    interval_evidence.get("evidence", []),
+                    [*(interval_evidence.get("evidence") or []), *(intensity.get("evidence") or [])],
                 )
             )
         if profile.pct("high") is not None and profile.pct("high") >= 25 and aerobic_te and aerobic_te >= 4.0:
@@ -216,12 +223,26 @@ class SessionClassifierService:
                     [f"{profile.pct('high'):.0f}% of known time above LT2", f"aerobic_training_effect={aerobic_te:.1f}"],
                 )
             )
-        if profile.pct("threshold") is not None and profile.pct("threshold") >= 30:
+        threshold_from_profile = profile.pct("threshold") is not None and profile.pct("threshold") >= 30
+        threshold_from_intervals = interval_ready and intensity_class == "THRESHOLD_LIKE"
+        if threshold_from_profile or threshold_from_intervals:
+            threshold_evidence = []
+            if threshold_from_profile:
+                threshold_evidence.append(f"{profile.pct('threshold'):.0f}% of known time between LT1 and LT2")
+            if threshold_from_intervals:
+                threshold_evidence.extend(intensity.get("evidence") or [])
+            # Samme terskelstøtte telles én gang. Intervallstrukturen legger bare til evidens
+            # når pulssonen allerede har opprettet terskelkandidaten.
+            threshold_score = (
+                0.65 + min(0.25, profile.pct("threshold") / 200.0)
+                if threshold_from_profile
+                else 0.75 + min(0.15, interval_evidence["work_repeats"] * 0.03)
+            )
             candidates.append(
                 _ClassificationScore(
                     "threshold",
-                    0.65 + min(0.25, profile.pct("threshold") / 200.0),
-                    [f"{profile.pct('threshold'):.0f}% of known time between LT1 and LT2"],
+                    threshold_score,
+                    threshold_evidence,
                 )
             )
         if profile.pct("threshold") is not None and 15 <= profile.pct("threshold") < 30:
@@ -400,6 +421,7 @@ class SessionClassifierService:
             None if lt1_hr is None else float(lt1_hr),
             None if lt2_hr is None else float(lt2_hr),
             INTERVAL_STRUCTURE_VERSION,
+            INTERVAL_INTENSITY_VERSION,
         )
         cached = self._interval_cache.get(cache_key)
         if cached is not None:
@@ -415,5 +437,6 @@ class SessionClassifierService:
                 .all()
             )
         result = analyze_interval_structure(laps, lt1_hr, lt2_hr)
+        result["interval_intensity"] = assess_interval_intensity(result, lt1_hr, lt2_hr)
         self._interval_cache[cache_key] = result
         return result

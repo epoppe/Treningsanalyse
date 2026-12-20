@@ -153,6 +153,7 @@ test_*.py
 !backend/tests/test_threshold_speed_response.py
 !backend/tests/test_vo2_speed_response.py
 !backend/tests/test_interval_structure.py
+!backend/tests/test_interval_intensity.py
 !backend/tests/test_easy_volume_speed_response.py
 !backend/tests/test_temperature_quality.py
 !backend/tests/test_temperature_hr_model.py
