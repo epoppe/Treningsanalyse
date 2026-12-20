@@ -20,6 +20,7 @@ from ..activity_time import parse_activity_start_from_json
 from ..activity_upsert import apply_activity_field_updates
 from ..garmin_activity_errors import ActivitySyncStatus, GarminActivityResponseError, classify_activity_error
 from ..garmin_auth import GarminReauthRequiredError
+from ..metric_provenance_service import compute_source_hash
 from ..phase_timing import measure_phase
 from .activity_import import ImportRow, ordered_rows
 from ..sync_run_service import (
@@ -152,20 +153,6 @@ class ActivitySyncService:
         """
         logger.info("Starter synkronisering fra JSON-filer til database.")
 
-        lactate_threshold_speed: Optional[float] = None
-        lactate_threshold_heart_rate: Optional[float] = None
-        try:
-            if self.garmin_client is not None:
-                threshold_info = await self.garmin_client.get_lactate_threshold_info()
-                if threshold_info:
-                    lactate_threshold_speed = threshold_info.get("speed_mps")
-                    lactate_threshold_heart_rate = threshold_info.get("heart_rate_bpm")
-                    self._record_lactate_threshold_history(
-                        threshold_info, sync_context="json_sync"
-                    )
-        except Exception as e:
-            logger.warning(f"Kunne ikke hente lactate threshold speed: {e}")
-
         # 1. Hent alle aktiviteter fra JSON-filene
         json_activities = self.storage.get_activities()
         if not json_activities:
@@ -180,11 +167,10 @@ class ActivitySyncService:
                 continue
             rows[row.activity_id] = row
         added, updated = 0, 0
-        threshold = {"speed_mps": lactate_threshold_speed, "heart_rate_bpm": lactate_threshold_heart_rate}
         unique = list(rows.values())
         for offset in range(0, len(unique), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
             batch = unique[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]
-            new_ids, changed_ids, _ = self._upsert_batch(batch, threshold, None)
+            new_ids, changed_ids, _ = self._upsert_batch(batch, None)
             self._commit_activity_batch()
             added += len(new_ids)
             updated += len(changed_ids)
@@ -494,7 +480,7 @@ class ActivitySyncService:
         return periods
 
     def _upsert_batch(
-        self, rows: list[ImportRow], threshold: dict, parquet_ids: set[str] | None,
+        self, rows: list[ImportRow], parquet_ids: set[str] | None,
     ) -> tuple[list[str], list[str], list[str]]:
         """Last bare metadata for ID-ene i batchen, aldri komplette FIT-serier."""
         if not rows:
@@ -511,7 +497,11 @@ class ActivitySyncService:
             has_fit = {a.activity_id for a, ok in pairs if ok and a.activity_id in parquet_ids}
         else:
             existing = {a.activity_id: a for a in query}
+        sources = {s.key: s for s in self.db.query(SyncState).filter(
+            SyncState.key.in_([row.source_key for row in rows])
+        )}
         type_ids = dict(self.db.query(ActivityType.type_key, ActivityType.id).all())
+        type_keys = {v: k for k, v in type_ids.items()}
         inserted, updated, fit_candidates = [], [], []
         for row in rows:
             activity = existing.get(row.activity_id)
@@ -523,17 +513,25 @@ class ActivitySyncService:
                 self.db.flush()
                 type_ids[key] = kind.id
             fields = row.fields(type_ids.get(key))
+            source = sources.get(row.source_key)
+            if source is None:
+                source = SyncState(key=row.source_key)
+                self.db.add(source)
+            previous = source.meta or {}
+            basis = row.time_basis
+            if (basis["timezone_uncertain"] and previous.get("timezone_uncertain") is False
+                    and activity and fields["start_time"] == activity.start_time):
+                # Ikke la et mindre detaljert svar flytte en reiseøkt til Oslo.
+                fields["local_start_date"] = activity.local_start_date
+                basis = {key: previous.get(key) for key in basis}
+            fingerprint = compute_source_hash(fields)
+            source.meta = {**basis, "source_hash": fingerprint}
             if activity is None:
-                activity = Activity(
-                    activity_id=row.activity_id,
-                    lactate_threshold_speed=threshold.get("speed_mps"),
-                    lactate_threshold_heart_rate=threshold.get("heart_rate_bpm"),
-                    **fields,
-                )
+                activity = Activity(activity_id=row.activity_id, **fields)
                 self.db.add(activity)
                 inserted.append(row.activity_id)
                 _link_recommendation_execution(self.db, activity)
-            else:
+            elif previous.get("source_hash") != fingerprint:
                 # En ny listelesing skal ikke fjerne eller erstatte mer detaljerte
                 # data med en verdi utledet bare fra distanse og tid.
                 if row.data.get("steps") is None and activity.total_steps is not None:
@@ -544,19 +542,20 @@ class ActivitySyncService:
                 changed, _ = apply_activity_field_updates(activity, fields)
                 if changed:
                     updated.append(row.activity_id)
-            if parquet_ids is not None and row.activity_id not in has_fit and not is_indoor_type_key(key):
+            type_key = key or type_keys.get(activity.activity_type_id)
+            if parquet_ids is not None and row.activity_id not in has_fit and not is_indoor_type_key(type_key):
                 fit_candidates.append(row.activity_id)
         return inserted, updated, fit_candidates
 
     def _commit_interval(
-        self, rows: list[ImportRow], summary: dict, threshold: dict,
+        self, rows: list[ImportRow], summary: dict,
         start: date, end: date, sync_run_id: int | None, parquet_ids: set[str] | None,
     ) -> list[str]:
         """Bare siste batch bekrefter intervallet. Også en tom liste bekrefter datoene."""
         candidates = []
         for offset in range(0, max(1, len(rows)), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
             batch = rows[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]
-            inserted, updated, missing = self._upsert_batch(batch, threshold, parquet_ids)
+            inserted, updated, missing = self._upsert_batch(batch, parquet_ids)
             candidates.extend(missing)
             added_count = summary["added_count"] + len(inserted)
             updated_count = summary["updated_count"] + len(updated)
@@ -642,7 +641,7 @@ class ActivitySyncService:
             "success": False, "error_category": None, "failed": 0,
         }
         seen, candidates = set(), []
-        threshold = None
+        checked_fit = False
         parquet_ids = None
         try:
             periods = self._periods(start_date, end_date, ignore_sync_state or force_refresh_recent)
@@ -655,10 +654,10 @@ class ActivitySyncService:
                     rows = ordered_rows(await self.garmin_client.get_activities(left, right))
                 rows = [row for row in rows if row.activity_id not in seen]
                 seen.update(row.activity_id for row in rows)
-                if rows and threshold is None and not skip_fit_download:
-                    threshold = {}
+                if rows and not checked_fit and not skip_fit_download:
+                    checked_fit = True
                     try:
-                        parquet_ids = self.storage.existing_fit_ids()
+                        parquet_ids = await asyncio.to_thread(self.storage.existing_fit_ids)
                     except Exception:
                         logger.warning("Kunne ikke lese FIT-indeks; beholder aktivitetslisten", exc_info=True)
                         summary["fit_data_result"] = {"status": "Feil", "failed_count": 1}
@@ -671,7 +670,7 @@ class ActivitySyncService:
                         logger.warning("Kunne ikke hente terskeldata", exc_info=True)
                 with measure_phase("database"):
                     candidates.extend(self._commit_interval(
-                        rows, summary, threshold or {}, left.date(), right.date(), sync_run_id,
+                        rows, summary, left.date(), right.date(), sync_run_id,
                         parquet_ids=parquet_ids,
                     ))
         except Exception as exc:

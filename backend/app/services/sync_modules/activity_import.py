@@ -16,7 +16,7 @@ from ..activity_metric_backfill import (
     derive_total_steps,
     normalize_garmin_average_pace,
 )
-from ..activity_time import garmin_local_date, parse_activity_start_from_json
+from ..activity_time import activity_time_basis, garmin_local_date, parse_activity_start_from_json
 from ..garmin_client import GarminActivityResponseError, garmin_activity_id
 
 
@@ -25,7 +25,12 @@ class ImportRow:
     activity_id: str
     start: datetime
     local_day: date
+    time_basis: dict[str, Any]
     data: dict[str, Any]
+
+    @property
+    def source_key(self) -> str:
+        return f"activity_source:{self.activity_id}"
 
     @classmethod
     def parse(cls, data: dict) -> ImportRow:
@@ -35,9 +40,10 @@ class ImportRow:
         try:
             start = parse_activity_start_from_json(data)
             local_day = garmin_local_date(data, start)
+            basis = activity_time_basis(data, start)
         except (ValueError, TypeError, OverflowError, OSError) as exc:
             raise GarminActivityResponseError("Ugyldig starttid i aktivitetslisten") from exc
-        return cls(activity_id, start, local_day, data)
+        return cls(activity_id, start, local_day, basis, data)
 
     def fields(self, type_id: int | None) -> dict[str, Any]:
         """Én felles feltmapping for duplikater, nye og oppdaterte aktiviteter."""
@@ -90,6 +96,8 @@ class ImportRow:
             "garmin_training_load": raw.get("activityTrainingLoad"),
             "original_tss": first("trainingStressScore", "tss"),
             "intensity_factor": raw.get("intensityFactor"),
+            "lactate_threshold_heart_rate": raw.get("lactateThresholdHeartRate"),
+            "lactate_threshold_speed": raw.get("lactateThresholdSpeed"),
             "total_ascent": first("elevationGain", "totalElevationGain", "elevationGainMeters"),
             "total_descent": first("elevationLoss", "totalElevationLoss", "elevationLossMeters"),
         }

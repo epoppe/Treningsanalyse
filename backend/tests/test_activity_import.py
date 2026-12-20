@@ -209,6 +209,23 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity.activity_name, "Ny tittel")
         self.client.get_activity_details.assert_not_awaited()
 
+    async def test_reused_source_preserves_enrichment_without_current_threshold_leak(self):
+        self.client.get_lactate_threshold_info.return_value = {"heart_rate_bpm": 175, "speed_mps": 4}
+        with patch.object(importer, "run_metric_batch_async", return_value={"summary": {}}):
+            await self.sync_pages([row(averageHR=140)], [], list_only=False)
+        activity = self.db.get(Activity, "1")
+        self.assertIsNone(activity.lactate_threshold_speed)
+        self.assertIsNone(activity.lactate_threshold_heart_rate)
+        activity.average_heart_rate = 141
+        self.db.commit()
+        result = await self.sync_pages([row(averageHR=140)], [])
+        self.assertEqual(result["unchanged_count"], 1)
+        self.assertEqual(activity.average_heart_rate, 141)
+        result = await self.sync_pages([row(averageHR=146, lactateThresholdHeartRate=170)], [])
+        self.assertEqual(result["updated_count"], 1)
+        self.assertEqual(activity.average_heart_rate, 146)
+        self.assertEqual(activity.lactate_threshold_heart_rate, 170)
+
     async def test_fit_selection_uses_limit_and_one_metric_pass(self):
         self.client.get_activity_details.return_value = b"fit"
         self.sync._parse_fit_data = Mock(return_value={"records": [{"heart_rate": 125}]})
@@ -250,8 +267,21 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
         sources = [
             row(1, startTimeGMT="2025-12-31T23:30:00Z"),
             row(2, startTimeGMT="2026-01-01T23:00:00Z", startTimeLocal="2026-01-01T18:00:00"),
+            row(3, startTimeGMT="2026-01-01T23:00:00Z", timeZone="America/New_York"),
         ]
         await self.sync_pages(sources, [])
-        for key in ("1", "2"):
+        for key in ("1", "2", "3"):
             self.assertEqual(self.db.get(Activity, key).local_start_date, date(2026, 1, 1))
         self.assertEqual(self.db.get(Activity, "1").start_time, datetime(2025, 12, 31, 23, 30))
+        fallback, pair, named = (
+            self.db.query(SyncState).filter_by(key=f"activity_source:{key}").one().meta
+            for key in ("1", "2", "3")
+        )
+        self.assertTrue(fallback["timezone_uncertain"])
+        self.assertEqual(fallback["timezone"], "Europe/Oslo")
+        self.assertFalse(pair["timezone_uncertain"])
+        self.assertEqual(pair["utc_offset_seconds"], -18000)
+        self.assertEqual(named["timezone"], "America/New_York")
+        self.assertEqual(named["utc_offset_seconds"], -18000)
+        await self.sync_pages([row(2, startTimeGMT="2026-01-01T23:00:00Z")], [])
+        self.assertEqual(self.db.get(Activity, "2").local_start_date, date(2026, 1, 1))
