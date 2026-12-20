@@ -10,26 +10,7 @@ from sqlalchemy.orm import Session
 from ..database.models.activity import Activity
 from ..database.models.sleep import HRV
 from ..storage import DataStorage
-
-
-def _activity_has_fit(storage: DataStorage, activity_id: str) -> bool:
-    try:
-        details = storage.get_activity_details(int(activity_id))
-        return details is not None and not details.empty
-    except Exception:
-        return False
-
-
-def _activity_has_hrv(db: Session, activity: Activity) -> bool:
-    if activity.start_time is None:
-        return False
-    day = activity.start_time.date()
-    return (
-        db.query(HRV.id)
-        .filter(HRV.measurement_date == day)
-        .first()
-        is not None
-    )
+from .activity_time import activity_local_date
 
 
 def build_sync_validation_report(
@@ -45,13 +26,22 @@ def build_sync_validation_report(
     if end_date.tzinfo is None:
         end_date = end_date.replace(tzinfo=timezone.utc)
 
-    query = db.query(Activity).filter(
-        Activity.start_time >= start_date,
-        Activity.start_time <= end_date,
+    query = db.query(
+        Activity.activity_id, Activity.activity_name, Activity.start_time, Activity.local_start_date,
+        Activity.fatigue_resistance_score, Activity.decoupling_percent,
     )
-    if activity_ids:
+    if activity_ids is not None:
         query = query.filter(Activity.activity_id.in_(activity_ids))
+    else:
+        query = query.filter(Activity.start_time >= start_date, Activity.start_time <= end_date)
     activities = query.order_by(Activity.start_time.desc()).all()
+    days = {activity_local_date(row) for row in activities if row.start_time}
+    hrv_days = {
+        row.measurement_date for row in db.query(HRV.measurement_date).filter(
+            HRV.measurement_date.between(min(days), max(days))
+        )
+    } if days else set()
+    fit_ids = storage.existing_fit_ids() if activities else set()
 
     rows: List[Dict[str, Any]] = []
     with_fit = 0
@@ -61,10 +51,11 @@ def build_sync_validation_report(
 
     for act in activities:
         aid = str(act.activity_id)
-        has_fit = _activity_has_fit(storage, aid)
+        has_fit = aid in fit_ids
         has_fatigue = act.fatigue_resistance_score is not None
         has_decoupling = act.decoupling_percent is not None
-        has_hrv = _activity_has_hrv(db, act)
+        local_day = activity_local_date(act) if act.start_time else None
+        has_hrv = local_day in hrv_days
 
         if has_fit:
             with_fit += 1
@@ -79,7 +70,7 @@ def build_sync_validation_report(
             {
                 "activity_id": aid,
                 "name": act.activity_name,
-                "date": act.start_time.date().isoformat() if act.start_time else None,
+                "date": local_day.isoformat() if local_day else None,
                 "has_fit": has_fit,
                 "has_fatigue": has_fatigue,
                 "has_decoupling": has_decoupling,
@@ -95,8 +86,8 @@ def build_sync_validation_report(
         "with_decoupling": with_decoupling,
         "with_hrv": with_hrv,
         "summary_text": (
-            f"{total} økt(er): {with_fit} med FIT, {with_fatigue} med fatigue, "
-            f"{with_decoupling} med decoupling, {with_hrv} med HRV på øktdato"
+            f"Kontrollert {total} økt(er): {with_fit} med FIT, {with_fatigue} med tretthetsanalyse, "
+            f"{with_decoupling} med aerob dekobling, {with_hrv} med HRV på øktdato"
         ),
         "activities": rows,
     }

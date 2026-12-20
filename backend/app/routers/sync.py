@@ -34,6 +34,8 @@ from ..services.sync_job_store import (
 )
 from ..services.sync_garmin_readiness import assert_garmin_sync_ready, build_garmin_sync_status
 from ..services.sync_validation import build_sync_validation_report
+from ..services.sync_outcome import activity_outcome, base_result
+from ..services.activity_time import local_date_from_utc
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -124,7 +126,7 @@ async def run_activity_sync_with_fit_data(job_id: str, garmin_client: GarminClie
             fit_download_mode,
             sync_run_id=_job_sync_run_id(job_id),
         )
-        sync_jobs[job_id].update({"status": "completed", "result": result, "end_time": datetime.now(timezone.utc)})
+        await _finalize_sync_job(job_id, result, storage, start_date, end_date)
     except Exception as e:
         logger.critical(f"Feil i utvidet aktivitetssynk (jobb {job_id}): {e}", exc_info=True)
         sync_jobs[job_id].update({"status": "failed", "error": str(e), "end_time": datetime.now(timezone.utc)})
@@ -155,7 +157,7 @@ async def run_activity_sync(
             skip_fit_download=skip_fit_download,
             sync_run_id=_job_sync_run_id(job_id),
         )
-        sync_jobs[job_id].update({"status": "completed", "result": result, "end_time": datetime.now(timezone.utc)})
+        await _finalize_sync_job(job_id, result, storage, start_date, end_date)
     except Exception as e:
         logger.critical(f"Feil i aktivitetssynk (jobb {job_id}): {e}", exc_info=True)
         sync_jobs[job_id].update({"status": "failed", "error": str(e), "end_time": datetime.now(timezone.utc)})
@@ -176,7 +178,7 @@ async def run_activity_sync_with_force(job_id: str, garmin_client: GarminClient,
             force_refresh_recent,
             sync_run_id=_job_sync_run_id(job_id),
         )
-        sync_jobs[job_id].update({"status": "completed", "result": result, "end_time": datetime.now(timezone.utc)})
+        await _finalize_sync_job(job_id, result, storage, start_date, end_date)
     except Exception as e:
         logger.critical(f"Feil i aktivitetssynk (jobb {job_id}): {e}", exc_info=True)
         sync_jobs[job_id].update({"status": "failed", "error": str(e), "end_time": datetime.now(timezone.utc)})
@@ -302,36 +304,50 @@ def _dt_to_iso(value: Optional[datetime]) -> Optional[str]:
 
 
 def _activity_ids_from_sync_result(activity_result: dict) -> list[str]:
-    sync_part = activity_result.get("sync_result") or {}
-    ids = list(sync_part.get("activity_ids") or [])
-    return [str(aid) for aid in ids]
+    sync_part = base_result(activity_result)
+    ids = list(sync_part.get("activity_ids") or []) + list(sync_part.get("updated_activity_ids") or [])
+    return list(dict.fromkeys(str(aid) for aid in ids))
 
 
-def _finalize_sync_job(
+async def _finalize_sync_job(
     job_id: str,
     combined_result: dict,
-    db_session: Session,
     storage: DataStorage,
     start_date: datetime,
     end_date: datetime,
-    activity_ids: Optional[list[str]] = None,
 ) -> None:
-    validation = build_sync_validation_report(
-        db_session, storage, start_date, end_date, activity_ids=activity_ids or None
-    )
+    activity_ids = _activity_ids_from_sync_result(combined_result)
+    outcome = activity_outcome(combined_result)
+    combined_result.update(outcome)
+
+    def validate():
+        with SessionLocal() as db:
+            return build_sync_validation_report(db, storage, start_date, end_date, activity_ids)
+
+    try:
+        validation = await asyncio.to_thread(validate)
+    except Exception:
+        logger.exception("Kontroll av synkresultatet feilet")
+        validation = {"summary_text": "Kunne ikke kontrollere datadekningen.", "available": False}
+        if outcome["base_sync_success"]:
+            outcome["sync_status"] = "PARTIAL_SUCCESS"
+            combined_result.update(outcome)
+    validation.update(outcome)
     combined_result["validation"] = validation
-    combined_result["synced_activity_ids"] = activity_ids or []
+    combined_result["synced_activity_ids"] = activity_ids
+    ok = outcome["base_sync_success"]
     sync_jobs[job_id].update({
-        "status": "completed",
+        "status": "completed" if ok else "failed",
+        "error": None if ok else outcome["message"],
         "result": combined_result,
         "end_time": datetime.now(timezone.utc),
-        "message": validation.get("summary_text", "Synkronisering fullført"),
+        "message": outcome["message"],
         "progress": {
             "phase": combined_result.get("_total_phases", 1),
             "total_phases": combined_result.get("_total_phases", 1),
             "percent": 100,
-            "label": "Fullført",
-        },
+            "label": "Delvis fullført" if outcome["sync_status"] == "PARTIAL_SUCCESS" else "Fullført",
+        } if ok else None,
     })
 
 
@@ -344,11 +360,11 @@ async def get_garmin_sync_status(
 
 
 @router.get("/status/{job_id}")
-async def get_sync_status(job_id: str):
+def get_sync_status(job_id: str):
     """Henter status for en spesifikk bakgrunnsjobb."""
     job = _store_get_job(job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail="Fant ikke synkroniseringen.")
     return {
         "job_id": job_id,
         "job_type": job.get("job_type"),
@@ -571,7 +587,7 @@ async def trigger_recent_activity_sync(
 ):
     """Starter synkronisering av aktiviteter for de siste 30 dagene med force refresh og automatisk FIT-data nedlasting."""
     end_datetime = datetime.now(timezone.utc)
-    start_datetime = end_datetime - timedelta(days=30)
+    start_datetime = (end_datetime - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
     
     job_id, job, reused = _enqueue_sync_job(
         "activities_sync",
@@ -899,7 +915,10 @@ async def run_full_sync(job_id: str, garmin_client: GarminClient, storage: DataS
             sync_run_id=_job_sync_run_id(job_id),
         )
 
-        set_job_phase(job_id, 1, FULL_SYNC_PHASES, "Steg 2/4: Garmin performance metrics…")
+        if not activity_outcome(activity_result)["base_sync_success"]:
+            await _finalize_sync_job(job_id, {"activities": activity_result}, storage, start_date, end_date)
+            return
+        set_job_phase(job_id, 1, FULL_SYNC_PHASES, "Steg 2/4: Prestasjonsdata fra Garmin…")
         performance_result = await sync_service.sync_garmin_performance_metrics(
             health_start_date,
             end_date,
@@ -908,18 +927,11 @@ async def run_full_sync(job_id: str, garmin_client: GarminClient, storage: DataS
         )
 
         set_job_phase(job_id, 2, FULL_SYNC_PHASES, "Steg 3/4: HRV til database…")
-        hrv_service = HRVService(storage)
-        hrv_result = hrv_service.sync_hrv_data_to_database(
-            db_session,
-            health_start_date.strftime('%Y-%m-%d'),
-            end_date.strftime('%Y-%m-%d'),
-        )
+        hrv_result = await asyncio.to_thread(_store_hrv, storage, health_start_date, end_date)
         body_battery_result = {"message": "Allerede synket via helsedata i steg 1"}
 
-        set_job_phase(job_id, 3, FULL_SYNC_PHASES, "Steg 4/4: Beregninger og caching…")
-        await run_calculations_and_caching(job_id, db_session, start_date, end_date, storage)
-
-        activity_ids = _activity_ids_from_sync_result(activity_result)
+        # Aktivitetssynken har allerede beregnet endrede økter i isolerte prosesser.
+        set_job_phase(job_id, 3, FULL_SYNC_PHASES, "Steg 4/4: Kontrollerer synkroniseringen…")
         combined_result = {
             "_total_phases": FULL_SYNC_PHASES,
             "activities": activity_result,
@@ -928,9 +940,7 @@ async def run_full_sync(job_id: str, garmin_client: GarminClient, storage: DataS
             "body_battery_sync": body_battery_result,
             "message": "Full synkronisering fullført",
         }
-        _finalize_sync_job(
-            job_id, combined_result, db_session, storage, start_date, end_date, activity_ids
-        )
+        await _finalize_sync_job(job_id, combined_result, storage, start_date, end_date)
         logger.info(f"Full synkronisering fullført for jobb {job_id}")
         
     except Exception as e:
@@ -944,11 +954,19 @@ async def run_full_sync(job_id: str, garmin_client: GarminClient, storage: DataS
         if db_session:
             db_session.close()
 
-async def run_calculations_and_caching(job_id: str, db_session: Session, start_date: datetime, end_date: datetime, storage: DataStorage):
+def _store_hrv(storage: DataStorage, start_date: datetime, end_date: datetime):
+    with SessionLocal() as db:
+        return HRVService(storage).sync_hrv_data_to_database(
+            db, start_date.date().isoformat(), end_date.date().isoformat()
+        )
+
+
+def run_calculations_and_caching(job_id: str, db_session: Session, start_date: datetime, end_date: datetime, storage: DataStorage):
     """Kjører alle nødvendige beregninger og caching for raskere datahenting."""
     try:
         from ..services.power_service import PowerService
-        from ..services.training_stress_service import TrainingStressService
+        from ..services.training_stress_service import persist_activity_load
+        from sqlalchemy.orm import defer
         
         # 1. Beregn power for alle løpeaktiviteter i perioden
         sync_jobs[job_id]["message"] = "Beregner power for løpeaktiviteter..."
@@ -960,7 +978,7 @@ async def run_calculations_and_caching(job_id: str, db_session: Session, start_d
         from ..utils.activity_filters import apply_running_activity_filter
         
         running_activities = apply_running_activity_filter(
-            db_session.query(Activity).filter(
+            db_session.query(Activity.activity_id).filter(
                 and_(
                     Activity.start_time >= start_date,
                     Activity.start_time <= end_date,
@@ -980,11 +998,7 @@ async def run_calculations_and_caching(job_id: str, db_session: Session, start_d
         
         # 2. Beregn Training Stress Score for perioden
         sync_jobs[job_id]["message"] = "Beregner Training Stress Score..."
-        training_stress_service = TrainingStressService(db_session)
-        
-        from ..services.sync_modules.metrics_service import tss_needs_refresh
-
-        activities_in_period = db_session.query(Activity).filter(
+        activities_in_period = db_session.query(Activity).options(defer(Activity.detailed_metrics)).filter(
             and_(
                 Activity.start_time >= start_date,
                 Activity.start_time <= end_date,
@@ -993,15 +1007,8 @@ async def run_calculations_and_caching(job_id: str, db_session: Session, start_d
 
         tss_calculated = 0
         for activity in activities_in_period:
-            if not tss_needs_refresh(activity):
-                continue
-            try:
-                tss = training_stress_service.calculate_tss_for_activity(activity)
-                if tss is not None and tss >= 0:
-                    activity.training_stress_score = tss
-                    tss_calculated += 1
-            except Exception as e:
-                logger.warning(f"Kunne ikke beregne TSS for aktivitet {activity.activity_id}: {e}")
+            if persist_activity_load(db_session, activity):
+                tss_calculated += 1
         
         # 3. Lagre endringer til database
         if power_calculated > 0 or tss_calculated > 0:
@@ -1061,14 +1068,14 @@ async def trigger_full_sync(
         job_id,
     )
 
-async def run_calculations_only(job_id: str, storage: DataStorage, start_date: datetime, end_date: datetime):
+def run_calculations_only(job_id: str, storage: DataStorage, start_date: datetime, end_date: datetime):
     """Kjører kun beregninger og caching for eksisterende data."""
     db_session = None
     try:
         _mark_job_processing(job_id, "Starter beregninger og caching...")
         db_session = SessionLocal()
         
-        result = await run_calculations_and_caching(job_id, db_session, start_date, end_date, storage)
+        result = run_calculations_and_caching(job_id, db_session, start_date, end_date, storage)
         
         sync_jobs[job_id].update({
             "status": "completed", 
@@ -1104,32 +1111,17 @@ async def run_new_activities_sync(job_id: str, garmin_client: GarminClient, stor
 
         db_session = SessionLocal()
         
-        # Finn siste aktivitet i databasen
-        latest_activity = db_session.query(Activity).order_by(Activity.start_time.desc()).first()
-        
-        if latest_activity:
-            # Bruk DATOEN til siste aktivitet som startdato (fra og med denne dagen)
-            # Dette sikrer at vi får med alle økter den dagen, også hvis noen mangler
-            # eller har tidligere tidspunkt enn siste lagrede aktivitet.
-            last_activity_time = latest_activity.start_time
-            if last_activity_time.tzinfo is None:
-                last_activity_time = last_activity_time.replace(tzinfo=timezone.utc)
-
-            start_date = datetime.combine(
-                last_activity_time.date(),
-                datetime.min.time(),
-                tzinfo=timezone.utc,
-            )
-            
-            sync_jobs[job_id]["message"] = f"Synkroniserer fra {start_date.strftime('%Y-%m-%d %H:%M')} til nå..."
-            logger.info(f"Starter synkronisering av nye aktiviteter fra {start_date} til nå")
-        else:
-            # Hvis ingen aktiviteter finnes, synkroniser siste 30 dager
-            start_date = datetime.now(timezone.utc) - timedelta(days=30)
-            sync_jobs[job_id]["message"] = f"Ingen eksisterende aktiviteter, synkroniserer siste 30 dager..."
-            logger.info(f"Ingen eksisterende aktiviteter, starter synkronisering av siste 30 dager")
-        
-        end_date = datetime.now(timezone.utc)
+        latest = db_session.query(Activity.start_time, Activity.local_start_date).filter(
+            Activity.start_time.isnot(None)
+        ).order_by(Activity.start_time.desc()).first()
+        today = local_date_from_utc(datetime.now(timezone.utc))
+        first = today - timedelta(days=29)
+        if latest:
+            local_day = latest.local_start_date or local_date_from_utc(latest.start_time)
+            first = min(today, local_day) - timedelta(days=settings.ACTIVITY_SYNC_OVERLAP_DAYS)
+        # Garmin leser kalenderdatoer, også mens UTC fremdeles er i går.
+        start_date = datetime.combine(first, datetime.min.time(), tzinfo=timezone.utc)
+        end_date = datetime.combine(today, datetime.max.time(), tzinfo=timezone.utc)
         
         sync_service = SyncService(garmin_client, storage, db_session)
         
@@ -1149,7 +1141,10 @@ async def run_new_activities_sync(job_id: str, garmin_client: GarminClient, stor
             sync_run_id=_job_sync_run_id(job_id),
         )
 
-        set_job_phase(job_id, 1, NEW_ACTIVITIES_PHASES, f"Steg 2/{NEW_ACTIVITIES_PHASES}: Garmin performance metrics…")
+        if not activity_outcome(activity_result)["base_sync_success"]:
+            await _finalize_sync_job(job_id, {"activities": activity_result}, storage, start_date, end_date)
+            return
+        set_job_phase(job_id, 1, NEW_ACTIVITIES_PHASES, f"Steg 2/{NEW_ACTIVITIES_PHASES}: Prestasjonsdata fra Garmin…")
         performance_result = await sync_service.sync_garmin_performance_metrics(
             start_date,
             end_date,
@@ -1158,18 +1153,10 @@ async def run_new_activities_sync(job_id: str, garmin_client: GarminClient, stor
         )
 
         set_job_phase(job_id, 2, NEW_ACTIVITIES_PHASES, f"Steg 3/{NEW_ACTIVITIES_PHASES}: HRV til database…")
-        hrv_service = HRVService(storage)
-        hrv_result = hrv_service.sync_hrv_data_to_database(
-            db_session,
-            start_date.strftime('%Y-%m-%d'),
-            end_date.strftime('%Y-%m-%d'),
-        )
+        hrv_result = await asyncio.to_thread(_store_hrv, storage, start_date, end_date)
         body_battery_result = {"message": "Allerede synket via helsedata i steg 1"}
 
-        set_job_phase(job_id, 3, NEW_ACTIVITIES_PHASES, f"Steg 4/{NEW_ACTIVITIES_PHASES}: Beregninger og caching…")
-        await run_calculations_and_caching(job_id, db_session, start_date, end_date, storage)
-
-        activity_ids = _activity_ids_from_sync_result(activity_result)
+        set_job_phase(job_id, 3, NEW_ACTIVITIES_PHASES, "Steg 4/4: Kontrollerer synkroniseringen…")
         combined_result = {
             "_total_phases": NEW_ACTIVITIES_PHASES,
             "activities": activity_result,
@@ -1182,9 +1169,7 @@ async def run_new_activities_sync(job_id: str, garmin_client: GarminClient, stor
             },
             "message": "Synkronisering av nye aktiviteter fullført",
         }
-        _finalize_sync_job(
-            job_id, combined_result, db_session, storage, start_date, end_date, activity_ids
-        )
+        await _finalize_sync_job(job_id, combined_result, storage, start_date, end_date)
         logger.info(f"Synkronisering av nye aktiviteter fullført for jobb {job_id}")
         
     except Exception as e:
@@ -1197,6 +1182,36 @@ async def run_new_activities_sync(job_id: str, garmin_client: GarminClient, stor
     finally:
         if db_session:
             db_session.close()
+
+async def _retry_metrics(job_id: str):
+    from ..services.sync_modules.metric_isolation import retry_pending_metrics
+
+    _mark_job_processing(job_id, "Prøver manglende beregninger på nytt…")
+    try:
+        with SessionLocal() as db:
+            batch = await retry_pending_metrics(db)
+        summary = batch["summary"]
+        failed = summary["metrics_confidence"] == "reduced"
+        message = "Noen beregninger mangler fortsatt." if failed else "Ingen beregninger gjenstår i denne jobben."
+        sync_jobs[job_id].update(status="failed" if failed else "completed", message=message,
+                                 error=message if failed else None, result={"summary": summary},
+                                 end_time=datetime.now(timezone.utc))
+    except Exception:
+        logger.exception("Ny beregning feilet")
+        sync_jobs[job_id].update(status="failed", error="Kunne ikke fullføre beregningene.",
+                                 end_time=datetime.now(timezone.utc))
+
+
+@router.post("/metrics/retry", status_code=202)
+def trigger_metrics_retry(background_tasks: BackgroundTasks):
+    job_id, job, reused = _enqueue_sync_job("metrics_retry", "Nytt beregningsforsøk er lagt i kø.")
+    if reused:
+        if job.get("job_type") != "metrics_retry":
+            raise HTTPException(status_code=409, detail="Vent til pågående synkronisering er ferdig.")
+        return _existing_job_response("Beregningen er allerede i gang.", job_id, job)
+    background_tasks.add_task(_retry_metrics, job_id)
+    return _completed_job_response("Prøver manglende beregninger på nytt.", job_id)
+
 
 @router.post("/calculations", status_code=202)
 async def trigger_calculations(

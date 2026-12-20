@@ -242,6 +242,20 @@ class DataStorage:
         )
         logger.info(f"Lastet aktivitetsdetaljer på nytt: {len(self._activity_details_df)} rader")
 
+    def existing_fit_ids(self) -> set[str]:
+        """Les bare ID-kolonnen én gang for en hel periode, ikke alle FIT-rader per økt."""
+        import polars as pl
+
+        if not os.path.exists(self.activity_details_file):
+            return set()
+        ids = (
+            pl.scan_parquet(self.activity_details_file)
+            .select("activity_id")
+            .unique()
+            .collect()["activity_id"]
+        )
+        return {str(value) for value in ids if value is not None}
+
     def get_activity_details(self, activity_id: int, force_reload: bool = False) -> Optional[pd.DataFrame]:
         """Henter FIT-rader for én aktivitet uten å laste hele parquet-filen."""
         if force_reload:

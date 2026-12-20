@@ -232,7 +232,7 @@ def extract_stats_from_result(result: Any) -> Dict[str, int]:
                 pass
 
     # Nestede summaries (vanlig i full_sync-resultater)
-    for key in ("activities", "health", "fit", "summary", "stats"):
+    for key in ("activities", "sync_result", "health", "fit", "summary", "stats"):
         nested = result.get(key)
         if isinstance(nested, dict):
             nested_stats = extract_stats_from_result(nested)
@@ -272,13 +272,15 @@ def finish_run_for_job(
     db = SessionLocal()
     try:
         stats = extract_stats_from_result(result)
+        if status == "failed":
+            stats["failed"] = max(1, stats["failed"])
         complete_sync_run(
             db,
             run_id,
             status=status,
-            inserted=stats["inserted"],
-            updated=stats["updated"],
-            skipped=stats["skipped"],
+            inserted=stats["inserted"] or None,
+            updated=stats["updated"] or None,
+            skipped=stats["skipped"] or None,
             failed=stats["failed"],
             last_error=error,
         )
