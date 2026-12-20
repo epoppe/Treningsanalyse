@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import multiprocessing
 import os
+import threading
+import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -44,7 +48,7 @@ def metric_timeout_seconds() -> float:
         value = float(raw)
     except ValueError:
         return DEFAULT_METRIC_TIMEOUT_SECONDS
-    return value if value > 0 else DEFAULT_METRIC_TIMEOUT_SECONDS
+    return value if math.isfinite(value) and value > 0 else DEFAULT_METRIC_TIMEOUT_SECONDS
 
 
 def default_snapshot_timeout_seconds() -> float:
@@ -55,7 +59,7 @@ def default_snapshot_timeout_seconds() -> float:
         value = float(raw)
     except ValueError:
         return DEFAULT_SNAPSHOT_TIMEOUT_SECONDS
-    return value if value > 0 else DEFAULT_SNAPSHOT_TIMEOUT_SECONDS
+    return value if math.isfinite(value) and value > 0 else DEFAULT_SNAPSHOT_TIMEOUT_SECONDS
 
 
 def failure_result(
@@ -91,8 +95,6 @@ def _json_safe(payload: dict) -> dict:
 
 def _isolation_test_worker(task: dict, conn) -> None:
     """Test-hook: aktivitet 'hang' sover, alt annet returnerer med en gang."""
-    import time
-
     activity_id = str(task.get("activity_id"))
     if activity_id == "hang":
         time.sleep(30)
@@ -140,8 +142,6 @@ def _activity_process_entry(task: dict, conn) -> None:
                 skip_snapshot_recalc=True,
             )
             result["timed_out"] = False
-            result["isolated_failure"] = False
-            result["skipped"] = False
             conn.send(_json_safe(result))
         finally:
             db.close()
@@ -391,13 +391,11 @@ class IsolatedMetricCalculator:
         self._snapshot_target = snapshot_target or _snapshot_process_entry
         self._ctx = multiprocessing.get_context("spawn")
         self._proc: Optional[multiprocessing.Process] = None
+        self._cancel = threading.Event()
 
     def close(self) -> None:
-        proc = self._proc
-        self._proc = None
-        if proc is not None and proc.is_alive():
-            proc.kill()
-            proc.join(5)
+        # Bare tråden som startet prosessen skal drepe/lukke den.
+        self._cancel.set()
 
     def _release_parent_transaction(self) -> None:
         if self.db is None:
@@ -408,39 +406,60 @@ class IsolatedMetricCalculator:
             self.db.rollback()
 
     def _run(self, target, args: tuple, timeout: float) -> Optional[dict]:
-        parent_conn, child_conn = self._ctx.Pipe(duplex=False)
-        proc = self._ctx.Process(target=target, args=(*args, child_conn), daemon=True)
-        self._proc = proc
-        proc.start()
-        child_conn.close()
-        proc.join(timeout)
-        if proc.is_alive():
-            logger.error(
-                "Dreper hengende metrikk-prosess etter %.0fs (pid=%s)",
-                timeout,
-                proc.pid,
-            )
-            proc.kill()
-            proc.join(5)
-            parent_conn.close()
-            self._proc = None
-            return None
+        """Én frist for oppstart, hele meldingen og prosessavslutning.
+
+        Les parallelt: join før recv låser store svar, mens poll før recv
+        fortsatt kan henge for alltid etter bare en del av en melding.
+        """
+        deadline = time.monotonic() + timeout
         payload = None
-        try:
-            if parent_conn.poll(2):
+
+        def receive() -> None:
+            nonlocal payload
+            try:
                 payload = parent_conn.recv()
-        except (EOFError, OSError):
-            payload = None
+            except (EOFError, OSError):
+                pass  # Barnet døde før det sendte et komplett resultat.
+            except Exception:
+                logger.warning("Ugyldig svar fra metrikk-prosess", exc_info=True)
+
+        def reap() -> None:
+            if proc.pid is not None:
+                if proc.is_alive():
+                    proc.kill()
+                proc.join(5)
+
+        try:
+            with ExitStack() as cleanup:
+                parent_conn, child_conn = self._ctx.Pipe(duplex=False)
+                cleanup.callback(parent_conn.close)
+                cleanup.callback(child_conn.close)
+                proc = self._ctx.Process(target=target, args=(*args, child_conn), daemon=True)
+                self._proc = proc
+                cleanup.callback(proc.close)
+                reader = threading.Thread(target=receive, name="metric-recv", daemon=True)
+                # Drep barnet først, slik at EOF frigjør leseren ved delvis send.
+                cleanup.callback(lambda: reader.join(1) if reader.ident is not None else None)
+                cleanup.callback(reap)
+                proc.start()
+                child_conn.close()
+                reader.start()
+                while proc.is_alive():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or self._cancel.is_set():
+                        return None
+                    proc.join(min(remaining, 0.1))
+                reader.join(max(0, deadline - time.monotonic()))
+                if reader.is_alive():
+                    return None
+                if proc.exitcode != 0 or not isinstance(payload, dict) or not payload:
+                    raise RuntimeError(f"ugyldig prosessresultat (exit={proc.exitcode})")
+                return payload
+        except Exception as exc:
+            logger.warning("Isolert metrikk-prosess feilet: %s", exc)
+            return {"isolated_failure": True, "ok": False, "error": str(exc)}
         finally:
-            parent_conn.close()
             self._proc = None
-        if payload is None:
-            return {
-                "isolated_failure": True,
-                "ok": False,
-                "error": f"prosess avsluttet uten resultat (exit={proc.exitcode})",
-            }
-        return payload
 
     def _persist_activity_result(self, result: dict) -> None:
         if self.db is None:
@@ -492,10 +511,10 @@ class IsolatedMetricCalculator:
                 activity_id,
                 self.timeout,
             )
-        elif payload.get("isolated_failure") and not payload.get("activity_id"):
+        elif str(payload.get("activity_id")) != activity_id:
             result = failure_result(
                 activity_id,
-                error=str(payload.get("error") or "isolert prosessfeil"),
+                error=str(payload.get("error") or "ugyldig aktivitet i prosessresultat"),
             )
             logger.error(
                 "Metric-beregning feilet isolert for aktivitet %s: %s. Fortsetter synken.",
@@ -506,8 +525,10 @@ class IsolatedMetricCalculator:
             result = dict(payload)
             result.setdefault("activity_id", activity_id)
             result.setdefault("timed_out", False)
+            if result.get("errors"):
+                result["isolated_failure"] = True
             result.setdefault("isolated_failure", False)
-            result.setdefault("skipped", bool(result.get("timed_out") or result.get("isolated_failure")))
+            result["skipped"] = bool(result.get("skipped") or result["timed_out"] or result["isolated_failure"])
             for flag in _RESULT_FLAGS:
                 result.setdefault(flag, False)
             if result.get("isolated_failure"):
