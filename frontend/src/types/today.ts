@@ -3,6 +3,7 @@
 export type DecisionStatus = "recommend" | "abstain" | "insufficient_data" | string;
 
 export interface WorkoutPrescription {
+  workout_type?: string;
   title?: string;
   total_duration_min?: number;
   warmup?: { duration_min?: number; intensity?: string };
@@ -13,6 +14,9 @@ export interface WorkoutPrescription {
     recovery_type?: string;
     target_hr?: number | number[];
     target_pace?: number | number[];
+    target_pace_sec_km?: number[] | null;
+    pace_omitted_reason?: string;
+    intensity_source?: string;
     target_rpe?: number | number[];
   };
   cooldown_min?: number;
@@ -23,6 +27,8 @@ export interface WorkoutPrescription {
   target_rpe?: number | number[];
   intensity_source?: string;
   pace_certainty?: string;
+  limitations?: string[];
+  intensity?: { source?: string; limitations?: string[] };
 }
 
 export interface DecisionReason {
@@ -34,6 +40,14 @@ export interface DecisionReason {
 }
 
 export interface DecisionExplanation {
+  advice?: {
+    assessment: string;
+    supporting: string[];
+    cautions: string[];
+    limitations: string[];
+    confidence_reduced: boolean;
+    adjustment: string;
+  };
   decision?: string;
   decision_status?: DecisionStatus;
   top_reasons?: DecisionReason[];
@@ -47,6 +61,37 @@ export interface DecisionExplanation {
   data_freshness?: Record<string, { status?: string; age_days?: number; freshness?: string }>;
   inputs?: Array<Record<string, unknown>>;
   note?: string;
+}
+
+export interface DataQualityOverview {
+  start: string;
+  end: string;
+  window_days: number;
+  activity: {
+    count: number;
+    active_days: number;
+    latest: string | null;
+    confirmed_empty_days: number;
+    unverified_dates: string[];
+    with_hr: number;
+    with_details: number;
+    with_load: number;
+  };
+  health: Array<{ key: string; label: string; days: number; latest: string | null }>;
+  latest_sync: {
+    job_type: string;
+    status: string;
+    at: string | null;
+    sync_status: string | null;
+    error_category: string | null;
+    message: string | null;
+  } | null;
+  derived: {
+    status: string;
+    skipped_count: number;
+    timed_out_count: number;
+    snapshot_incomplete: boolean;
+  };
 }
 
 export interface AthleteStateDimension {
@@ -75,6 +120,7 @@ export interface PlannedSession {
 
 export interface TodayDashboardPayload {
   as_of?: string;
+  data_quality_overview?: DataQualityOverview;
   generated_at?: string;
   status?: string;
   persisted?: boolean;
@@ -85,7 +131,7 @@ export interface TodayDashboardPayload {
     workout_type?: string;
     workout?: {
       type?: string;
-      duration_min?: number;
+      duration_min?: number | number[];
       target_hr?: number | number[];
       target_pace?: number | number[];
       rationale?: string;

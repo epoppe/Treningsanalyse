@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { AthleteStateCard } from "@/components/cockpit/AthleteStateCard";
+import { DataQualityCard } from "@/components/cockpit/DataQualityCard";
 import { DevelopmentStrip, WeeklyPlanStrip } from "@/components/cockpit/WeeklyPlanStrip";
 import { NextWorkoutCard } from "@/components/cockpit/NextWorkoutCard";
 import { WhyThisWorkout } from "@/components/cockpit/WhyThisWorkout";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
-import { formatNorwegianDate, warningLabel } from "@/components/cockpit/cockpitUtils";
+import { formatNorwegianDate, phaseLabel, warningLabel } from "@/components/cockpit/cockpitUtils";
 import { SinceLastUpdate } from "@/components/cockpit/SinceLastUpdate";
 import { useCockpitSync } from "@/components/cockpit/CockpitSyncProvider";
 import { InsightFeed } from "@/components/cockpit/InsightFeed";
@@ -58,13 +59,15 @@ export default function TodayCockpitPage() {
         </h1>
         {data.training_phase?.phase ? (
           <p className="text-sm text-slate-600">
-            Fase: {String(data.training_phase.phase)}
+            Fase: {phaseLabel(String(data.training_phase.phase))}
             {data.goal?.target_event ? ` · Mål: ${String(data.goal.target_event)}` : ""}
           </p>
         ) : null}
       </header>
 
       <AthleteStateCard state={data.athlete_state} />
+
+      {data.data_quality_overview ? <DataQualityCard overview={data.data_quality_overview} /> : null}
 
       <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
 
