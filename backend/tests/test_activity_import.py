@@ -89,7 +89,7 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
             (failure, "PROVIDER_ERROR", 3),
             (json.JSONDecodeError("bad", "x", 0), "INVALID_RESPONSE", 1),
             ({"unexpected": []}, "INVALID_RESPONSE", 1),
-            ([{"activityId": 1}], "INVALID_RESPONSE", 1),
+            ([{"activityId": "invalid"}], "INVALID_RESPONSE", 1),
             (GarminReauthRequiredError("401"), "AUTH_REQUIRED", 1),
             (requests.Timeout(), "TIMEOUT", 3),
         ):
@@ -103,6 +103,12 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(self.state())
                 self.assertFalse(covered_dates(self.db, DAY.date(), DAY.date()))
                 self.assertEqual(self.client.auth.connectapi.call_count, attempts)
+
+    async def test_invalid_start_time_never_advances_checkpoint(self):
+        result = await self.sync_pages([row(), {"activityId": 2}], [])
+        self.assertEqual(result["sync_status"], "INVALID_RESPONSE")
+        self.assertIsNone(self.run.checkpoint)
+        self.assertIsNone(self.state())
 
     async def test_extended_sync_stops_on_expired_login(self):
         self.client.auth.authenticate.side_effect = GarminReauthRequiredError("401")
@@ -156,8 +162,7 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
     async def test_db_failure_in_second_batch_never_advances_watermark(self):
         original = self.sync.activity_sync._commit_activity_batch
         with patch.object(importer, "ACTIVITY_SYNC_COMMIT_BATCH_SIZE", 1), \
-                patch.object(self.sync.activity_sync, "_commit_activity_batch",
-                             side_effect=[None, RuntimeError("disk")]) as commit:
+                patch.object(self.sync.activity_sync, "_commit_activity_batch") as commit:
             def fail_second():
                 if commit.call_count == 2:
                     raise RuntimeError("disk")
@@ -217,14 +222,17 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(Activity, "1").detailed_metrics["records"][0]["heart_rate"], 125)
 
     async def test_sync_keeps_base_commit_outside_metric_failure(self):
+        visible = []
+
         async def fail_after_base(db, ids):
             with self.session() as reader:
-                self.assertIsNotNone(reader.get(Activity, "1"))
-                self.assertTrue(covered_dates(reader, DAY.date(), DAY.date()))
+                visible.append(reader.get(Activity, "1") is not None)
+                visible.append(bool(covered_dates(reader, DAY.date(), DAY.date())))
             raise RuntimeError("worker")
 
         with patch.object(importer, "run_metric_batch_async", side_effect=fail_after_base):
             result = await self.sync_pages([row()], [], list_only=False)
+        self.assertEqual(visible, [True, True])
         self.assertTrue(result["success"])
         self.assertEqual(result["metrics_confidence"], "reduced")
         self.assertEqual(merge_pending_metric_ids(self.db, []), ["1"])

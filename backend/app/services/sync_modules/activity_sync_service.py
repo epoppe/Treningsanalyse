@@ -461,6 +461,7 @@ class ActivitySyncService:
             "activity_ids": succeeded, "success_count": len(succeeded),
             "total_count": len(candidates), "failed_count": failed,
         }
+
     def _periods(
         self, start: datetime, end: datetime, ignore_sync_state: bool,
     ) -> list[tuple[datetime, datetime]]:
@@ -486,8 +487,8 @@ class ActivitySyncService:
         while left <= right:
             last = min(left + timedelta(days=ACTIVITY_INTERVAL_DAYS - 1), right)
             periods.append((
-                datetime.combine(left, datetime.min.time(), tzinfo=timezone.utc),
-                datetime.combine(last, datetime.max.time(), tzinfo=timezone.utc),
+                start if left == start.date() else datetime.combine(left, datetime.min.time(), tzinfo=timezone.utc),
+                end if last == right else datetime.combine(last, datetime.max.time(), tzinfo=timezone.utc),
             ))
             left = last + timedelta(days=1)
         return periods
