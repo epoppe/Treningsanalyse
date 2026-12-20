@@ -80,11 +80,22 @@ def normalize_timestamp(value: Any) -> Optional[datetime]:
     return parsed.astimezone(timezone.utc)
 
 
-def _prefer_valid(primary: Any, fallback: Any) -> Optional[float]:
-    primary_number = normalize_finite_number(primary)
-    if primary_number is not None:
-        return primary_number
-    return normalize_finite_number(fallback)
+def _first_present(record: Mapping[str, Any], keys: Sequence[str]) -> Any:
+    for key in keys:
+        if key in record and record.get(key) is not None:
+            return record.get(key)
+    return None
+
+
+def _first_valid_number(record: Mapping[str, Any], keys: Sequence[str]) -> Optional[float]:
+    """Velg første gyldige tall. 0.0 er gyldig og stopper videre alias-søk."""
+    for key in keys:
+        if key not in record:
+            continue
+        number = normalize_finite_number(record.get(key))
+        if number is not None:
+            return number
+    return None
 
 
 def _normalize_coordinate(value: Any, *, latitude: bool) -> Optional[float]:
@@ -112,26 +123,22 @@ def _record_list(details_or_records: Any) -> List[Any]:
 
 
 def _normalize_one(activity_id: int, record: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    timestamp = normalize_timestamp(record.get("timestamp"))
+    timestamp = normalize_timestamp(_first_present(record, ("timestamp", "time", "record_timestamp")))
     if timestamp is None:
         return None
-    latitude = record.get("position_lat")
-    if latitude is None:
-        latitude = record.get("latitude")
-    longitude = record.get("position_long")
-    if longitude is None:
-        longitude = record.get("longitude")
+    latitude = _first_present(record, ("position_lat", "latitude"))
+    longitude = _first_present(record, ("position_long", "longitude"))
     return {
         "activity_id": int(activity_id),
         "timestamp": timestamp,
         "latitude": _normalize_coordinate(latitude, latitude=True),
         "longitude": _normalize_coordinate(longitude, latitude=False),
-        "distance": normalize_finite_number(record.get("distance")),
-        "speed": _prefer_valid(record.get("enhanced_speed"), record.get("speed")),
-        "heart_rate": normalize_finite_number(record.get("heart_rate")),
+        "distance": _first_valid_number(record, ("distance", "enhanced_distance", "enhancedDistance")),
+        "speed": _first_valid_number(record, ("enhanced_speed", "enhancedSpeed", "speed")),
+        "heart_rate": _first_valid_number(record, ("heart_rate", "heartrate", "hr")),
         "cadence": normalize_finite_number(record.get("cadence")),
         "temperature": normalize_finite_number(record.get("temperature")),
-        "altitude": _prefer_valid(record.get("enhanced_altitude"), record.get("altitude")),
+        "altitude": _first_valid_number(record, ("enhanced_altitude", "enhancedAltitude", "altitude")),
     }
 
 
@@ -143,7 +150,7 @@ def summarize_fit_normalization(
     valid = len(parquet_records)
     enhanced_speed_count = 0
     for record in source_records:
-        if isinstance(record, Mapping) and normalize_finite_number(record.get("enhanced_speed")) is not None:
+        if isinstance(record, Mapping) and _first_valid_number(record, ("enhanced_speed", "enhancedSpeed")) is not None:
             enhanced_speed_count += 1
     return {
         "received": received,

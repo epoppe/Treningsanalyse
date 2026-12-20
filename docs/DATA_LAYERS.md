@@ -42,7 +42,7 @@ cd backend && PYTHONPATH=. .venv/bin/python -m pytest tests/test_layer_boundarie
 
 Parsed FIT-records normaliseres i `app/services/fit_record_normalizer.py` før lagring. Ordinær FIT-synk, aktivitetsendepunktet `/api/activities/{id}/details` og materialisering fra rå JSON bruker samme funksjon.
 
-Parquet-skjemaet er uendret. Hastighet tar `enhanced_speed` når verdien er gyldig, også `0.0`, ellers `speed`. Høyde tar `enhanced_altitude` når verdien er gyldig, også `0` og negative høyder, ellers `altitude`. Manglende felt blir `None`, ikke kunstig null. Naive FIT-tidsstempler tolkes som UTC. Records uten gyldig timestamp utelates.
+Parquet-skjemaet er uendret. Hastighet tar `enhanced_speed` eller `enhancedSpeed` når verdien er gyldig, også `0.0`, ellers `speed`. Høyde tar `enhanced_altitude` eller `enhancedAltitude` når verdien er gyldig, også `0` og negative høyder, ellers `altitude`. Puls leses fra `heart_rate`, `heartrate` eller `hr`. Distanse leses fra `distance`, `enhanced_distance` eller `enhancedDistance`. Manglende felt blir `None`, ikke kunstig null. Naive FIT-tidsstempler tolkes som UTC. Records uten gyldig timestamp utelates.
 
 Tidligere lagrede aktiviteter skrives ikke om automatisk. Eldre Parquet-filer kan derfor mangle `distance`, ha brukt `speed` selv om `enhanced_speed` fantes, eller ha mistet gyldig `0.0` fordi eldre kode brukte `or`. Ny henting eller synk av samme aktivitet lagrer den felles normaliseringen.
 
