@@ -9,7 +9,7 @@ export type AnalysisSession =
   | "threshold"
   | "vo2"
   | "race";
-export type AnalysisTab = "utvikling" | "sammenhenger" | "historikk" | "coaching";
+export type AnalysisTab = "utvikling" | "sammenhenger" | "historikk" | "coaching" | "personlig";
 
 export type EvidenceBand = "strong" | "supported" | "emerging" | "insufficient";
 export type TrendDirection = "improving" | "stable" | "declining" | "uncertain" | string;
@@ -295,6 +295,46 @@ export interface PeriodComparisonPayload {
   exact_range?: boolean;
   rows: PeriodComparisonRow[];
   disclaimer?: string;
+}
+
+export interface RobustBaseline {
+  n: number;
+  median: number;
+  mad: number;
+  p25: number;
+  p75: number;
+}
+
+export interface PersonalBaselinesPayload {
+  as_of: string;
+  baseline_ends: string;
+  metrics: Record<string, RobustBaseline | null>;
+}
+
+export interface PersonalGoalDistance {
+  distance: string;
+  estimate_sec?: number | null;
+  model: string;
+  sample_count: number;
+  uncertainty_sec?: { low_sec: number; high_sec: number } | null;
+  history?: Array<{ days: number; change_sec?: number | null }>;
+}
+
+export interface PersonalGoalsPayload {
+  distances: PersonalGoalDistance[];
+}
+
+export interface PersonalAdvicePayload {
+  count: number;
+  adherence_rate?: number | null;
+  note?: string;
+  adaptive_model?: { reason?: string };
+  evaluations?: Array<{
+    recommendation_date?: string;
+    recommended?: string | null;
+    actual?: string | null;
+    outcome?: string | null;
+  }>;
 }
 
 export interface AnalysisFilters {

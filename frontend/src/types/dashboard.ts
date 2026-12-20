@@ -111,4 +111,6 @@ export interface ComparableSessionsPayload {
   baseline_median_quality?: number | null;
   matches?: ComparableSessionMatch[];
   limitations?: string[];
+  uncertainty?: string;
+  surface?: string;
 }

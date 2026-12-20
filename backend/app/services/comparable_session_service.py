@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from statistics import median
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session, joinedload
 
+from ..database.models import BodyBattery, HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity, ActivityRouteFingerprint
 from ..storage import DataStorage
-from ..utils.activity_filters import is_running_activity
+from ..utils.activity_filters import TREADMILL_TYPE_KEYS, is_running_activity
+from .activity_time import activity_local_date
 from .session_classifier_service import SessionClassifierService
 from .session_quality_service import SessionQualityService
 
@@ -18,7 +21,10 @@ DURATION_TOLERANCE_PCT = 0.20
 TEMP_TOLERANCE_C = 8.0
 ELEVATION_TOLERANCE_M = 80.0
 HR_TOLERANCE_BPM = 12.0
+WIND_TOLERANCE_MPS = 3.0
 MIN_COMPARABLE = 3
+BASELINE_WINDOWS = (7, 28, 42, 90)
+STANDARDIZED_SPEED_MPS = (2.6, 3.2)
 
 
 class ComparableSessionService:
@@ -71,8 +77,11 @@ class ComparableSessionService:
         )
 
         scored: List[Tuple[float, Activity, Dict[str, Any]]] = []
+        reference_indoor = _is_treadmill(activity)
         for candidate in candidates:
             if not is_running_activity(candidate, include_treadmill=include_treadmill):
+                continue
+            if _is_treadmill(candidate) != reference_indoor:
                 continue
             match = self._score_similarity(activity, candidate, session_type, fingerprint)
             if match["similarity"] >= 0.45:
@@ -86,13 +95,20 @@ class ComparableSessionService:
                 {
                     "activity_id": candidate.activity_id,
                     "activity_name": candidate.activity_name,
-                    "date": candidate.start_time.date().isoformat() if candidate.start_time else None,
+                    "date": activity_local_date(candidate).isoformat() if candidate.start_time else None,
                     "similarity": round(similarity, 3),
                     "match_reasons": details.get("reasons", []),
                     "distance_m": candidate.distance,
                     "duration_s": candidate.duration,
                     "average_heart_rate": candidate.average_heart_rate,
+                    "average_speed": candidate.average_speed,
                     "temperature": candidate.temperature,
+                    "wind_speed": candidate.wind_speed,
+                    "surface": "treadmill" if _is_treadmill(candidate) else "outdoor",
+                    "running_economy": candidate.running_economy,
+                    "hr_drift_pct": candidate.hr_drift_pct,
+                    "decoupling_percent": candidate.decoupling_percent,
+                    "recovery_time_h": candidate.recovery_time,
                     "quality_score": quality.get("quality_score"),
                     "session_type": quality.get("session_type"),
                 }
@@ -104,6 +120,8 @@ class ComparableSessionService:
             "session_type": session_type,
             "matches": matches,
             "count": len(matches),
+            "surface": "treadmill" if _is_treadmill(activity) else "outdoor",
+            "uncertainty": _uncertainty(len(matches)),
         }
 
     def compare_to_personal_baseline(
@@ -158,6 +176,8 @@ class ComparableSessionService:
                 if len(peer_scores) >= MIN_COMPARABLE
                 else ["few_comparable_sessions — percentile uncertain"]
             ),
+            "uncertainty": _uncertainty(len(peer_scores)),
+            "surface": comparable.get("surface"),
         }
 
     def _score_similarity(
@@ -223,5 +243,144 @@ class ComparableSessionService:
                 reasons.append("similar_hr_intensity")
             weight += 0.05
 
+        if reference.average_speed and candidate.average_speed and reference.average_speed > 0:
+            ratio = abs(float(candidate.average_speed) - float(reference.average_speed)) / float(reference.average_speed)
+            if ratio <= 0.08:
+                score += 0.06 * (1 - ratio / 0.08)
+                reasons.append("similar_speed")
+            weight += 0.06
+
+        if reference.wind_speed is not None and candidate.wind_speed is not None:
+            delta = abs(float(candidate.wind_speed) - float(reference.wind_speed))
+            if delta <= WIND_TOLERANCE_MPS:
+                score += 0.04 * (1 - delta / WIND_TOLERANCE_MPS)
+                reasons.append("similar_wind")
+            weight += 0.04
+
         similarity = score / weight if weight > 0 else 0.0
         return {"similarity": similarity, "reasons": reasons}
+
+
+def _is_treadmill(activity: Activity) -> bool:
+    type_key = activity.activity_type.type_key if activity.activity_type is not None else ""
+    return (type_key or "").lower() in TREADMILL_TYPE_KEYS
+
+
+def _uncertainty(count: int) -> str:
+    if count < MIN_COMPARABLE:
+        return "high"
+    if count < 8:
+        return "medium"
+    return "low"
+
+
+def _robust(values: Sequence[float]) -> Optional[Dict[str, Any]]:
+    clean = sorted(float(value) for value in values if value is not None)
+    if not clean:
+        return None
+    center = float(median(clean))
+    mad = float(median([abs(value - center) for value in clean]))
+    return {
+        "n": len(clean),
+        "median": round(center, 2),
+        "mad": round(mad, 2),
+        "p25": round(clean[max(0, (len(clean) - 1) // 4)], 2),
+        "p75": round(clean[min(len(clean) - 1, (3 * (len(clean) - 1)) // 4)], 2),
+    }
+
+
+def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
+    """Robuste personlige normalverdier. Vinduet slutter dagen før `day`."""
+    windows: Dict[str, Dict[str, Any]] = {}
+    activities = (
+        db.query(Activity)
+        .options(joinedload(Activity.activity_type))
+        .filter(Activity.start_time.isnot(None))
+        .all()
+    )
+    for window in BASELINE_WINDOWS:
+        start = day - timedelta(days=window)
+        end = day - timedelta(days=1)
+        hrv = [
+            float(row.rmssd)
+            for row in db.query(HRV.rmssd).filter(
+                HRV.measurement_date >= start,
+                HRV.measurement_date <= end,
+                HRV.rmssd.isnot(None),
+            )
+        ]
+        rhr = [
+            float(row.resting_heart_rate)
+            for row in db.query(RestingHeartRate.resting_heart_rate).filter(
+                RestingHeartRate.measurement_date >= start,
+                RestingHeartRate.measurement_date <= end,
+                RestingHeartRate.resting_heart_rate.isnot(None),
+            )
+        ]
+        sleep = [
+            float(row.total_sleep_time) / 3600.0
+            for row in db.query(Sleep.total_sleep_time).filter(
+                Sleep.sleep_date >= start,
+                Sleep.sleep_date <= end,
+                Sleep.total_sleep_time.isnot(None),
+            )
+        ]
+        battery = [
+            float(row.max_body_battery)
+            for row in db.query(BodyBattery.max_body_battery).filter(
+                BodyBattery.date >= start,
+                BodyBattery.date <= end,
+                BodyBattery.max_body_battery.isnot(None),
+            )
+        ]
+        hr_speed: List[float] = []
+        economy: List[float] = []
+        decoupling: List[float] = []
+        recovery: List[float] = []
+        for activity in activities:
+            local_day = activity_local_date(activity)
+            if local_day < start or local_day > end:
+                continue
+            if not is_running_activity(activity, include_treadmill=False):
+                continue
+            speed = activity.average_speed
+            if (
+                speed is not None
+                and STANDARDIZED_SPEED_MPS[0] <= float(speed) <= STANDARDIZED_SPEED_MPS[1]
+                and activity.average_heart_rate is not None
+            ):
+                hr_speed.append(float(activity.average_heart_rate))
+            if activity.running_economy is not None:
+                economy.append(float(activity.running_economy))
+            if activity.decoupling_percent is not None:
+                decoupling.append(float(activity.decoupling_percent))
+            if (
+                activity.total_training_effect is not None
+                and float(activity.total_training_effect) >= 3.5
+                and activity.recovery_time is not None
+            ):
+                recovery.append(float(activity.recovery_time))
+        windows[str(window)] = {
+            "hrv_rmssd": _robust(hrv),
+            "resting_heart_rate": _robust(rhr),
+            "sleep_hours": _robust(sleep),
+            "body_battery_max": _robust(battery),
+            "hr_at_standardized_speed": _robust(hr_speed),
+            "running_economy": _robust(economy),
+            "aerobic_decoupling": _robust(decoupling),
+            "recovery_after_hard_h": _robust(recovery),
+        }
+    return {
+        "as_of": day.isoformat(),
+        "baseline_ends": (day - timedelta(days=1)).isoformat(),
+        "windows_days": list(BASELINE_WINDOWS),
+        "primary_window_days": 28,
+        "metrics": windows["28"],
+        "by_window": windows,
+        "method": "median_mad_percentiles",
+        "limitations": [
+            "baseline_excludes_as_of_day",
+            "treadmill_excluded_from_running_baselines",
+            "missing_values_are_omitted_not_imputed",
+        ],
+    }

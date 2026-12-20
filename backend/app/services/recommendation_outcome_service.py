@@ -261,10 +261,13 @@ class RecommendationOutcomeService:
         *,
         start_date: date,
         end_date: date,
+        today: Optional[date] = None,
     ) -> Dict[str, Any]:
+        today = today or date.today()
         observations = self._canonical.resolve(start=start_date, end=end_date)
         evaluations = [
-            self.evaluate_recorded_recommendation(row["recommendation_id"]) for row in observations
+            self.evaluate_recorded_recommendation(row["recommendation_id"], today=today)
+            for row in observations
         ]
         return {
             "evaluation_kind": "prospective",
@@ -450,3 +453,57 @@ class RecommendationOutcomeService:
         if negative_signals > positive_signals:
             return "unfavorable_response"
         return "inconclusive"
+
+
+def advice_history(
+    db: Session,
+    day: date,
+    storage: Optional[DataStorage] = None,
+) -> Dict[str, Any]:
+    """Historisk evaluering av lagrede råd. Ingen kausal konklusjon og ingen adaptiv modell."""
+    start = day - timedelta(days=89)
+    service = RecommendationOutcomeService(db, storage)
+    period = service.evaluate_recorded_period(start_date=start, end_date=day, today=day)
+    evaluations = period.get("evaluations") or []
+    outcomes: Dict[str, int] = {}
+    adhered = 0
+    comparable = 0
+    rows = []
+    for item in evaluations:
+        outcome = item.get("outcome") or "unknown"
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if item.get("adherence") is not None:
+            comparable += 1
+            if item.get("adherence"):
+                adhered += 1
+        rows.append({
+            "recommendation_date": item.get("recommendation_date"),
+            "recommended": item.get("recommended"),
+            "actual": item.get("actual"),
+            "adherence": item.get("adherence"),
+            "actual_load": item.get("actual_load"),
+            "outcome": outcome,
+            "short_term_response": item.get("short_term_response"),
+            "medium_term_response": item.get("medium_term_response"),
+            "limitations": item.get("limitations") or [],
+        })
+    return {
+        "as_of": day.isoformat(),
+        "start_date": start.isoformat(),
+        "end_date": day.isoformat(),
+        "evaluation_kind": "prospective",
+        "count": len(rows),
+        "adherence_rate": round(adhered / comparable, 2) if comparable else None,
+        "outcomes": outcomes,
+        "evaluations": rows,
+        "adaptive_model": {
+            "trained": False,
+            "activated": False,
+            "reason": "Ingen adaptiv modell trenes eller aktiveres uten tidsbasert validering og tilstrekkelig datagrunnlag.",
+        },
+        "causal_claim": False,
+        "note": (
+            "Avvik mellom anbefalt og faktisk økt, og senere HRV, hvilepuls, søvn eller prestasjon, "
+            "er observasjoner. De viser ikke at rådet forårsaket utfallet."
+        ),
+    }

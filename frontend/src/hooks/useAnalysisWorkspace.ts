@@ -182,6 +182,33 @@ export function useHistoryPerformanceRecovery(months = 12, enabled = true) {
   });
 }
 
+export function usePersonalBaselines() {
+  return useQuery({
+    queryKey: ["analysis", "personal-baselines"],
+    queryFn: () => analysisApi.personalBaselines(),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function usePersonalGoals() {
+  return useQuery({
+    queryKey: ["analysis", "personal-goals"],
+    queryFn: () => analysisApi.personalGoals(),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function usePersonalAdvice() {
+  return useQuery({
+    queryKey: ["analysis", "personal-advice"],
+    queryFn: () => analysisApi.personalAdvice(),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useHistoryAnnotations(limit = 24, enabled = true) {
   return useQuery({
     queryKey: ["analysis", "history-annotations", limit],

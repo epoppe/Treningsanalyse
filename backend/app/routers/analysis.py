@@ -13,6 +13,9 @@ from ..dependencies import get_analysis_service, get_db, get_data_storage, get_g
 from ..services.garmin_client import GarminClient
 import logging
 from ..database.models.activity import Activity
+from ..services.comparable_session_service import personal_baselines
+from ..services.goal_context_service import performance_history
+from ..services.recommendation_outcome_service import advice_history
 from ..services.vo2_max_resolver import build_vo2_max_precise_lookup, resolve_effective_vo2_max
 import json
 
@@ -424,6 +427,32 @@ async def reset_sync_state(key: str, db: Session = Depends(get_db)):
     except Exception as e:
         logger.error(f"Feil ved nullstilling av sync-state: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/personal/baselines")
+def get_personal_baselines(
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    return personal_baselines(db, day or date.today())
+
+
+@router.get("/personal/goals")
+def get_personal_goals(
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    return performance_history(db, day or date.today(), storage)
+
+
+@router.get("/personal/advice")
+def get_personal_advice(
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    return advice_history(db, day or date.today(), storage)
 
 
 @router.get("/summary-stats")

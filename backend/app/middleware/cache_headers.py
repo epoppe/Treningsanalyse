@@ -108,7 +108,13 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
         # Feedback og evidens endres av brukerhandlinger. ETag her er bare path-hash,
         # så en cachet GET ville skjule at prompten skal vekk etter lagret feedback.
         if (
-            path.startswith(("/api/dashboard/", "/api/sync/", "/api/training-stress/", "/api/activities"))
+            path.startswith((
+                "/api/dashboard/",
+                "/api/sync/",
+                "/api/training-stress/",
+                "/api/activities",
+                "/api/analysis/personal/",
+            ))
             or path.endswith("/feedback")
             or path.endswith("/feedback-prompt")
             or path.rstrip("/").endswith("/coaching-evidence")
