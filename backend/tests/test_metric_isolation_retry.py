@@ -45,7 +45,7 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
             return db.query(MetricProvenance).filter_by(metric_key="derived_metrics").one().quality_status
 
     async def test_spawn_reads_committed_base_and_writes_to_separate_session(self):
-        self.db.add(Activity(activity_id="22", start_time=self.now, epoc=32.5))
+        self.db.add(Activity(activity_id="22", start_time=self.now, duration=3600, epoc=32.5))
         self.db.commit()
         with patch.dict(os.environ, {
             "DATABASE_URL": self.url,
