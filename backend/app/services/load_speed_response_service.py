@@ -182,14 +182,22 @@ def _sign(value: float) -> int:
     return 0
 
 
-def _correlation(blocks: list[dict[str, Any]]) -> dict[str, Any]:
-    xs = [float(block["average_weekly_tss"]) for block in blocks]
-    ys = [float(block["speed_change_pct"]) for block in blocks]
+def _correlation(
+    blocks: list[dict[str, Any]],
+    *,
+    exposure_key: str = "average_weekly_tss",
+    outcome_key: str = "speed_change_pct",
+    min_levels: int = MIN_LOAD_LEVELS,
+    insufficient_levels_reason: str = "INSUFFICIENT_LOAD_LEVELS",
+    minimum_levels_key: str = "minimum_load_levels",
+) -> dict[str, Any]:
+    xs = [float(block[exposure_key]) for block in blocks]
+    ys = [float(block[outcome_key]) for block in blocks]
     reasons: list[str] = []
     if len(blocks) < MIN_BLOCKS_FOR_CORRELATION:
         reasons.append("INSUFFICIENT_BLOCKS")
-    if len(set(xs)) < MIN_LOAD_LEVELS:
-        reasons.append("INSUFFICIENT_LOAD_LEVELS")
+    if len(set(xs)) < min_levels:
+        reasons.append(insufficient_levels_reason)
     if len(set(ys)) < 2:
         reasons.append("NO_SPEED_CHANGE_VARIATION")
     rho = None if reasons else spearman_rho(xs, ys)
@@ -216,7 +224,7 @@ def _correlation(blocks: list[dict[str, Any]]) -> dict[str, Any]:
         "leave_one_out_max_rho": None if not leave_one_out else max(leave_one_out),
         "direction_stable": direction_stable,
         "minimum_blocks": MIN_BLOCKS_FOR_CORRELATION,
-        "minimum_load_levels": MIN_LOAD_LEVELS,
+        minimum_levels_key: min_levels,
     }
 
 

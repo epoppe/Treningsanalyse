@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import attributes
 
 from ..database.models.activity import Activity, ActivityLap
 from ..storage import DataStorage
@@ -387,8 +388,9 @@ class SessionClassifierService:
         lt1_hr: Optional[float],
         lt2_hr: Optional[float],
     ) -> Dict[str, Any]:
-        laps: List[ActivityLap] = list(activity.laps or [])
-        if not laps and activity.activity_id:
+        laps_loaded = "laps" not in attributes.instance_state(activity).unloaded
+        laps: List[ActivityLap] = list(activity.laps or []) if laps_loaded else []
+        if not laps_loaded and activity.activity_id:
             laps = (
                 self.db.query(ActivityLap)
                 .filter(ActivityLap.activity_id == activity.activity_id)

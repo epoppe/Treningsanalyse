@@ -150,6 +150,7 @@ test_*.py
 !backend/tests/test_segment_speed_at_hr.py
 !backend/tests/test_segment_speed_standardization.py
 !backend/tests/test_load_speed_response.py
+!backend/tests/test_threshold_speed_response.py
 !backend/tests/test_temperature_quality.py
 !backend/tests/test_temperature_hr_model.py
 !backend/tests/test_temperature_adjusted_history.py
@@ -193,6 +194,7 @@ test_*.py
 !docs/GRADE_HR_MODEL.md
 !docs/COMBINED_HR_ADJUSTMENT.md
 !docs/LOAD_SPEED_RESPONSE.md
+!docs/THRESHOLD_SPEED_RESPONSE.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md
