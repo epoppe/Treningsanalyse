@@ -1,3 +1,4 @@
+import hashlib
 import math
 import polars as pl
 import logging
@@ -7,6 +8,7 @@ from ..storage import DataStorage
 from ..database.models.activity import Activity
 from ..utils.activity_filters import is_running_activity
 from ..cache.cache_manager import get_cache_manager
+from .metric_provenance_service import ALGORITHM_VERSIONS
 from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
@@ -92,6 +94,25 @@ class PowerService:
         # Garmin lar verdien falle lavere på nedoverbakker
         return max(total_power, 60.0)  # Redusert minimum fra 80W til 60W
 
+    @staticmethod
+    def _fill_missing_power(activity: Activity, result: Dict[str, Any], db: Session, commit: bool) -> None:
+        """Fyll hull, men ikke erstatt målt effekt eller andre historiske verdier."""
+        if activity.average_power is not None:
+            return
+        activity.average_power = result["average_power_watts"]
+        if activity.max_power is None:
+            activity.max_power = result["max_power_watts"]
+        if activity.normalized_power is None:
+            activity.normalized_power = result["average_power_watts"]
+        if commit:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        else:
+            db.flush()
+
     def calculate_activity_power(self, activity_id: int, db: Session, mass_kg: Optional[float] = None, *, commit: bool = True) -> Optional[Dict[str, Any]]:
         """
         Beregner power for en løpeaktivitet basert på FIT-data.
@@ -99,18 +120,12 @@ class PowerService:
         Args:
             activity_id: Aktivitetens ID
             db: Database session
-            mass_kg: Løperens masse (bruker standard hvis ikke spesifisert)
+            mass_kg: Eksplisitt masse gir en simulering uten lagring i aktiviteten.
             
         Returns:
             Dictionary med power-statistikk
         """
         try:
-            # Sjekk cache først
-            cached_power = self.cache.get_power(str(activity_id))
-            if cached_power is not None:
-                logger.debug(f"Power cache hit for activity {activity_id}")
-                return cached_power
-            
             # Hent aktivitet fra database
             activity = (
                 db.query(Activity)
@@ -127,13 +142,14 @@ class PowerService:
                 logger.info(f"Aktivitet {activity_id} er ikke en utendørs løpeaktivitet: {type_key}")
                 return None
             
-            # Bruk standard masse hvis ikke spesifisert
-            if mass_kg is None:
-                mass_kg = self.MASS
+            use_profile = mass_kg is None
+            mass_kg = float(self.MASS if use_profile else mass_kg)
+            if not math.isfinite(mass_kg) or mass_kg <= 0:
+                raise HTTPException(status_code=422, detail="Mass must be a positive finite number")
             
             # Hent FIT-data
             details_df = self.storage.get_activity_details(activity_id)
-            if details_df is None or details_df.empty:
+            if details_df is None or len(details_df) == 0:
                 logger.warning(f"Ingen FIT-data tilgjengelig for aktivitet {activity_id}")
                 raise HTTPException(status_code=404, detail="No FIT data available for this activity")
             
@@ -143,8 +159,10 @@ class PowerService:
                 logger.warning(f"Mangler nødvendige kolonner for power-beregning: {required_columns}")
                 raise HTTPException(status_code=404, detail="Missing required data columns for power calculation")
             
-            # Konverter til Polars hvis det er pandas (for kompatibilitet)
-            if hasattr(details_df, 'to_dict'):  # pandas DataFrame
+            # Fingeravtrykk og beregning må lese nøyaktig de samme FIT-radene.
+            columns = ["timestamp", "speed", "grade", "vertical_oscillation", "stance_time"]
+            details_df = details_df[[col for col in columns if col in details_df.columns]]
+            if not isinstance(details_df, pl.DataFrame):
                 details_df = pl.from_pandas(details_df)
             
             # Filtrer ut rader med gyldig speed og timestamp data
@@ -159,7 +177,22 @@ class PowerService:
                 raise HTTPException(status_code=404, detail="Insufficient data points for power calculation")
             
             # Sorter etter timestamp
-            valid_data = valid_data.sort('timestamp')
+            valid_data = valid_data.sort("timestamp", maintain_order=True)
+            fingerprint = self.cache.get_cache_key(
+                "power",
+                version=ALGORITHM_VERSIONS["average_power"],
+                fit_sha256=hashlib.sha256(valid_data.serialize(format="binary")).hexdigest(),
+                mass_kg=mass_kg,
+                activity_type=activity.activity_type.type_key,
+                distance=activity.distance,
+                duration=activity.duration,
+                average_speed=activity.average_speed,
+            )
+            cached_power = self.cache.get_power(str(activity_id), fingerprint=fingerprint)
+            if cached_power is not None:
+                if use_profile:
+                    self._fill_missing_power(activity, cached_power, db, commit)
+                return cached_power
             
             # Beregn power for hvert datapunkt
             power_values = []
@@ -187,24 +220,6 @@ class PowerService:
             # Beregn power zones (basert på gjennomsnittlig power)
             power_zones = self._calculate_power_zones(power_values, avg_power)
             
-            # Lagre i database hvis vi har en power-kolonne
-            # TODO: Legg til power-kolonne i Activity-modellen hvis nødvendig
-            
-            # Lagre power-verdier i databasen
-            try:
-                activity.average_power = round(avg_power, 1)
-                activity.max_power = round(max_power, 1)
-                activity.normalized_power = round(avg_power, 1)  # For løping er normalized power ofte lik average power
-                if commit:
-                    db.commit()
-                    logger.info(f"Lagret power-verdier i database for aktivitet {activity_id}")
-                else:
-                    db.flush()
-            except Exception as e:
-                logger.error(f"Kunne ikke lagre power-verdier i database for aktivitet {activity_id}: {e}")
-                if commit:
-                    db.rollback()
-            
             logger.info(f"Beregnet power for aktivitet {activity_id}: avg={avg_power:.1f}W, max={max_power:.1f}W")
             
             result = {
@@ -218,8 +233,11 @@ class PowerService:
                 "calculation_method": "calculated"
             }
             
-            # Cache resultatet
-            self.cache.set_power(str(activity_id), result)
+            if use_profile:
+                self._fill_missing_power(activity, result, db, commit)
+            # Ved batch/synk eier kalleren transaksjonen, også ved rollback.
+            if commit:
+                self.cache.set_power(str(activity_id), result, fingerprint=fingerprint)
             
             return result
             
