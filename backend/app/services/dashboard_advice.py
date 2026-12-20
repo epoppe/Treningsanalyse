@@ -1,5 +1,7 @@
 """Forklar den eksisterende beslutningen uten å beregne en ny anbefaling."""
 
+from .update_delta_service import UpdateDeltaService
+
 # Samme faktor kan trekke i begge retninger. Bruk den registrerte effekten,
 # ikke en antakelse om retningen basert på faktornavnet alene.
 _SUPPORT = {
@@ -30,12 +32,56 @@ _QUALITY = {
 _STATE = {"missing": "mangler", "aging": "er noe eldre", "stale": "er utdatert"}
 
 
-def explain_advice(brief: dict, quality: dict) -> dict:
+def _comparison(brief: dict, previous: dict | None) -> dict | None:
+    if not previous:
+        return None
+    rec = brief.get("recommendation") or {}
+    inputs = (brief.get("decision_explanation") or {}).get("inputs") or []
+    current = {
+        "recommended_workout_type": rec.get("workout_type"),
+        "input_context": {
+            "context_summary": {item.get("metric"): item.get("value") for item in inputs},
+            "training_phase": brief.get("training_phase"),
+        },
+    }
+    delta = UpdateDeltaService().compute(previous, current)
+    before = previous.get("decision_trace") or {}
+    if isinstance(before, dict):
+        before = before.get("items") or []
+    previous_effects = {item.get("factor"): item.get("effect") for item in before}
+    changes = []
+    for item in brief.get("decision_trace") or []:
+        key, effect = item.get("factor"), item.get("effect")
+        if key not in previous_effects or previous_effects[key] == effect:
+            continue
+        reason = _CAUTION.get((key, effect)) or _SUPPORT.get((key, effect))
+        if reason:
+            changes.append(reason)
+    if not changes:
+        for change in delta["material_changes"]:
+            if change["metric"] == "training_phase":
+                changes.append("Du er i en annen treningsfase.")
+            elif change["metric"] in {"readiness", "tsb", "hrv_delta_pct"}:
+                label = {"readiness": "Dagsformen", "tsb": "Belastningsbalansen",
+                         "hrv_delta_pct": "HRV sammenlignet med normalen"}[change["metric"]]
+                direction = "høyere" if change["after"] > change["before"] else "lavere"
+                changes.append(f"{label} er {direction} enn i går.")
+    return {
+        "previous_workout": previous.get("recommended_workout_type"),
+        "previous_status": previous.get("decision_status"),
+        "changed": bool(delta["recommendation_changed"] or previous.get("decision_status") != rec.get("decision_status")),
+        "changes": changes[:2],
+    }
+
+
+def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> dict:
     rec = brief.get("recommendation") or {}
     status = rec.get("decision_status")
     evidence = brief.get("evidence") or {}
     support, caution, limitations = [], [], []
-    for item in brief.get("decision_trace") or []:
+    # Prioriter krav og sperrer foran svakere signaler, behold ellers modellens rekkefølge.
+    priority = {"requires_rest": 0, "requires_recovery": 0, "blocks_hard_session": 1}
+    for item in sorted(brief.get("decision_trace") or [], key=lambda i: priority.get(i.get("effect"), 2)):
         pair = (item.get("factor"), item.get("effect"))
         if pair in _CAUTION:
             caution.append(_CAUTION[pair])
@@ -46,7 +92,9 @@ def explain_advice(brief: dict, quality: dict) -> dict:
     for factor in evidence.get("quality_factors") or []:
         state, _, key = factor.partition("_")
         if key in _QUALITY and state in _STATE:
-            limitations.append(f"{_QUALITY[key]} {_STATE[state]}.")
+            age = ((brief.get("data_freshness") or {}).get(key) or {}).get("age_days")
+            suffix = f" ({age} dager)" if state != "missing" and age is not None and age >= 0 else ""
+            limitations.append(f"{_QUALITY[key]} {_STATE[state]}{suffix}.")
         elif factor == "low_data_quality_score":
             limitations.append("Rådgiveren har et begrenset datagrunnlag.")
         elif factor == "derived_metrics_incomplete":
@@ -71,6 +119,11 @@ def explain_advice(brief: dict, quality: dict) -> dict:
         limitations.append("Noen beregninger er ikke ferdige.")
     if quality["activity"]["unverified_dates"]:
         limitations.append("Ubekreftede dager kan skjule belastning. De er ikke nødvendigvis hviledager.")
+    for source in quality.get("sources", []):
+        if source["key"] in {"sleep", "resting_heart_rate"} and source["age_days"] != 0:
+            age = source["age_days"]
+            detail = "mangler i perioden" if age is None else f"sist målt for {age} dag{'er' if age != 1 else ''} siden"
+            limitations.append(f"{source['label']}: {detail}.")
 
     if status in {"abstain", "insufficient_data"} or not rec.get("workout_type"):
         assessment = "Ingen entydig anbefaling"
@@ -87,5 +140,6 @@ def explain_advice(brief: dict, quality: dict) -> dict:
         "supporting": list(dict.fromkeys(support)),
         "cautions": list(dict.fromkeys(caution)),
         "limitations": list(dict.fromkeys(limitations)),
+        "since_yesterday": _comparison(brief, previous),
         "adjustment": adjustment,
     }

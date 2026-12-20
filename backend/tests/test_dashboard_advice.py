@@ -24,7 +24,24 @@ class DashboardAdviceTests(unittest.TestCase):
         self.assertEqual(len(advice["supporting"]), 2)
         self.assertEqual(advice["cautions"], [])
         self.assertEqual(advice["limitations"], [])
+        self.assertIsNone(advice["since_yesterday"])
         self.assertEqual(original, self.brief)
+
+    def test_changed_type_without_evidence_does_not_invent_a_cause(self):
+        previous = {"recommended_workout_type": "rest", "decision_status": "recommend"}
+        comparison = explain_advice(self.brief, self.quality, previous)["since_yesterday"]
+        self.assertTrue(comparison["changed"])
+        self.assertEqual(comparison["changes"], [])
+
+    def test_material_change_can_occur_without_changing_workout(self):
+        previous = {
+            "recommended_workout_type": "threshold", "decision_status": "recommend",
+            "input_context": {"context_summary": {"readiness": 65}},
+        }
+        self.brief["decision_explanation"] = {"inputs": [{"metric": "readiness", "value": 80}]}
+        comparison = explain_advice(self.brief, self.quality, previous)["since_yesterday"]
+        self.assertFalse(comparison["changed"])
+        self.assertEqual(comparison["changes"], ["Dagsformen er høyere enn i går."])
 
     def test_abstain_distinguishes_missing_data_from_physiology(self):
         self.brief["recommendation"]["decision_status"] = "abstain"

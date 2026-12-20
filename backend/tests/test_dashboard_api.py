@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -81,13 +82,20 @@ class DashboardApiTests(unittest.TestCase):
         }
         with (
             patch("app.routers.dashboard.CoachingOrchestrator") as orch,
+            patch("app.routers.dashboard.RecommendationLedgerService") as ledger,
             patch("app.routers.dashboard.dashboard_data_quality", return_value={
                 "window_days": 28, "derived": {"status": "fresh"}, "activity": {"unverified_dates": []},
             }),
         ):
             orch.return_value.training_decision_brief.return_value = brief
+            ledger.return_value.get_latest_active_recommendation.return_value = {
+                "recommended_workout_type": "easy_run",
+                "decision_status": "recommend",
+                "decision_trace": {"items": [{"factor": "readiness", "effect": "limits_intensity"}]},
+            }
             client = TestClient(app)
-            res = client.get("/api/dashboard/today")
+            res = client.get("/api/dashboard/today?target_date=2026-08-22")
+        ledger.return_value.get_latest_active_recommendation.assert_called_once_with(as_of_date=date(2026, 8, 21))
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["as_of"], "2026-08-22")
@@ -99,7 +107,9 @@ class DashboardApiTests(unittest.TestCase):
         self.assertEqual(body["data_quality_overview"]["window_days"], 28)
         advice = body["decision_explanation"]["advice"]
         self.assertEqual(advice["supporting"], ["Dagsformen taler for trening."])
-        self.assertEqual(advice["limitations"], ["Terskelmålingen er noe eldre."])
+        self.assertEqual(advice["limitations"], ["Terskelmålingen er noe eldre (46 dager)."])
+        self.assertTrue(advice["since_yesterday"]["changed"])
+        self.assertEqual(advice["since_yesterday"]["changes"], ["Dagsformen taler for trening."])
         self.assertTrue(advice["confidence_reduced"])
         self.assertEqual(body["recommendation"]["confidence"], 0.74)
 

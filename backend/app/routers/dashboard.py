@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -206,9 +206,12 @@ def get_today_dashboard(
         quality = dashboard_data_quality(db, day)
         payload["data_quality_overview"] = quality
         if brief.get("status") == "ok":
+            previous = RecommendationLedgerService(db).get_latest_active_recommendation(
+                as_of_date=day - timedelta(days=1),
+            )
             payload["decision_explanation"] = {
                 **(brief.get("decision_explanation") or {}),
-                "advice": explain_advice(brief, quality),
+                "advice": explain_advice(brief, quality, previous),
             }
         return payload
     except Exception as exc:
