@@ -223,8 +223,8 @@ def _activity_observation(
     }
 
 
-def load_segment_observations(db: Session, day: date, start: date, end: date) -> dict[str, Any]:
-    """Les relevante aktiviteter og segmenter én gang for et lukket datovindu."""
+def load_stored_segment_rows(db: Session, day: date, start: date, end: date) -> dict[str, Any]:
+    """Les lagrede segmenter på segmentnivå før aggregering per aktivitet."""
     current_hash = parameter_hash()
     any_state = db.query(SteadyRunningSegmentState.activity_id).limit(1).first() is not None
     window_filter = _window_filter(day, start, end)
@@ -288,14 +288,20 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
 
     segment_rows = []
     if current_ids:
-        min_speed = _kmh_to_mps(TARGET_SPEEDS_KMH[0] - SPEED_TOLERANCE_KMH)
-        max_speed = _kmh_to_mps(TARGET_SPEEDS_KMH[-1] + SPEED_TOLERANCE_KMH)
         segment_rows = (
             db.query(
                 SteadyRunningSegmentRecord.activity_id,
+                SteadyRunningSegmentRecord.segment_index,
+                SteadyRunningSegmentRecord.start_offset_seconds,
+                SteadyRunningSegmentRecord.end_offset_seconds,
                 SteadyRunningSegmentRecord.mean_speed_mps,
                 SteadyRunningSegmentRecord.mean_heart_rate,
                 SteadyRunningSegmentRecord.mean_grade_pct,
+                SteadyRunningSegmentRecord.median_grade_pct,
+                SteadyRunningSegmentRecord.grade_variability,
+                SteadyRunningSegmentRecord.elevation_gain_m,
+                SteadyRunningSegmentRecord.elevation_loss_m,
+                SteadyRunningSegmentRecord.distance_m,
                 SteadyRunningSegmentRecord.duration_seconds,
                 SteadyRunningSegmentRecord.heart_rate_coverage_pct,
                 SteadyRunningSegmentRecord.speed_coverage_pct,
@@ -314,15 +320,43 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
             .filter(SteadyRunningSegmentState.algorithm_version == ALGORITHM_VERSION)
             .filter(SteadyRunningSegmentState.parameter_hash == current_hash)
             .filter(SteadyRunningSegmentRecord.algorithm_version == ALGORITHM_VERSION)
-            .filter(SteadyRunningSegmentRecord.grade_unknown.is_(False))
-            .filter(SteadyRunningSegmentRecord.mean_speed_mps >= min_speed)
-            .filter(SteadyRunningSegmentRecord.mean_speed_mps <= max_speed)
             .all()
         )
 
+    segments = []
+    for row in segment_rows:
+        activity_id = str(row.activity_id)
+        if activity_id not in local_day_by_activity or activity_id not in current_ids:
+            continue
+        segments.append(row)
+
+    return {
+        "any_state": any_state,
+        "current_hash": current_hash,
+        "relevant_count": len(relevant),
+        "stale_ids": stale_ids,
+        "missing_ids": missing_ids,
+        "local_day_by_activity": local_day_by_activity,
+        "activity_temperature_by_id": activity_temperature_by_id,
+        "weather_condition_by_id": weather_condition_by_id,
+        "weather_source_by_id": weather_source_by_id,
+        "current_ids": current_ids,
+        "segments": segments,
+    }
+
+
+def load_segment_observations(db: Session, day: date, start: date, end: date) -> dict[str, Any]:
+    """Les relevante aktiviteter og segmenter én gang for et lukket datovindu."""
+    loaded = load_stored_segment_rows(db, day, start, end)
+    local_day_by_activity = loaded["local_day_by_activity"]
+    activity_temperature_by_id = loaded["activity_temperature_by_id"]
+    weather_condition_by_id = loaded["weather_condition_by_id"]
+    weather_source_by_id = loaded["weather_source_by_id"]
+    current_ids = loaded["current_ids"]
+
     grouped: dict[tuple[str, float], list[Any]] = defaultdict(list)
     activities_with_usable_segments = set()
-    for row in segment_rows:
+    for row in loaded["segments"]:
         activity_id = str(row.activity_id)
         if activity_id not in local_day_by_activity or activity_id not in current_ids:
             continue
@@ -348,11 +382,11 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
         observations.append(observation)
 
     return {
-        "any_state": any_state,
-        "current_hash": current_hash,
-        "relevant_count": len(relevant),
-        "stale_ids": stale_ids,
-        "missing_ids": missing_ids,
+        "any_state": loaded["any_state"],
+        "current_hash": loaded["current_hash"],
+        "relevant_count": loaded["relevant_count"],
+        "stale_ids": loaded["stale_ids"],
+        "missing_ids": loaded["missing_ids"],
         "usable_ids": activities_with_usable_segments,
         "observations": observations,
     }
