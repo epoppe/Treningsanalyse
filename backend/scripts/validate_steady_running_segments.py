@@ -411,8 +411,9 @@ def build_report(
         if activity_id:
             query = query.filter(Activity.activity_id == str(activity_id))
         else:
-            cutoff = _reference_time(reference_time) - timedelta(days=days)
-            query = query.filter(Activity.start_time >= cutoff)
+            reference = _reference_time(reference_time)
+            cutoff = reference - timedelta(days=days)
+            query = query.filter(Activity.start_time >= cutoff, Activity.start_time <= reference)
         rows = query.order_by(Activity.start_time.desc()).limit(limit).all()
     except Exception as exc:
         source_status = "DATABASE_READ_ERROR" if source_status == "SUCCESS" else source_status
