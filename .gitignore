@@ -152,6 +152,7 @@ test_*.py
 !backend/tests/test_load_speed_response.py
 !backend/tests/test_threshold_speed_response.py
 !backend/tests/test_vo2_speed_response.py
+!backend/tests/test_easy_volume_speed_response.py
 !backend/tests/test_temperature_quality.py
 !backend/tests/test_temperature_hr_model.py
 !backend/tests/test_temperature_adjusted_history.py
@@ -197,6 +198,7 @@ test_*.py
 !docs/LOAD_SPEED_RESPONSE.md
 !docs/THRESHOLD_SPEED_RESPONSE.md
 !docs/VO2_SPEED_RESPONSE.md
+!docs/EASY_VOLUME_SPEED_RESPONSE.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md
