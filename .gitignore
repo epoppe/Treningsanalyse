@@ -147,6 +147,7 @@ test_*.py
 !backend/tests/test_sync_steady_running_segments.py
 !backend/tests/test_segment_hr_trend.py
 !backend/tests/test_segment_hr_history.py
+!backend/tests/test_temperature_quality.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py

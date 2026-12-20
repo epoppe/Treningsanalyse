@@ -87,6 +87,36 @@ it("viser tomtilstand når historiske segmenter mangler", () => {
   expect(screen.getByText(/ennå ikke beregnet/)).toBeInTheDocument();
 });
 
+it("viser manglende og usikkert temperaturgrunnlag", () => {
+  trendQuery.data = {
+    ...validPayload(),
+    speeds: [
+      {
+        ...baseSpeed,
+        previous_median_temperature_c: 0,
+        recent_median_temperature_c: null,
+        previous_temperature_activity_count: 8,
+        recent_temperature_activity_count: 0,
+        previous_temperature_quality: "GOOD",
+        recent_temperature_quality: "MISSING",
+        previous_temperature_source_counts: { FIT_RECORDED: 8 },
+        recent_temperature_source_counts: { MISSING: 9 },
+        quality_reasons: ["INSUFFICIENT_TEMPERATURE_DATA", "TEMPERATURE_SOURCE_UNCERTAIN"],
+      },
+    ],
+  };
+  render(<SegmentHrTrend />);
+  fireEvent.click(screen.getAllByText("Detaljer")[0]);
+  expect(screen.getAllByText("Median temperatur: 0 °C").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Temperaturdekning: 8 av 8 løpeturer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Temperaturdekning: 0 av 9 løpeturer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Kilde: Registrert FIT-temperatur").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Temperaturgrunnlag: Mangler").length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/For få temperaturmålinger/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/kan avvike fra lufttemperaturen/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/utetemperatur/i)).not.toBeInTheDocument();
+});
+
 it("gir ingen sikker konklusjon ved begrenset datagrunnlag", () => {
   trendQuery.data = {
     ...validPayload(),

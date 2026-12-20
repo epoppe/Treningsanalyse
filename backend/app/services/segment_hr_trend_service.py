@@ -21,6 +21,7 @@ from .activity_time import local_date_from_utc
 from .comparable_session_service import format_pace_min_per_km, speed_kmh
 from .steady_running_segment_service import ALGORITHM_VERSION
 from .steady_running_segment_store import STATUS_CALCULATED, STATUS_STALE, parameter_hash
+from .temperature_quality import assess_temperature, compare_temperature_periods, finite_temperature, summarize_temperature
 
 ALLOWED_WINDOW_DAYS = (28, 42, 90, 180)
 DEFAULT_WINDOW_DAYS = 42
@@ -37,8 +38,6 @@ QUALITY_GOOD_MIN = 8
 HIGH_HR_MAD_BPM = 6.0
 SYSTEMATIC_SPEED_DIFF_KMH = 0.2
 SYSTEMATIC_GRADE_DIFF_PCT = 0.5
-TEMPERATURE_DIFF_C = 8.0
-
 METHOD = (
     "For hver standardiserte fart aggregeres først medianpuls per aktivitet, "
     "deretter median av aktivitetsverdiene i hver periode. Hver aktivitet teller én gang "
@@ -154,6 +153,21 @@ def _empty_speed(target: float) -> dict[str, Any]:
         "recent_actual_speed_kmh": None,
         "previous_median_grade_pct": None,
         "recent_median_grade_pct": None,
+        "previous_temperature_activity_count": 0,
+        "recent_temperature_activity_count": 0,
+        "previous_temperature_coverage_pct": None,
+        "recent_temperature_coverage_pct": None,
+        "previous_median_temperature_c": None,
+        "recent_median_temperature_c": None,
+        "previous_temperature_mad_c": None,
+        "recent_temperature_mad_c": None,
+        "previous_temperature_source_counts": {},
+        "recent_temperature_source_counts": {},
+        "previous_temperature_quality": "MISSING",
+        "recent_temperature_quality": "MISSING",
+        "previous_temperature_quality_reasons": [],
+        "recent_temperature_quality_reasons": [],
+        "temperature_delta_c": None,
         "quality": "INSUFFICIENT_DATA",
         "quality_reasons": ["NO_SEGMENTS_AT_SPEED"],
         "comparable": False,
@@ -184,15 +198,27 @@ def _interpretation(target: float, delta: Optional[float], quality: str, compara
     )
 
 
-def _activity_observation(rows: list[Any]) -> dict[str, Any]:
-    temps = [float(item.mean_temperature) for item in rows if item.mean_temperature is not None]
+def _activity_observation(
+    rows: list[Any],
+    *,
+    activity_temperature: Any = None,
+    weather_condition: Optional[str] = None,
+) -> dict[str, Any]:
+    temps = [value for value in (finite_temperature(item.mean_temperature) for item in rows) if value is not None]
+    fit_temperature = float(median(temps)) if temps else None
+    assessment = assess_temperature(fit_temperature, activity_temperature, weather_condition)
     return {
         "hr": float(median([float(item.mean_heart_rate) for item in rows])),
         "speed_kmh": float(median([speed_kmh(float(item.mean_speed_mps)) for item in rows])),
         "grade": float(median([float(item.mean_grade_pct) for item in rows])),
         "duration": float(sum(float(item.duration_seconds or 0.0) for item in rows)),
         "segments": len(rows),
-        "temperature": float(median(temps)) if temps else None,
+        "temperature": assessment["temperature_c"],
+        "temperature_source": assessment["temperature_source"],
+        "temperature_flags": assessment["temperature_flags"],
+        "fit_temperature_c": assessment["fit_temperature_c"],
+        "activity_temperature_c": assessment["activity_temperature_c"],
+        "source_difference_c": assessment["source_difference_c"],
     }
 
 
@@ -207,6 +233,8 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
             Activity.activity_id,
             Activity.start_time,
             Activity.local_start_date,
+            Activity.temperature,
+            Activity.weather_condition,
             SteadyRunningSegmentState.status,
             SteadyRunningSegmentState.algorithm_version,
             SteadyRunningSegmentState.parameter_hash,
@@ -224,6 +252,8 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
     stale_ids = set()
     missing_ids = set()
     local_day_by_activity: dict[str, date] = {}
+    activity_temperature_by_id: dict[str, Any] = {}
+    weather_condition_by_id: dict[str, Optional[str]] = {}
     for row in activity_rows:
         local_day = row.local_start_date or local_date_from_utc(row.start_time)
         if local_day >= day or local_day < start or local_day > end:
@@ -231,6 +261,8 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
         relevant.append(row)
         activity_id = str(row.activity_id)
         local_day_by_activity[activity_id] = local_day
+        activity_temperature_by_id[activity_id] = row.temperature
+        weather_condition_by_id[activity_id] = row.weather_condition
         current = (
             row.status == STATUS_CALCULATED
             and row.algorithm_version == ALGORITHM_VERSION
@@ -300,7 +332,11 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
 
     observations = []
     for (activity_id, target), rows in grouped.items():
-        observation = _activity_observation(rows)
+        observation = _activity_observation(
+            rows,
+            activity_temperature=activity_temperature_by_id.get(activity_id),
+            weather_condition=weather_condition_by_id.get(activity_id),
+        )
         observation["activity_id"] = activity_id
         observation["target_speed_kmh"] = target
         observation["local_day"] = local_day_by_activity[activity_id]
@@ -396,9 +432,19 @@ def _summarize_speed(target: float, previous: list[dict], recent: list[dict]) ->
         result[f"{prefix}_hr_mad"] = _mad([item["hr"] for item in rows])
         result[f"{prefix}_actual_speed_kmh"] = float(median([item["speed_kmh"] for item in rows]))
         result[f"{prefix}_median_grade_pct"] = float(median([item["grade"] for item in rows]))
+        temperature = summarize_temperature(rows)
+        result[f"{prefix}_temperature_activity_count"] = temperature["temperature_activity_count"]
+        result[f"{prefix}_temperature_coverage_pct"] = temperature["temperature_coverage_pct"]
+        result[f"{prefix}_median_temperature_c"] = temperature["median_temperature_c"]
+        result[f"{prefix}_temperature_mad_c"] = temperature["temperature_mad_c"]
+        result[f"{prefix}_temperature_source_counts"] = temperature["temperature_source_counts"]
+        result[f"{prefix}_temperature_quality"] = temperature["temperature_quality"]
+        result[f"{prefix}_temperature_quality_reasons"] = temperature["temperature_quality_reasons"]
 
     fill("previous", previous)
     fill("recent", recent)
+    previous_temperature = summarize_temperature(previous) if previous else summarize_temperature([])
+    recent_temperature = summarize_temperature(recent) if recent else summarize_temperature([])
 
     weak = min(len(previous), len(recent))
     quality = _quality_from_count(weak)
@@ -419,10 +465,12 @@ def _summarize_speed(target: float, previous: list[dict], recent: list[dict]) ->
         if (result["previous_hr_mad"] or 0) >= HIGH_HR_MAD_BPM or (result["recent_hr_mad"] or 0) >= HIGH_HR_MAD_BPM:
             reasons.append("HIGH_HR_SPREAD")
             downgrade = True
-        prev_temps = [item["temperature"] for item in previous if item["temperature"] is not None]
-        recent_temps = [item["temperature"] for item in recent if item["temperature"] is not None]
-        if prev_temps and recent_temps and abs(median(recent_temps) - median(prev_temps)) > TEMPERATURE_DIFF_C:
-            reasons.append("TEMPERATURE_DIFFERENCE")
+        temperature_comparison = compare_temperature_periods(previous_temperature, recent_temperature)
+        result["temperature_delta_c"] = temperature_comparison["temperature_delta_c"]
+        for reason in temperature_comparison["reasons"]:
+            if reason not in reasons:
+                reasons.append(reason)
+        if temperature_comparison["downgrade"]:
             downgrade = True
         if downgrade and quality != "INSUFFICIENT_DATA":
             quality = _downgrade(quality)

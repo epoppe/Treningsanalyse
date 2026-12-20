@@ -269,7 +269,21 @@ Aggregeringen skjer i to trinn. Først får hver aktivitet én observasjon per h
 
 `delta_hr_bpm` er medianpuls i siste periode minus medianpuls i foregående periode. Negativ verdi betyr lavere observert puls nå. Ved utilstrekkelig grunnlag eller når median faktisk fart avviker mer enn 0,2 km/t, er endringen `null`.
 
-Kvaliteten bruker antall unike aktiviteter i den svakeste perioden: under 3 `INSUFFICIENT_DATA`, 3–4 `LOW`, 5–7 `MODERATE`, 8 eller flere `GOOD`. Dette er operative heuristikker. Stor pulsspredning (MAD minst 6 slag), stigningsforskjell over 0,5 prosentpoeng eller temperaturforskjell over 8 °C når begge perioder har temperatur, nedgraderer ett nivå. Årsakene returneres i `quality_reasons`.
+Kvaliteten bruker antall unike aktiviteter i den svakeste perioden: under 3 `INSUFFICIENT_DATA`, 3–4 `LOW`, 5–7 `MODERATE`, 8 eller flere `GOOD`. Dette er operative heuristikker. Stor pulsspredning (MAD minst 6 slag) eller stigningsforskjell over 0,5 prosentpoeng nedgraderer ett nivå. Temperatur vurderes separat og nedgraderer pulskvaliteten bare når temperaturgrunnlaget er tilstrekkelig. Årsakene returneres i `quality_reasons`.
+
+### Temperaturgrunnlag
+
+Pulsanalysen bruker lagret segmenttemperatur, `steady_running_segments.mean_temperature`. Den verdien er det vektede gjennomsnittet av temperaturen i den normaliserte FIT-serien inne i segmentet. FIT-feltet kopieres fra `record.temperature` uten dokumentert sensoridentitet. Verdien klassifiseres derfor som `FIT_RECORDED`, ikke som dokumentert utetemperatur og ikke som bevist intern klokkesensor.
+
+`Activity.temperature` leses i samme aktivitetsspørring og brukes bare til kildekontroll. Feltet kan komme fra Garmin-aktivitetslisten (`minTemperature`/`maxTemperature`, merket `weather_condition = garmin_list`) eller fra eksisterende Frost- eller MET-synk. Frost og MET returnerer `weather_source`, men kilden lagres ikke. Derfor klassifiseres `Activity.temperature` som `ACTIVITY_REPORTED` bare når `weather_condition` er `garmin_list`, ellers som `UNKNOWN`. Verdien klassifiseres ikke som `EXTERNAL_WEATHER`. Tvungen væroppdatering kan overskrive temperaturen uten at en lagret kilde følger med, og `garmin_list` kan da bli stående selv om tallet senere er endret. Analysen endrer ikke synk, FIT-normalisering eller lagrede temperaturer.
+
+Aktivitetstemperatur erstatter ikke manglende FIT-temperatur, og de to feltene midles ikke. Når begge finnes, beregnes absolutt forskjell. Under 3 °C gir ingen avviksmarkering, 3–6 °C gir `MODERATE_SOURCE_DIFFERENCE`, og over 6 °C gir `LARGE_SOURCE_DIFFERENCE`. Dette er diagnostiske terskler. Feltene behandles ikke som uavhengige målinger. Gyldig temperatur er et endelig tall fra −40 °C til 60 °C. 0 °C og negative verdier innenfor grensen er gyldige. `None`, NaN, infinity og verdier utenfor grensen telles ikke.
+
+Dekningen beregnes per unik aktivitet i samme hastighet og periode som pulsanalysen. Flere segmenter fra samme aktivitet teller én gang. Responsen inneholder `temperature_activity_count`, `temperature_coverage_pct`, `median_temperature_c`, `temperature_mad_c`, `temperature_source_counts`, `temperature_quality` og `temperature_quality_reasons`.
+
+Temperaturkvaliteten er en operativ heuristikk, adskilt fra pulskvaliteten: `GOOD` krever minst 80 % dekning og minst 5 aktiviteter med gyldig temperatur, `MODERATE` minst 60 % og minst 3, `LOW` betyr noen temperaturdata med for lav dekning, og `MISSING` betyr ingen gyldige temperaturdata. `LARGE_SOURCE_DIFFERENCE` nedgraderer temperaturkvaliteten ett nivå. Manglende temperatur gjør ikke observerte pulsverdier ugyldige.
+
+Temperaturforskjell over 8 °C mellom periodene gir `TEMPERATURE_DIFFERENCE` og nedgraderer pulskvaliteten ett nivå bare når begge perioder har minst `MODERATE` temperaturkvalitet og samme dominerende kilde. Ellers settes `INSUFFICIENT_TEMPERATURE_DATA` og eventuelt `TEMPERATURE_SOURCE_MISMATCH`. Registrert FIT-temperatur, aktivitetsrapportert temperatur og ukjent kilde gir `TEMPERATURE_SOURCE_UNCERTAIN`. Manglende målinger tolkes ikke som like temperaturforhold, og analysen konkluderer ikke med at temperaturen forårsaket pulsendringen.
 
 Målt responstid på filbasert SQLite med syntetiske segmenter, åtte segmenter per aktivitet, alle datoer innenfor de to 42-dagersvinduene, median av fem kjøringer etter én oppvarming, Python 3.12:
 
@@ -287,9 +301,9 @@ Spørringsplanen bruker eksisterende indekser for aktivitetstype, segmenttilstan
 
 Innlesingen er den samme som for toperiodersammenligningen: én spørring for aktiviteter og én for segmenter, uten FIT, Garmin eller ny beregning. Historikken kaller ikke `segment_hr_trend` per måned. Terskler for fart, stigning, dekning, algoritmeversjon og parameterhash er uendret.
 
-Hver aktivitet gir én observasjon per hastighet. Månedens median, MAD og kvartiler beregnes på aktivitetsnivå. Manglende måneder returneres med tomme verdier, ikke nullpuls. Under 3 aktiviteter er `INSUFFICIENT_DATA`. Stor pulsspredning nedgraderer ett nivå. Temperatur og stigning returneres som kontekst og korrigerer ikke pulsen.
+Hver aktivitet gir én observasjon per hastighet. Månedens median, MAD og kvartiler beregnes på aktivitetsnivå. Manglende måneder returneres med tomme verdier, ikke nullpuls. Under 3 aktiviteter er `INSUFFICIENT_DATA`. Stor pulsspredning nedgraderer ett nivå. Temperatur og stigning returneres som kontekst og korrigerer ikke pulsen. Hvert månedspunkt bruker samme temperaturvurdering som toperiodersammenligningen og returnerer `temperature_activity_count`, `temperature_coverage_pct`, `temperature_quality` og `temperature_source_counts`.
 
-For historikk på minst seks måneder sammenlignes median på aktivitetsnivå i de første tre fullførte månedene med de siste tre. Periodene skal ikke overlappe. Samme krav til datagrunnlag og faktisk fart som i toperiodersammenligningen gjelder. Tre måneders visning gir ingen slik oppsummering.
+For historikk på minst seks måneder sammenlignes median på aktivitetsnivå i de første tre fullførte månedene med de siste tre. Periodene skal ikke overlappe. Samme krav til datagrunnlag, faktisk fart og temperaturdekning som i toperiodersammenligningen gjelder. Tre måneders visning gir ingen slik oppsummering.
 
 Målt responstid for 12 måneders historikk, filbasert SQLite, åtte segmenter per aktivitet innenfor de siste 12 fullførte månedene, median av fem kjøringer etter oppvarming:
 

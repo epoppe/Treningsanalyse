@@ -21,7 +21,62 @@ const REASON_LABELS: Record<string, string> = {
   SYSTEMATIC_GRADE_DIFFERENCE: "Gjennomsnittsstigningen skiller periodene.",
   HIGH_HR_SPREAD: "Pulsen spriker mye innenfor perioden.",
   TEMPERATURE_DIFFERENCE: "Temperaturen skiller periodene.",
+  INSUFFICIENT_TEMPERATURE_DATA: "For få temperaturmålinger til å vurdere om temperaturforholdene var sammenlignbare.",
+  TEMPERATURE_SOURCE_MISMATCH: "Temperaturkildene er ikke like i de to periodene.",
+  TEMPERATURE_SOURCE_UNCERTAIN: "Registrert temperatur kan avvike fra lufttemperaturen.",
 };
+
+const TEMPERATURE_QUALITY_LABELS: Record<string, string> = {
+  GOOD: "Godt",
+  MODERATE: "Moderat",
+  LOW: "Begrenset",
+  MISSING: "Mangler",
+};
+
+const TEMPERATURE_SOURCE_LABELS: Record<string, string> = {
+  FIT_RECORDED: "Registrert FIT-temperatur",
+  ACTIVITY_REPORTED: "Temperatur rapportert på aktiviteten",
+  EXTERNAL_WEATHER: "Ekstern værtemperatur",
+  UNKNOWN: "Ukjent temperaturkilde",
+  MISSING: "Mangler",
+};
+
+function dominantSource(counts?: Record<string, number>) {
+  if (!counts) return null;
+  const known = Object.entries(counts).filter(([source, count]) => source !== "MISSING" && count > 0);
+  if (known.length === 0) return null;
+  known.sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  return known[0][0];
+}
+
+function TemperaturePeriod({
+  label,
+  median,
+  covered,
+  total,
+  quality,
+  sources,
+}: {
+  label: string;
+  median?: number | null;
+  covered?: number;
+  total: number;
+  quality?: string;
+  sources?: Record<string, number>;
+}) {
+  const source = dominantSource(sources);
+  return (
+    <div className="space-y-0.5">
+      <p>{label}</p>
+      {median != null && <p>Median temperatur: {formatNumber(median, 0)} °C</p>}
+      <p>
+        Temperaturdekning: {covered ?? 0} av {total} løpeturer
+      </p>
+      {quality && <p>Temperaturgrunnlag: {TEMPERATURE_QUALITY_LABELS[quality] || quality}</p>}
+      {source && <p>Kilde: {TEMPERATURE_SOURCE_LABELS[source] || source}</p>}
+    </div>
+  );
+}
 
 function formatNumber(value: number, digits = 0) {
   return new Intl.NumberFormat("nb-NO", { maximumFractionDigits: digits }).format(value);
@@ -66,6 +121,32 @@ function SpeedDetails({ row }: { row: SegmentHrTrendSpeed }) {
         )}
         {row.recent_median_grade_pct != null && (
           <p>Ny medianstigning: {formatNumber(row.recent_median_grade_pct, 1)} %</p>
+        )}
+        {row.previous_temperature_quality && (
+          <TemperaturePeriod
+            label="Tidligere periode"
+            median={row.previous_median_temperature_c}
+            covered={row.previous_temperature_activity_count}
+            total={row.previous_activity_count}
+            quality={row.previous_temperature_quality}
+            sources={row.previous_temperature_source_counts}
+          />
+        )}
+        {row.recent_temperature_quality && (
+          <TemperaturePeriod
+            label="Siste periode"
+            median={row.recent_median_temperature_c}
+            covered={row.recent_temperature_activity_count}
+            total={row.recent_activity_count}
+            quality={row.recent_temperature_quality}
+            sources={row.recent_temperature_source_counts}
+          />
+        )}
+        {row.quality_reasons.includes("TEMPERATURE_DIFFERENCE") && row.temperature_delta_c != null && (
+          <p>
+            Den siste perioden var {formatNumber(Math.abs(Math.round(row.temperature_delta_c)))} °C{" "}
+            {row.temperature_delta_c > 0 ? "varmere" : "kaldere"}. Dette kan ha påvirket pulssammenligningen.
+          </p>
         )}
         {reasons.map((reason) => (
           <p key={reason}>{reason}</p>
