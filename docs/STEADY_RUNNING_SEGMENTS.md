@@ -18,6 +18,14 @@ result = identify_steady_running_segments(
 
 Bare utendørs løp i `RUNNING_TYPE_KEYS` vurderes. Mølle og andre aktiviteter gir tomt resultat.
 
+Skrivebeskyttet kontroll mot lokal lagring:
+
+```bash
+python scripts/validate_steady_running_segments.py --days 180
+```
+
+Scriptet bruker `load_fit_series(..., allow_raw_materialize=False)`. Det gjør ingen Garmin-kall, ingen materialisering, ingen databaseoppdatering og ingen endring av Parquet. Bare `--output-json` og `--output-csv` skriver filer. Rapportene skal ikke committes.
+
 ## Enheter
 
 - Hastighet: m/s. `mean_speed_kmh` og `pace_seconds_per_km` bruker eksisterende konvertering.
@@ -35,7 +43,9 @@ Tidsserien sorteres, ugyldige tidsstempler fjernes, og duplikater beholder siste
 
 Korte signalutfall på høyst 5 sekunder interpoleres lineært. Lengre gap og pauser interpoleres ikke.
 
-GPS-spikes dempes når en måling både er minst 6,5 m/s og minst 2,0 m/s over lokal median. Hastighet glattes med rullerende median over omtrent 7 sekunder. Høyde glattes over omtrent 11 sekunder. Stopp er glattet hastighet under 1,0 m/s. Etter stopp kreves 20 sekunders stabilisering før et nytt segment kan starte.
+GPS-spikes dempes når en måling både er minst 6,5 m/s og minst 2,0 m/s over lokal median. Hastighet glattes med rullerende median over omtrent 7 sekunder. Høyde glattes over omtrent 11 sekunder. Glattingen fyller ikke hull som står igjen etter interpolasjonen. Stopp er glattet hastighet under 1,0 m/s, eller manglende hastighet. Etter stopp kreves 20 sekunders stabilisering før et nytt segment kan starte.
+
+Distanse og tidsstempler beregnes på segmentets start- og sluttid. Når grensen ligger mellom to målinger med høyst 5 sekunders avstand, interpoleres kumulativ distanse.
 
 ## Segmentvalg
 
@@ -44,7 +54,7 @@ Alle terskler er foreløpige heuristikker som senere kan kalibreres mot reelle d
 - Oppvarming: første 600 sekunder utelates.
 - Minste varighet: 180 sekunder.
 - Største varighet: 600 sekunder.
-- Vinduene er 180 sekunder og flyttes 30 sekunder når et vindu avvises.
+- Kandidater ligger på 30-sekundersgitteret etter oppvarming.
 - Gjennomsnittshastighet: 2,2–6,0 m/s.
 - Variasjonskoeffisient for glattet hastighet: høyst 5 %.
 - Absolutt gjennomsnittsstigning: høyst 1,5 %.
@@ -55,7 +65,18 @@ Alle terskler er foreløpige heuristikker som senere kan kalibreres mot reelle d
 - Absolutt lokal stigning over 3,5 % avviser segmentet som variabelt terreng.
 - Høydedekning under 90 % gir ikke flat klassifisering.
 
-Gyldige vinduer forlenges med 30 sekunder så lenge hele det sammenslåtte segmentet fortsatt er gyldig og ikke lengre enn 600 sekunder. Ferdige segmenter overlapper ikke.
+Hvert kandidatvindu valideres med samme vurderingsfunksjon. Et godkjent langt vindu gjør ikke automatisk alle delvinduer gyldige.
+
+Valget er dynamisk programmering over ikke-overlappende vinduer, med denne prioriteringen:
+
+1. Mest godkjent tid med kjent høyde.
+2. Mest egnet tid, inkludert segmenter med ukjent høyde.
+3. Færrest segmenter når tidene er like.
+4. Jevnest segmentlengder, målt som lavest sum av kvadrerte varigheter.
+
+Ved fortsatt likhet velges den leksikografisk tidligste inndelingen. En stabil periode på 1320 sekunder etter oppvarming blir derfor 420 + 450 + 450 sekunder, ikke 600 + 600 og 120 forkastede sekunder.
+
+Ferdige segmenter overlapper ikke og krysser ikke stopp eller datagap over 5 sekunder.
 
 Puls brukes bare til dekning, ugyldige målinger og beskrivende statistikk. Pulsdrift og pulsvariasjon påvirker ikke hvilke segmenter som velges.
 
@@ -67,15 +88,26 @@ Mangler høyde, returneres ellers gyldige segmenter separat i `grade_unknown_seg
 
 ## Resultat og diagnostikk
 
-Hvert segment har blant annet varighet, distanse, hastighet, tempo, pulsstatistikk, stigning, dekning, kvalitetsflagg og `algorithm_version` `steady-run-v1`.
+Hvert segment har blant annet varighet, distanse, hastighet, tempo, pulsstatistikk, stigning, dekning, kvalitetsflagg og `algorithm_version` `steady-run-v2`.
 
 Diagnostikken skiller vurderte kandidatvinduer fra ferdige segmenter og teller avvisninger per årsak, blant annet `WARMUP`, `TOO_SHORT`, `SPEED_UNSTABLE`, `EXCESSIVE_GRADE`, `VARIABLE_TERRAIN`, `MISSING_HEART_RATE`, `MISSING_SPEED`, `INSUFFICIENT_ALTITUDE`, `DATA_GAP` og `STOP_DETECTED`.
+
+Valideringsrapporten oppgir tre andeler, hver med egen nevner:
+
+- Andel av aktiviteten: godkjent tid med kjent høyde delt på FIT-varigheten.
+- Andel etter oppvarming: samme teller delt på tid etter 600 sekunder.
+- Andel av analyserbar tid: samme teller delt på tid etter oppvarming, minus stopp, stabilisering og datagap over 5 sekunder.
+
+Hastighetsintervallene er halvåpne og overlapper ikke: under 9, 9–10, 10–11, 11–12, 12–13, 13–14, 14–15, 15–16 og 16 km/t eller høyere.
+
+Lav segmentdekning alene klassifiseres ikke som feil. Rapporten skiller manglende høyde eller puls, datagap og GPS-spikes fra økter som ellers varierer i fart eller terreng.
 
 ## Begrensninger
 
 - Terskler er heuristikker.
 - Segmentene lagres ikke og brukes ikke ennå i historisk sammenligning.
 - Glatting kan dempe svært korte fartsendringer.
-- Eldre tidsserier med hull eller manglende høyde gir færre godkjente segmenter.
+- Tidsserier med hull eller manglende høyde gir færre godkjente segmenter.
+- Kandidatgitteret er 30 sekunder. Resttid kortere enn 180 sekunder etter siste gyldige slutt blir ikke et eget segment.
 
-Syntetisk kjøretid i én måling: 5 000 records 0,18 s, 20 000 records 0,79 s, 50 000 records 2,08 s.
+Syntetisk kjøretid i én måling etter denne endringen: 5 000 records 0,29 s, 20 000 records 1,30 s, 50 000 records 3,42 s. Forrige versjon brukte 0,18 s, 0,80 s og 2,09 s på de samme seriene. Godkjent tid på de lange jevne ytelsesseridene var uendret.

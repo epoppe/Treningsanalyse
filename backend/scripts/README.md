@@ -33,6 +33,7 @@ Kanoniske, vedlikeholdte skript ligger her. Engangs-/debug-skript på
 | `generate_current_metrics_md.py` | MCP_CURRENT_METRICS |
 | `generate_mcp_fresh_export.py` | MCP-eksport |
 | `inspect_data_coverage.py` | Dekning |
+| `validate_steady_running_segments.py` | Skrivebeskyttet kontroll av stabile løpssegmenter |
 | `portable_data_bundle.py` | Portabel datapakke |
 
 ### CI / smoke

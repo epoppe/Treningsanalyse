@@ -6,6 +6,7 @@ Alle terskler er foreløpige heuristikker.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -15,7 +16,7 @@ import pandas as pd
 from ..utils.activity_filters import RUNNING_TYPE_KEYS
 from .comparable_session_service import pace_seconds_per_km, speed_kmh
 
-ALGORITHM_VERSION = "steady-run-v1"
+ALGORITHM_VERSION = "steady-run-v2"
 
 # Foreløpige heuristikker, ikke kalibrerte grenser.
 WARMUP_SECONDS = 600.0
@@ -96,6 +97,49 @@ class SteadyRunningSegment:
         return payload
 
 
+@dataclass
+class _PreparedSeries:
+    origin: pd.Timestamp
+    elapsed: np.ndarray
+    speed_raw: np.ndarray
+    speed: np.ndarray
+    speed_smooth: np.ndarray
+    heart_rate: np.ndarray
+    distance: np.ndarray
+    altitude: np.ndarray
+    altitude_smooth: np.ndarray
+    cadence: np.ndarray
+    temperature: np.ndarray
+    dt: np.ndarray
+    gap_after: np.ndarray
+    stopped: np.ndarray
+    stabilizing: np.ndarray
+    gps_spike_count: int
+
+
+@dataclass(frozen=True)
+class _Partition:
+    known_seconds: float
+    suitable_seconds: float
+    segment_count: int
+    sum_squared_duration: float
+    bounds: Tuple[Tuple[float, float], ...]
+    choices: Tuple[Tuple[float, float, bool], ...]
+
+    def rank(self) -> Tuple[Any, ...]:
+        # Høyere er bedre. Ved likhet velges leksikografisk minste grenser.
+        return (
+            round(self.known_seconds, 6),
+            round(self.suitable_seconds, 6),
+            -self.segment_count,
+            -round(self.sum_squared_duration, 6),
+            tuple((-start, -end) for start, end in self.bounds),
+        )
+
+
+_EMPTY_PARTITION = _Partition(0.0, 0.0, 0, 0.0, tuple(), tuple())
+
+
 def _finite_series(series: pd.Series) -> pd.Series:
     numeric = pd.to_numeric(series, errors="coerce")
     return numeric.where(np.isfinite(numeric))
@@ -112,8 +156,10 @@ def _rolling_median(values: np.ndarray, times: np.ndarray, window_s: float) -> n
     points = max(3, int(round(window_s / median_dt)))
     if points % 2 == 0:
         points += 1
-    smoothed = series.rolling(points, center=True, min_periods=1).median()
-    return smoothed.to_numpy(dtype=float)
+    smoothed = series.rolling(points, center=True, min_periods=1).median().to_numpy(dtype=float)
+    # Glatting skal ikke fylle hull som interpolasjonen lot stå åpne.
+    smoothed[~np.isfinite(values)] = np.nan
+    return smoothed
 
 
 def _interpolate_short_gaps(values: np.ndarray, times: np.ndarray, max_gap_s: float) -> np.ndarray:
@@ -144,7 +190,7 @@ def _interpolate_short_gaps(values: np.ndarray, times: np.ndarray, max_gap_s: fl
     return result
 
 
-def _prepare_frame(frame: pd.DataFrame) -> Optional[pd.DataFrame]:
+def _prepare_frame(frame: pd.DataFrame) -> Optional[_PreparedSeries]:
     if frame is None or frame.empty or "timestamp" not in frame.columns:
         return None
     df = frame.copy()
@@ -163,36 +209,53 @@ def _prepare_frame(frame: pd.DataFrame) -> Optional[pd.DataFrame]:
     df.loc[df["speed"] < 0, "speed"] = np.nan
     times = (df["timestamp"] - df["timestamp"].iloc[0]).dt.total_seconds().to_numpy(dtype=float)
     speed = df["speed"].to_numpy(dtype=float)
+    spike_count = 0
     if len(speed) >= 3:
         local = pd.Series(speed).rolling(5, center=True, min_periods=1).median().to_numpy()
-        spike = np.isfinite(speed) & np.isfinite(local) & (speed >= GPS_SPIKE_SPEED_MPS) & ((speed - local) >= GPS_SPIKE_DELTA_MPS)
+        spike = (
+            np.isfinite(speed)
+            & np.isfinite(local)
+            & (speed >= GPS_SPIKE_SPEED_MPS)
+            & ((speed - local) >= GPS_SPIKE_DELTA_MPS)
+        )
+        spike_count = int(np.count_nonzero(spike))
         speed = speed.copy()
         speed[spike] = np.nan
+    speed_raw = df["speed"].to_numpy(dtype=float)
     speed = _interpolate_short_gaps(speed, times, MAX_GAP_SECONDS)
     altitude = _interpolate_short_gaps(df["altitude"].to_numpy(dtype=float), times, MAX_GAP_SECONDS)
     heart_rate_values = _interpolate_short_gaps(df["heart_rate"].to_numpy(dtype=float), times, MAX_GAP_SECONDS)
-    df["elapsed_s"] = times
-    df["speed_raw"] = df["speed"]
-    df["speed"] = speed
-    df["altitude"] = altitude
-    df["heart_rate"] = heart_rate_values
-    df["speed_smooth"] = _rolling_median(speed, times, SPEED_SMOOTH_SECONDS)
-    df["altitude_smooth"] = _rolling_median(altitude, times, ALTITUDE_SMOOTH_SECONDS)
+    speed_smooth = _rolling_median(speed, times, SPEED_SMOOTH_SECONDS)
+    altitude_smooth = _rolling_median(altitude, times, ALTITUDE_SMOOTH_SECONDS)
     next_elapsed = np.append(times[1:], times[-1])
     dt = next_elapsed - times
-    df["dt_s"] = dt
-    df["gap_after"] = dt > MAX_GAP_SECONDS
-    stopped = ~np.isfinite(df["speed_smooth"].to_numpy()) | (df["speed_smooth"].to_numpy() < STOP_SPEED_MPS)
-    df["stopped"] = stopped
-    stabilizing = np.zeros(len(df), dtype=bool)
+    gap_after = dt > MAX_GAP_SECONDS
+    stopped = ~np.isfinite(speed_smooth) | (speed_smooth < STOP_SPEED_MPS)
+    stabilizing = np.zeros(len(times), dtype=bool)
     last_stop_end = None
     for index, is_stopped in enumerate(stopped):
         if is_stopped:
             last_stop_end = times[index]
         elif last_stop_end is not None and times[index] - last_stop_end < STABILIZATION_SECONDS:
             stabilizing[index] = True
-    df["stabilizing"] = stabilizing
-    return df
+    return _PreparedSeries(
+        origin=pd.Timestamp(df["timestamp"].iloc[0]),
+        elapsed=times,
+        speed_raw=speed_raw,
+        speed=speed,
+        speed_smooth=speed_smooth,
+        heart_rate=heart_rate_values,
+        distance=df["distance"].to_numpy(dtype=float),
+        altitude=altitude,
+        altitude_smooth=altitude_smooth,
+        cadence=df["cadence"].to_numpy(dtype=float),
+        temperature=df["temperature"].to_numpy(dtype=float),
+        dt=dt,
+        gap_after=gap_after,
+        stopped=stopped,
+        stabilizing=stabilizing,
+        gps_spike_count=spike_count,
+    )
 
 
 def _sample_weights(times: np.ndarray, start: float, end: float) -> np.ndarray:
@@ -201,8 +264,7 @@ def _sample_weights(times: np.ndarray, start: float, end: float) -> np.ndarray:
     next_times = np.append(times[1:], end)
     raw = np.maximum(0.0, np.minimum(next_times, end) - np.maximum(times, start))
     # Ikke la én måling dekke et datagap eller en pause.
-    capped = np.where(raw > MAX_GAP_SECONDS, 0.0, raw)
-    return capped
+    return np.where(raw > MAX_GAP_SECONDS, 0.0, raw)
 
 
 def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> Optional[float]:
@@ -228,11 +290,7 @@ def _time_weighted_cv_pct(values: np.ndarray, weights: np.ndarray) -> Optional[f
         return None
     mask = np.isfinite(values) & (weights > 0)
     variance = float(np.sum(weights[mask] * (values[mask] - mean) ** 2) / np.sum(weights[mask]))
-    return 100.0 * math_sqrt(variance) / mean
-
-
-def math_sqrt(value: float) -> float:
-    return float(np.sqrt(max(value, 0.0)))
+    return 100.0 * float(np.sqrt(max(variance, 0.0))) / mean
 
 
 def _mad(values: np.ndarray) -> Optional[float]:
@@ -243,91 +301,186 @@ def _mad(values: np.ndarray) -> Optional[float]:
     return float(np.median(np.abs(finite - median)))
 
 
-def _local_grades(times: np.ndarray, altitude: np.ndarray, speed: np.ndarray, weights: np.ndarray) -> np.ndarray:
+def _local_grades(altitude: np.ndarray, speed: np.ndarray, weights: np.ndarray) -> List[float]:
     grades: List[float] = []
     distance = 0.0
     start_alt = None
-    start_index = None
-    for index in range(len(times)):
-        if weights[index] <= 0 or not np.isfinite(altitude[index]) or not np.isfinite(speed[index]):
+    altitudes = altitude.tolist()
+    speeds = speed.tolist()
+    sample_weights = weights.tolist()
+    for index, weight in enumerate(sample_weights):
+        alt = altitudes[index]
+        spd = speeds[index]
+        if weight <= 0 or alt != alt or spd != spd:
             distance = 0.0
             start_alt = None
-            start_index = None
             continue
-        if start_index is None:
-            start_index = index
-            start_alt = altitude[index]
+        if start_alt is None:
+            start_alt = alt
             distance = 0.0
-        distance += max(speed[index], 0.0) * weights[index]
+        distance += (spd if spd > 0 else 0.0) * weight
         if distance >= MIN_GRADE_DISTANCE_M and start_alt is not None:
-            grades.append(100.0 * (altitude[index] - start_alt) / distance)
-            start_index = index
-            start_alt = altitude[index]
+            grades.append(100.0 * (alt - start_alt) / distance)
+            start_alt = alt
             distance = 0.0
-    return np.asarray(grades, dtype=float)
+    return grades
+
+
+def _median(values: Sequence[float]) -> float:
+    ordered = sorted(values)
+    count = len(ordered)
+    middle = count // 2
+    if count % 2:
+        return float(ordered[middle])
+    return float((ordered[middle - 1] + ordered[middle]) / 2.0)
 
 
 def _elevation_change(altitude: np.ndarray, weights: np.ndarray) -> Tuple[Optional[float], Optional[float]]:
-    finite_idx = [index for index, value in enumerate(altitude) if weights[index] > 0 and np.isfinite(value)]
+    finite_idx = np.flatnonzero((weights > 0) & np.isfinite(altitude))
     if len(finite_idx) < 2:
         return None, None
-    gain = 0.0
-    loss = 0.0
-    previous = altitude[finite_idx[0]]
-    for index in finite_idx[1:]:
-        delta = altitude[index] - previous
-        if delta > 0:
-            gain += delta
-        elif delta < 0:
-            loss += -delta
-        previous = altitude[index]
-    return float(gain), float(loss)
+    selected = altitude[finite_idx]
+    deltas = np.diff(selected)
+    gain = float(np.sum(deltas[deltas > 0])) if np.any(deltas > 0) else 0.0
+    loss = float(np.sum(-deltas[deltas < 0])) if np.any(deltas < 0) else 0.0
+    return gain, loss
 
 
-def _window_slice(df: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
-    return df[(df["elapsed_s"] >= start) & (df["elapsed_s"] < end)]
+def _interpolate_at(elapsed: np.ndarray, values: np.ndarray, moment: float) -> Optional[float]:
+    if len(elapsed) == 0:
+        return None
+    index = int(np.searchsorted(elapsed, moment, side="left"))
+    if index < len(elapsed) and abs(float(elapsed[index]) - moment) <= 1e-6:
+        value = values[index]
+        return float(value) if np.isfinite(value) else None
+    if index == 0 or index >= len(elapsed):
+        return None
+    left = index - 1
+    right = index
+    if not (np.isfinite(values[left]) and np.isfinite(values[right])):
+        return None
+    gap = float(elapsed[right] - elapsed[left])
+    if gap <= 0 or gap > MAX_GAP_SECONDS:
+        return None
+    weight = (moment - float(elapsed[left])) / gap
+    return float(values[left] + weight * (values[right] - values[left]))
 
 
-def _evaluate_span(df: pd.DataFrame, start: float, end: float) -> Tuple[Optional[Dict[str, Any]], Optional[str], bool]:
+def _window_bounds(elapsed: np.ndarray, start: float, end: float) -> Tuple[int, int]:
+    left = int(np.searchsorted(elapsed, start, side="left"))
+    right = int(np.searchsorted(elapsed, end, side="left"))
+    return left, right
+
+
+def _timestamp_at(origin: pd.Timestamp, offset: float) -> str:
+    return (origin + pd.to_timedelta(offset, unit="s")).isoformat()
+
+
+def _assess_span(
+    series: _PreparedSeries,
+    start: float,
+    end: float,
+) -> Tuple[Optional[str], bool, bool]:
+    """Valider ett vindu. Returnerer (årsak, brukbar, ukjent_høyde)."""
     duration = end - start
     if duration + 1e-9 < MIN_SEGMENT_SECONDS:
-        return None, "TOO_SHORT", False
+        return "TOO_SHORT", False, False
     if start < WARMUP_SECONDS:
-        return None, "WARMUP", False
-    window = _window_slice(df, start, end)
-    if window.empty:
-        return None, "DATA_GAP", False
-    times = window["elapsed_s"].to_numpy(dtype=float)
+        return "WARMUP", False, False
+    left, right = _window_bounds(series.elapsed, start, end)
+    if right <= left:
+        return "DATA_GAP", False, False
+    times = series.elapsed[left:right]
     weights = _sample_weights(times, start, end)
-    gap_inside = window["gap_after"].to_numpy() & (window["dt_s"].to_numpy() > MAX_GAP_SECONDS)
+    gap_inside = series.gap_after[left:right] & (series.dt[left:right] > MAX_GAP_SECONDS)
     if np.any(gap_inside):
-        return None, "DATA_GAP", False
+        return "DATA_GAP", False, False
     if times[-1] + MAX_GAP_SECONDS < end - 1e-9:
-        return None, "DATA_GAP", False
-    if bool(window["stopped"].any() or window["stabilizing"].any()):
-        return None, "STOP_DETECTED", False
+        return "DATA_GAP", False, False
+    if bool(np.any(series.stopped[left:right]) or np.any(series.stabilizing[left:right])):
+        return "STOP_DETECTED", False, False
 
-    speed = window["speed_smooth"].to_numpy(dtype=float)
-    heart_rate = window["heart_rate"].to_numpy(dtype=float)
-    altitude = window["altitude_smooth"].to_numpy(dtype=float)
+    speed = series.speed_smooth[left:right]
+    heart_rate = series.heart_rate[left:right]
+    altitude = series.altitude_smooth[left:right]
     speed_coverage = _weighted_coverage(speed, weights, duration)
     hr_coverage = _weighted_coverage(heart_rate, weights, duration)
     if speed_coverage < MIN_SPEED_COVERAGE:
-        return None, "MISSING_SPEED", False
+        return "MISSING_SPEED", False, False
     if hr_coverage < MIN_HEART_RATE_COVERAGE:
-        return None, "MISSING_HEART_RATE", False
+        return "MISSING_HEART_RATE", False, False
 
     mean_speed = _weighted_mean(speed, weights)
     speed_cv = _time_weighted_cv_pct(speed, weights)
     if mean_speed is None or speed_cv is None:
-        return None, "MISSING_SPEED", False
+        return "MISSING_SPEED", False, False
     if mean_speed < MIN_MEAN_SPEED_MPS or mean_speed > MAX_MEAN_SPEED_MPS:
-        return None, "SPEED_OUT_OF_RANGE", False
+        return "SPEED_OUT_OF_RANGE", False, False
     if speed_cv > MAX_SPEED_CV_PCT:
-        return None, "SPEED_UNSTABLE", False
+        return "SPEED_UNSTABLE", False, False
 
     altitude_coverage = _weighted_coverage(altitude, weights, duration)
-    grade_unknown = altitude_coverage < MIN_ALTITUDE_COVERAGE
+    if altitude_coverage < MIN_ALTITUDE_COVERAGE:
+        return "INSUFFICIENT_ALTITUDE", True, True
+    distance = float(np.nansum(np.where(np.isfinite(speed), speed, 0.0) * weights))
+    finite_alt = altitude[np.isfinite(altitude)]
+    if distance < MIN_GRADE_DISTANCE_M or len(finite_alt) < 2:
+        return "INSUFFICIENT_ALTITUDE", True, True
+    mean_grade = 100.0 * (float(finite_alt[-1]) - float(finite_alt[0])) / distance
+    local = _local_grades(altitude, speed, weights)
+    if not local:
+        return "INSUFFICIENT_ALTITUDE", True, True
+    median_grade = _median(local)
+    grade_variability = _median([abs(value - median_grade) for value in local])
+    if abs(mean_grade) > MAX_ABS_MEAN_GRADE_PCT or abs(median_grade) > MAX_ABS_MEDIAN_LOCAL_GRADE_PCT:
+        return "EXCESSIVE_GRADE", False, False
+    steep_share = sum(1 for value in local if abs(value) > MAX_ABS_LOCAL_GRADE_PCT) / len(local)
+    if (
+        grade_variability > MAX_GRADE_VARIABILITY_PCT
+        or max(abs(value) for value in local) > MAX_ABS_LOCAL_GRADE_PCT
+        or steep_share > MAX_STEEP_LOCAL_GRADE_SHARE
+    ):
+        return "VARIABLE_TERRAIN", False, False
+    gain, loss = _elevation_change(altitude, weights)
+    if gain is not None and loss is not None and distance > 0:
+        # Motbakke og påfølgende nedoverbakke skal ikke se flate ut.
+        if (gain + loss) / distance * 100.0 > 3.0 and abs(mean_grade) <= MAX_ABS_MEAN_GRADE_PCT:
+            return "VARIABLE_TERRAIN", False, False
+    return None, True, False
+
+
+def _evaluate_prepared(
+    series: _PreparedSeries,
+    start: float,
+    end: float,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], bool]:
+    reason, usable, grade_unknown = _assess_span(series, start, end)
+    if not usable:
+        return None, reason, False
+    metrics = _describe_span(series, start, end, grade_unknown)
+    if grade_unknown:
+        return metrics, "INSUFFICIENT_ALTITUDE", True
+    return metrics, None, True
+
+
+def _describe_span(
+    series: _PreparedSeries,
+    start: float,
+    end: float,
+    grade_unknown: bool,
+) -> Dict[str, Any]:
+    duration = end - start
+    left, right = _window_bounds(series.elapsed, start, end)
+    times = series.elapsed[left:right]
+    weights = _sample_weights(times, start, end)
+    speed = series.speed_smooth[left:right]
+    heart_rate = series.heart_rate[left:right]
+    altitude = series.altitude_smooth[left:right]
+    speed_coverage = _weighted_coverage(speed, weights, duration)
+    hr_coverage = _weighted_coverage(heart_rate, weights, duration)
+    mean_speed = _weighted_mean(speed, weights)
+    speed_cv = _time_weighted_cv_pct(speed, weights)
+
     mean_grade = None
     median_grade = None
     grade_variability = None
@@ -336,53 +489,33 @@ def _evaluate_span(df: pd.DataFrame, start: float, end: float) -> Tuple[Optional
     if not grade_unknown:
         distance = float(np.nansum(np.where(np.isfinite(speed), speed, 0.0) * weights))
         finite_alt = altitude[np.isfinite(altitude)]
-        if distance < MIN_GRADE_DISTANCE_M or len(finite_alt) < 2:
-            grade_unknown = True
-        else:
-            first_alt = finite_alt[0]
-            last_alt = finite_alt[-1]
-            mean_grade = 100.0 * (last_alt - first_alt) / distance
-            local = _local_grades(times, altitude, speed, weights)
-            if len(local) == 0:
-                grade_unknown = True
-            else:
-                median_grade = float(np.median(local))
-                grade_variability = float(np.median(np.abs(local - median_grade)))
+        if distance >= MIN_GRADE_DISTANCE_M and len(finite_alt) >= 2:
+            mean_grade = 100.0 * (float(finite_alt[-1]) - float(finite_alt[0])) / distance
+            local = _local_grades(altitude, speed, weights)
+            if local:
+                median_grade = _median(local)
+                grade_variability = _median([abs(value - median_grade) for value in local])
                 gain, loss = _elevation_change(altitude, weights)
-                if abs(mean_grade) > MAX_ABS_MEAN_GRADE_PCT or abs(median_grade) > MAX_ABS_MEDIAN_LOCAL_GRADE_PCT:
-                    return None, "EXCESSIVE_GRADE", False
-                steep_share = float(np.mean(np.abs(local) > MAX_ABS_LOCAL_GRADE_PCT))
-                if (
-                    grade_variability > MAX_GRADE_VARIABILITY_PCT
-                    or float(np.max(np.abs(local))) > MAX_ABS_LOCAL_GRADE_PCT
-                    or steep_share > MAX_STEEP_LOCAL_GRADE_SHARE
-                ):
-                    return None, "VARIABLE_TERRAIN", False
-                if gain is not None and loss is not None and distance > 0:
-                    # Motbakke og påfølgende nedoverbakke skal ikke se flate ut.
-                    if (gain + loss) / distance * 100.0 > 3.0 and abs(mean_grade) <= MAX_ABS_MEAN_GRADE_PCT:
-                        return None, "VARIABLE_TERRAIN", False
 
     distance_m = None
-    if "distance" in window.columns and window["distance"].notna().sum() >= 2:
-        distance_values = window["distance"].to_numpy(dtype=float)
-        finite_distance = distance_values[np.isfinite(distance_values)]
-        if len(finite_distance) >= 2 and finite_distance[-1] >= finite_distance[0]:
-            distance_m = float(finite_distance[-1] - finite_distance[0])
+    start_distance = _interpolate_at(series.elapsed, series.distance, start)
+    end_distance = _interpolate_at(series.elapsed, series.distance, end)
+    if start_distance is not None and end_distance is not None and end_distance >= start_distance:
+        distance_m = float(end_distance - start_distance)
     if distance_m is None and mean_speed is not None:
         distance_m = float(mean_speed * duration)
 
     hr_values = heart_rate[np.isfinite(heart_rate)]
     midpoint = start + duration / 2.0
-    first_half = window["elapsed_s"] < midpoint
+    first_half = times < midpoint
     drift = None
     if hr_values.size:
-        first_mean = _weighted_mean(heart_rate[first_half.to_numpy()], weights[first_half.to_numpy()])
-        second_mean = _weighted_mean(heart_rate[~first_half.to_numpy()], weights[~first_half.to_numpy()])
+        first_mean = _weighted_mean(heart_rate[first_half], weights[first_half])
+        second_mean = _weighted_mean(heart_rate[~first_half], weights[~first_half])
         if first_mean is not None and second_mean is not None:
             drift = second_mean - first_mean
 
-    metrics = {
+    return {
         "start": start,
         "end": end,
         "duration": duration,
@@ -398,17 +531,61 @@ def _evaluate_span(df: pd.DataFrame, start: float, end: float) -> Tuple[Optional
         "grade_variability": grade_variability,
         "elevation_gain_m": gain,
         "elevation_loss_m": loss,
-        "mean_cadence": _weighted_mean(window["cadence"].to_numpy(dtype=float), weights),
-        "mean_temperature": _weighted_mean(window["temperature"].to_numpy(dtype=float), weights),
+        "mean_cadence": _weighted_mean(series.cadence[left:right], weights),
+        "mean_temperature": _weighted_mean(series.temperature[left:right], weights),
         "heart_rate_coverage_pct": 100.0 * hr_coverage,
         "speed_coverage_pct": 100.0 * speed_coverage,
         "grade_unknown": grade_unknown,
-        "start_timestamp": window["timestamp"].iloc[0],
-        "end_timestamp": window["timestamp"].iloc[-1],
+        "start_timestamp": _timestamp_at(series.origin, start),
+        "end_timestamp": _timestamp_at(series.origin, end),
     }
-    if grade_unknown:
-        return metrics, "INSUFFICIENT_ALTITUDE", True
-    return metrics, None, True
+
+
+def _evaluate_span(df: pd.DataFrame, start: float, end: float) -> Tuple[Optional[Dict[str, Any]], Optional[str], bool]:
+    """Felles validering av ett tidsvindu. Beholder kallflaten fra v1."""
+    prepared = df if isinstance(df, _PreparedSeries) else _prepare_frame(df)
+    if prepared is None:
+        return None, "DATA_GAP", False
+    return _evaluate_prepared(prepared, start, end)
+
+
+def _availability(series: _PreparedSeries) -> Dict[str, float]:
+    elapsed = series.elapsed
+    activity_end = float(elapsed[-1])
+    activity_duration = activity_end - float(elapsed[0])
+    post_start = min(activity_end, WARMUP_SECONDS)
+    post_warmup = max(0.0, activity_end - post_start)
+    excluded = 0.0
+    gap_count = 0
+    for index in range(len(elapsed) - 1):
+        interval_start = float(elapsed[index])
+        interval_end = float(elapsed[index + 1])
+        overlap_start = max(interval_start, post_start)
+        overlap_end = min(interval_end, activity_end)
+        overlap = max(0.0, overlap_end - overlap_start)
+        if overlap <= 0:
+            if series.gap_after[index] and interval_end > post_start:
+                gap_count += 1
+            continue
+        if series.gap_after[index]:
+            excluded += overlap
+            gap_count += 1
+        elif series.stopped[index] or series.stabilizing[index]:
+            excluded += overlap
+    analyzable = max(0.0, post_warmup - excluded)
+    weights = _sample_weights(elapsed, float(elapsed[0]), activity_end if activity_duration > 0 else float(elapsed[0]) + 1.0)
+    # Siste sample har dt 0; gi den ingen ekstra vekt utover observert slutt.
+    duration_for_coverage = activity_duration if activity_duration > 0 else 1.0
+    return {
+        "activity_duration_seconds": activity_duration,
+        "post_warmup_duration_seconds": post_warmup,
+        "excluded_stop_gap_seconds": excluded,
+        "analyzable_duration_seconds": analyzable,
+        "data_gap_count": float(gap_count),
+        "speed_coverage_pct": 100.0 * _weighted_coverage(series.speed_smooth, weights, duration_for_coverage),
+        "heart_rate_coverage_pct": 100.0 * _weighted_coverage(series.heart_rate, weights, duration_for_coverage),
+        "altitude_coverage_pct": 100.0 * _weighted_coverage(series.altitude_smooth, weights, duration_for_coverage),
+    }
 
 
 def _empty_diagnostics(reason: Optional[str] = None) -> Dict[str, Any]:
@@ -424,25 +601,33 @@ def _empty_diagnostics(reason: Optional[str] = None) -> Dict[str, Any]:
         "suitable_share": 0.0,
         "rejections": rejections,
         "algorithm_version": ALGORITHM_VERSION,
+        "activity_duration_seconds": 0.0,
+        "post_warmup_duration_seconds": 0.0,
+        "excluded_stop_gap_seconds": 0.0,
+        "analyzable_duration_seconds": 0.0,
+        "data_gap_count": 0,
+        "gps_spike_count": 0,
+        "speed_coverage_pct": None,
+        "heart_rate_coverage_pct": None,
+        "altitude_coverage_pct": None,
     }
 
 
 def _segment_from_metrics(activity_id: str, index: int, metrics: Dict[str, Any], flags: Sequence[str]) -> SteadyRunningSegment:
     mean_speed = metrics["mean_speed_mps"]
+    pace = None if mean_speed is None else pace_seconds_per_km(mean_speed)
     return SteadyRunningSegment(
         activity_id=str(activity_id),
         segment_index=index,
-        start_timestamp=pd.Timestamp(metrics["start_timestamp"]).isoformat(),
-        end_timestamp=pd.Timestamp(metrics["end_timestamp"]).isoformat(),
+        start_timestamp=str(metrics["start_timestamp"]),
+        end_timestamp=str(metrics["end_timestamp"]),
         start_offset_seconds=round(float(metrics["start"]), 3),
         end_offset_seconds=round(float(metrics["end"]), 3),
         duration_seconds=round(float(metrics["duration"]), 3),
         distance_m=None if metrics["distance_m"] is None else round(float(metrics["distance_m"]), 2),
         mean_speed_mps=None if mean_speed is None else round(float(mean_speed), 4),
         mean_speed_kmh=None if mean_speed is None else round(speed_kmh(mean_speed), 3),
-        pace_seconds_per_km=None if mean_speed is None else (
-            None if pace_seconds_per_km(mean_speed) is None else round(float(pace_seconds_per_km(mean_speed)), 2)
-        ),
+        pace_seconds_per_km=None if pace is None else round(float(pace), 2),
         speed_cv_pct=None if metrics["speed_cv_pct"] is None else round(float(metrics["speed_cv_pct"]), 3),
         mean_heart_rate=None if metrics["mean_heart_rate"] is None else round(float(metrics["mean_heart_rate"]), 2),
         median_heart_rate=None if metrics["median_heart_rate"] is None else round(float(metrics["median_heart_rate"]), 2),
@@ -462,6 +647,67 @@ def _segment_from_metrics(activity_id: str, index: int, metrics: Dict[str, Any],
     )
 
 
+def _better(candidate: _Partition, incumbent: _Partition) -> bool:
+    return candidate.rank() > incumbent.rank()
+
+
+def _prepend(start: float, end: float, grade_unknown: bool, suffix: _Partition) -> _Partition:
+    duration = end - start
+    known = 0.0 if grade_unknown else duration
+    return _Partition(
+        known_seconds=known + suffix.known_seconds,
+        suitable_seconds=duration + suffix.suitable_seconds,
+        segment_count=1 + suffix.segment_count,
+        sum_squared_duration=duration * duration + suffix.sum_squared_duration,
+        bounds=((start, end),) + suffix.bounds,
+        choices=((start, end, grade_unknown),) + suffix.choices,
+    )
+
+
+def _select_partition(series: _PreparedSeries, diagnostics: Dict[str, Any]) -> _Partition:
+    activity_end = float(series.elapsed[-1])
+    starts: List[float] = []
+    cursor = WARMUP_SECONDS
+    while cursor + MIN_SEGMENT_SECONDS <= activity_end + 1e-9:
+        starts.append(cursor)
+        cursor += WINDOW_STEP_SECONDS
+    if not starts:
+        return _EMPTY_PARTITION
+
+    best: List[_Partition] = [_EMPTY_PARTITION] * (len(starts) + 1)
+    cache: Dict[Tuple[float, float], Tuple[Optional[str], bool, bool]] = {}
+
+    def evaluate(start: float, end: float) -> Tuple[Optional[str], bool, bool]:
+        key = (round(start, 6), round(end, 6))
+        cached = cache.get(key)
+        if cached is None:
+            cached = _assess_span(series, start, end)
+            cache[key] = cached
+            diagnostics["candidates_evaluated"] += 1
+            reason, usable, _grade_unknown = cached
+            if not usable and reason:
+                diagnostics["rejections"][reason] = diagnostics["rejections"].get(reason, 0) + 1
+        return cached
+
+    for index in range(len(starts) - 1, -1, -1):
+        choice = best[index + 1]
+        start = starts[index]
+        duration = MIN_SEGMENT_SECONDS
+        while duration <= MAX_SEGMENT_SECONDS + 1e-9:
+            end = start + duration
+            if end > activity_end + 1e-9:
+                break
+            _reason, usable, grade_unknown = evaluate(start, end)
+            if usable:
+                next_index = bisect_left(starts, end - 1e-9)
+                combined = _prepend(start, end, grade_unknown, best[next_index])
+                if _better(combined, choice):
+                    choice = combined
+            duration += WINDOW_STEP_SECONDS
+        best[index] = choice
+    return best[0]
+
+
 def identify_steady_running_segments(
     activity_id: Any,
     frame: pd.DataFrame,
@@ -479,54 +725,48 @@ def identify_steady_running_segments(
 
     prepared = _prepare_frame(frame)
     diagnostics = _empty_diagnostics()
-    if prepared is None or prepared.empty:
+    if prepared is None or len(prepared.elapsed) == 0:
         return {"segments": [], "grade_unknown_segments": [], "diagnostics": diagnostics}
 
-    activity_duration = float(prepared["elapsed_s"].iloc[-1] - prepared["elapsed_s"].iloc[0])
+    availability = _availability(prepared)
+    diagnostics.update(
+        {
+            "activity_duration_seconds": round(availability["activity_duration_seconds"], 3),
+            "post_warmup_duration_seconds": round(availability["post_warmup_duration_seconds"], 3),
+            "excluded_stop_gap_seconds": round(availability["excluded_stop_gap_seconds"], 3),
+            "analyzable_duration_seconds": round(availability["analyzable_duration_seconds"], 3),
+            "data_gap_count": int(availability["data_gap_count"]),
+            "gps_spike_count": prepared.gps_spike_count,
+            "speed_coverage_pct": round(availability["speed_coverage_pct"], 2),
+            "heart_rate_coverage_pct": round(availability["heart_rate_coverage_pct"], 2),
+            "altitude_coverage_pct": round(availability["altitude_coverage_pct"], 2),
+        }
+    )
+
+    activity_duration = float(availability["activity_duration_seconds"])
     if activity_duration < MIN_SEGMENT_SECONDS:
         diagnostics["rejections"]["TOO_SHORT"] = 1
         return {"segments": [], "grade_unknown_segments": [], "diagnostics": diagnostics}
 
-    approved: List[SteadyRunningSegment] = []
-    unknown: List[SteadyRunningSegment] = []
-    cursor = WARMUP_SECONDS
-    activity_end = float(prepared["elapsed_s"].iloc[-1])
-    if cursor >= activity_end:
+    activity_end = float(prepared.elapsed[-1])
+    if WARMUP_SECONDS >= activity_end:
         diagnostics["rejections"]["WARMUP"] = 1
         diagnostics["rejections"]["TOO_SHORT"] = 1
         return {"segments": [], "grade_unknown_segments": [], "diagnostics": diagnostics}
 
-    while cursor + MIN_SEGMENT_SECONDS <= activity_end + 1e-9:
-        window_end = cursor + MIN_SEGMENT_SECONDS
-        diagnostics["candidates_evaluated"] += 1
-        metrics, reason, usable = _evaluate_span(prepared, cursor, window_end)
-        if not usable or metrics is None:
-            if reason:
-                diagnostics["rejections"][reason] = diagnostics["rejections"].get(reason, 0) + 1
-            cursor += WINDOW_STEP_SECONDS
-            continue
-
-        best = metrics
-        extend_end = window_end
-        while extend_end + WINDOW_STEP_SECONDS <= min(activity_end, cursor + MAX_SEGMENT_SECONDS) + 1e-9:
-            candidate_end = extend_end + WINDOW_STEP_SECONDS
-            extended, _reason, extended_ok = _evaluate_span(prepared, cursor, candidate_end)
-            if not extended_ok or extended is None:
-                break
-            if bool(extended.get("grade_unknown")) != bool(best.get("grade_unknown")):
-                break
-            best = extended
-            extend_end = candidate_end
-
-        flags = ["grade_unknown", "reduced_comparison_suitability"] if best.get("grade_unknown") else []
-        segment = _segment_from_metrics(activity_id, len(approved) + len(unknown), best, flags)
-        if best.get("grade_unknown"):
+    partition = _select_partition(prepared, diagnostics)
+    approved: List[SteadyRunningSegment] = []
+    unknown: List[SteadyRunningSegment] = []
+    for start, end, grade_unknown in partition.choices:
+        metrics = _describe_span(prepared, start, end, grade_unknown)
+        flags = ["grade_unknown", "reduced_comparison_suitability"] if grade_unknown else []
+        segment = _segment_from_metrics(activity_id, len(approved) + len(unknown), metrics, flags)
+        if grade_unknown:
             unknown.append(segment)
             diagnostics["grade_unknown_segments"] += 1
             diagnostics["rejections"]["INSUFFICIENT_ALTITUDE"] += 1
         else:
             approved.append(segment)
-        cursor = float(best["end"])
 
     approved_duration = float(sum(segment.duration_seconds for segment in approved))
     approved_distance = float(sum(segment.distance_m or 0.0 for segment in approved))
