@@ -250,9 +250,33 @@ Cache hit utførte 0 skrivende SQL-setninger i alle tre målingene. Hashingen er
 ## Begrensninger
 
 - Terskler er heuristikker.
-- Historisk oppbygging lagrer segmenter, men de brukes ikke ennå i pulssammenligning, synk, API eller frontend.
+- Historisk oppbygging lagrer segmenter. Pulssammenligning ved standardisert fart leser de lagrede segmentene, men beregner dem ikke på nytt.
 - Glatting kan dempe svært korte fartsendringer.
 - Tidsserier med hull eller manglende høyde gir færre godkjente segmenter.
 - Kandidatgitteret er 30 sekunder. Resttid kortere enn 180 sekunder etter siste gyldige slutt blir ikke et eget segment.
 
 Syntetisk kjøretid i én måling etter denne endringen: 5 000 records 0,29 s, 20 000 records 1,30 s, 50 000 records 3,42 s. Forrige versjon brukte 0,18 s, 0,80 s og 2,09 s på de samme seriene. Godkjent tid på de lange jevne ytelsesseridene var uendret.
+
+## Puls ved standardisert løpsfart
+
+`GET /api/analysis/personal/segment-hr-trend` sammenligner medianpuls ved 9–16 km/t mellom to like, ikke-overlappende perioder. Standardvinduet er 42 fullførte kalenderdager. `window_days` kan være 28, 42, 90 eller 180. Referansedagen inngår ikke. Periodene bruker aktivitetens lokale dato.
+
+Tjenesten leser `activities`, `steady_running_segment_state` og `steady_running_segments`. Den leser ikke FIT-filer, kaller ikke Garmin, beregner ikke segmenter på nytt og skriver ikke til databasen. `GET` starter ingen rebuild. Lagret `source_hash` kontrolleres ikke mot FIT ved hvert oppslag. Foreldede rader holdes ute når lagret status, algoritmeversjon eller parameterhash ikke matcher gjeldende implementasjon.
+
+Et segment inngår bare når aktiviteten er utendørs løping, tilstanden er `CALCULATED` med gjeldende versjon og parameterhash, høyden er kjent, hastighet og puls er gyldige, absolutt gjennomsnittsstigning er høyst 1,0 %, pulsdekningen er minst 90 % og hastighetsdekningen er minst 95 %. Hver målhastighet har toleranse `SPEED_TOLERANCE_KMH = 0,2`. Hastighet lagres i m/s og konverteres med eksisterende funksjoner.
+
+Aggregeringen skjer i to trinn. Først får hver aktivitet én observasjon per hastighetsintervall: median segmentpuls, median faktisk fart, median stigning, samlet varighet og antall segmenter. Deretter er periodeverdien medianen av aktivitetsobservasjonene, med MAD for puls, antall unike aktiviteter, antall segmenter og samlet varighet. En lang økt med mange segmenter får dermed ikke større vekt enn en kort økt i samme intervall.
+
+`delta_hr_bpm` er medianpuls i siste periode minus medianpuls i foregående periode. Negativ verdi betyr lavere observert puls nå. Ved utilstrekkelig grunnlag eller når median faktisk fart avviker mer enn 0,2 km/t, er endringen `null`.
+
+Kvaliteten bruker antall unike aktiviteter i den svakeste perioden: under 3 `INSUFFICIENT_DATA`, 3–4 `LOW`, 5–7 `MODERATE`, 8 eller flere `GOOD`. Dette er operative heuristikker. Stor pulsspredning (MAD minst 6 slag), stigningsforskjell over 0,5 prosentpoeng eller temperaturforskjell over 8 °C når begge perioder har temperatur, nedgraderer ett nivå. Årsakene returneres i `quality_reasons`.
+
+Målt responstid på filbasert SQLite med syntetiske segmenter, åtte segmenter per aktivitet, alle datoer innenfor de to 42-dagersvinduene, median av fem kjøringer etter én oppvarming, Python 3.12:
+
+| Segmenter | Median | SELECT-spørringer |
+| ---: | ---: | ---: |
+| 1 000 | 12 ms | 3 |
+| 10 000 | 139 ms | 3 |
+| 50 000 | 644 ms | 3 |
+
+Spørringsplanen bruker eksisterende indekser for aktivitetstype, segmenttilstand og `activity_id`. Nye indekser ble ikke lagt til. Målet under 500 ms ved 10 000 segmenter ble nådd under disse forholdene.

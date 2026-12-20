@@ -312,6 +312,50 @@ export interface PersonalBaselinesPayload {
   comparable_hr_at_speed?: ComparableHrAtSpeed | null;
 }
 
+export type SegmentHrQuality = "GOOD" | "MODERATE" | "LOW" | "INSUFFICIENT_DATA";
+
+export interface SegmentHrTrendSpeed {
+  target_speed_kmh: number;
+  pace_min_per_km?: string | null;
+  previous_median_hr?: number | null;
+  recent_median_hr?: number | null;
+  delta_hr_bpm?: number | null;
+  previous_hr_mad?: number | null;
+  recent_hr_mad?: number | null;
+  previous_activity_count: number;
+  recent_activity_count: number;
+  previous_segment_count: number;
+  recent_segment_count: number;
+  previous_duration_seconds: number;
+  recent_duration_seconds: number;
+  previous_actual_speed_kmh?: number | null;
+  recent_actual_speed_kmh?: number | null;
+  previous_median_grade_pct?: number | null;
+  recent_median_grade_pct?: number | null;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+  comparable: boolean;
+  status: string;
+  interpretation?: string | null;
+}
+
+export interface SegmentHrTrendPayload {
+  reference_day: string;
+  window_days: number;
+  recent_period: { start: string; end: string };
+  previous_period: { start: string; end: string };
+  algorithm_version: string;
+  parameter_hash: string;
+  relevant_activity_count: number;
+  activities_with_usable_segments: number;
+  activities_with_stale_results: number;
+  activities_without_calculated_segments: number;
+  status: string;
+  speeds: SegmentHrTrendSpeed[];
+  method: string;
+  limitations: string;
+}
+
 export interface ComparableHrAtSpeed {
   pair_count: number;
   quality: "GOOD" | "MODERATE" | "LOW" | "INSUFFICIENT_DATA";

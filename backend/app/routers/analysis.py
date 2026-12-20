@@ -14,6 +14,7 @@ from ..services.garmin_client import GarminClient
 import logging
 from ..database.models.activity import Activity
 from ..services.comparable_session_service import personal_baselines
+from ..services.segment_hr_trend_service import DEFAULT_WINDOW_DAYS, segment_hr_trend
 from ..services.goal_context_service import performance_history
 from ..services.recommendation_outcome_service import advice_history
 from ..services.vo2_max_resolver import build_vo2_max_precise_lookup, resolve_effective_vo2_max
@@ -435,6 +436,18 @@ def get_personal_baselines(
     db: Session = Depends(get_db),
 ) -> dict:
     return personal_baselines(db, day or date.today())
+
+
+@router.get("/personal/segment-hr-trend")
+def get_segment_hr_trend(
+    window_days: int = Query(DEFAULT_WINDOW_DAYS),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return segment_hr_trend(db, day or date.today(), window_days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/personal/goals")
