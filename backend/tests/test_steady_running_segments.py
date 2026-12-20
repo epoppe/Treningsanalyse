@@ -326,6 +326,7 @@ def file_digest(path: Path) -> tuple[str, int]:
 def strip_timings(report: dict) -> dict:
     cleaned = json.loads(json.dumps(report))
     cleaned.pop("elapsed_seconds", None)
+    cleaned.pop("performance", None)
     for row in cleaned.get("activities", []):
         row.pop("elapsed_seconds", None)
     return cleaned
@@ -578,6 +579,140 @@ class ValidateSteadyRunningSegmentsScriptTests(unittest.TestCase):
         self.assertEqual(before_db, file_digest(self.database))
         self.assertEqual(before_parquet, file_digest(self.parquet))
         self.assertFalse(same.exists())
+
+    def test_single_parquet_read_and_unchanged_segment_results(self):
+        self.write_database([("101", datetime(2026, 12, 1, 8, 0, 0))])
+        frame = series(40 * 60)
+        frame.insert(0, "activity_id", 101)
+        frame["latitude"] = 59.9
+        frame["longitude"] = 10.7
+        self.write_parquet([frame])
+        before_db = file_digest(self.database)
+        before_parquet = file_digest(self.parquet)
+
+        from scripts.validate_steady_running_segments import ReadOnlyFitStorage
+
+        reads = {"details": 0, "legacy": 0}
+        original_read = ReadOnlyFitStorage.read_activity_details
+        original_get = ReadOnlyFitStorage.get_activity_details
+
+        def counted_read(storage, activity_id):
+            reads["details"] += 1
+            return original_read(storage, activity_id)
+
+        def counted_get(storage, activity_id):
+            reads["legacy"] += 1
+            return original_get(storage, activity_id)
+
+        ReadOnlyFitStorage.read_activity_details = counted_read
+        ReadOnlyFitStorage.get_activity_details = counted_get
+        try:
+            code, report = self.run_validation()
+        finally:
+            ReadOnlyFitStorage.read_activity_details = original_read
+            ReadOnlyFitStorage.get_activity_details = original_get
+
+        self.assertEqual(code, 0)
+        self.assertEqual(reads["details"], 1)
+        self.assertEqual(reads["legacy"], 0)
+        self.assertEqual(report["performance"]["parquet_read_count"], 1)
+        self.assertEqual(report["total_segments"], 3)
+        self.assertEqual(report["approved_segment_seconds"], 1800.0)
+        self.assertEqual(report["median_speed_kmh"], 10.8)
+        self.assertEqual(report["median_heart_rate"], 145.0)
+        self.assertEqual(report["activities"][0]["approved_segments"], 3)
+        self.assertEqual(report["activities"][0]["approved_duration_seconds"], 1800.0)
+        self.assertEqual(before_db, file_digest(self.database))
+        self.assertEqual(before_parquet, file_digest(self.parquet))
+        for key in (
+            "database_query_seconds",
+            "parquet_read_seconds",
+            "segment_analysis_seconds",
+            "report_aggregation_seconds",
+            "total_elapsed_seconds",
+            "parquet_read_count",
+            "database_query_count",
+            "activities_per_second",
+            "median_activity_seconds",
+            "p95_activity_seconds",
+        ):
+            self.assertIn(key, report["performance"])
+
+    def test_missing_fit_is_read_once_and_optional_columns_are_allowed(self):
+        self.write_database(
+            [
+                ("101", datetime(2026, 12, 1, 8, 0, 0)),
+                ("102", datetime(2026, 12, 2, 8, 0, 0)),
+            ]
+        )
+        frame = series(40 * 60)
+        frame.insert(0, "activity_id", 101)
+        frame = frame.drop(columns=["cadence", "temperature"])
+        self.write_parquet([frame])
+
+        code, report = self.run_validation()
+        self.assertEqual(code, 0)
+        self.assertEqual(report["data_source_status"], "SUCCESS")
+        self.assertEqual(report["validation_status"], "SUCCESS")
+        statuses = {row["activity_id"]: row["status"] for row in report["activities"]}
+        self.assertEqual(statuses["101"], "SUCCESS")
+        self.assertEqual(statuses["102"], "NO_FIT_DATA")
+        self.assertEqual(report["performance"]["parquet_read_count"], 2)
+        self.assertEqual(report["total_segments"], 3)
+        self.assertEqual(report["approved_segment_seconds"], 1800.0)
+        self.assertEqual(report["missing_fit_activities"], 1)
+        self.assertEqual(report["failed_activities"], 0)
+
+    def test_database_query_omits_detailed_metrics_without_n_plus_one(self):
+        from sqlalchemy import event
+
+        from scripts import validate_steady_running_segments as module
+
+        def capture(activity_count):
+            if self.database.exists():
+                self.database.unlink()
+            if self.parquet.exists():
+                self.parquet.unlink()
+            self.write_database(
+                [
+                    (str(101 + index), datetime(2026, 12, 1, 8, 0, 0) + timedelta(hours=index))
+                    for index in range(activity_count)
+                ]
+            )
+            frames = []
+            for index in range(activity_count):
+                frame = series(40 * 60)
+                frame.insert(0, "activity_id", 101 + index)
+                frames.append(frame)
+            self.write_parquet(frames)
+            statements = []
+            original = module._readonly_session
+
+            def wrapped(database_path):
+                session, engine = original(database_path)
+
+                def before_cursor(conn, cursor, statement, parameters, context, executemany):
+                    statements.append(statement)
+
+                event.listen(engine, "before_cursor_execute", before_cursor)
+                return session, engine
+
+            module._readonly_session = wrapped
+            try:
+                code, report = self.run_validation("--limit", str(activity_count))
+            finally:
+                module._readonly_session = original
+            self.assertEqual(code, 0)
+            self.assertEqual(report["successfully_analyzed_activities"], activity_count)
+            return statements, report["performance"]["database_query_count"]
+
+        one_statements, one_count = capture(1)
+        four_statements, four_count = capture(4)
+        self.assertEqual(one_count, four_count)
+        self.assertGreaterEqual(one_count, 1)
+        for statement in one_statements + four_statements:
+            self.assertNotIn("detailed_metrics", statement.lower())
+            self.assertNotIn("activities.laps", statement.lower())
 
 
 def os_listdir(path: Path):

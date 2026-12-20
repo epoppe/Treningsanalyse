@@ -60,17 +60,22 @@ def load_fit_series(
     *,
     activity: Any = None,
     allow_raw_materialize: bool = True,
+    fit_series: Optional[pd.DataFrame] = None,
 ) -> Optional[pd.DataFrame]:
     """Last normalisert FIT-tidsserie (parquet).
 
     Ved manglende parquet kan engangs-materialisering fra raw JSON skje
     (lag 1 → 2), men kun via raw_access — ikke inline i beregningskode.
+    En allerede innlest serie kan sendes inn, slik at lagringen ikke leses på nytt.
     """
-    details_df = storage.get_activity_details(activity_id)
+    if fit_series is not None:
+        details_df = fit_series
+    else:
+        details_df = storage.get_activity_details(activity_id)
     if details_df is not None and not getattr(details_df, "empty", True):
         return details_df
 
-    if not allow_raw_materialize or activity is None:
+    if fit_series is not None or not allow_raw_materialize or activity is None:
         return None
 
     raw = getattr(activity, "detailed_metrics", None)
