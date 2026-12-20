@@ -16,7 +16,7 @@ import pandas as pd
 from ..utils.activity_filters import RUNNING_TYPE_KEYS
 from .comparable_session_service import pace_seconds_per_km, speed_kmh
 
-ALGORITHM_VERSION = "steady-run-v2"
+ALGORITHM_VERSION = "steady-run-v3"
 
 # Foreløpige heuristikker, ikke kalibrerte grenser.
 WARMUP_SECONDS = 600.0
@@ -230,7 +230,8 @@ def _prepare_frame(frame: pd.DataFrame) -> Optional[_PreparedSeries]:
     next_elapsed = np.append(times[1:], times[-1])
     dt = next_elapsed - times
     gap_after = dt > MAX_GAP_SECONDS
-    stopped = ~np.isfinite(speed_smooth) | (speed_smooth < STOP_SPEED_MPS)
+    # Manglende hastighet er datamangel, ikke stopp.
+    stopped = np.isfinite(speed_smooth) & (speed_smooth < STOP_SPEED_MPS)
     stabilizing = np.zeros(len(times), dtype=bool)
     last_stop_end = None
     for index, is_stopped in enumerate(stopped):
