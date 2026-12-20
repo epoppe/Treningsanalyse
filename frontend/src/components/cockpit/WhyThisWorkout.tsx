@@ -4,14 +4,32 @@ import { useState } from "react";
 import type { DecisionExplanation, DecisionReason } from "@/types/today";
 import { EvidenceBadge } from "@/components/analysis/ui";
 import { useDecisionHistoricalSupport } from "@/hooks/useDashboard";
-import { evidenceBand, evidenceLabel } from "./cockpitUtils";
+import { evidenceBand, reasonTextNb, workoutTypeLabel } from "./cockpitUtils";
 
-import { reasonTextNb } from "./cockpitUtils";
+const METRICS: Record<string, string> = {
+  hrv_baseline: "HRV-grunnlag", lt2: "Terskel", critical_speed: "Kritisk fart",
+  last_rhr: "Hvilepuls", last_sleep: "Søvn", last_activity: "Siste økt", vo2max: "VO₂maks",
+};
+const STATUS: Record<string, string> = {
+  fresh: "oppdatert", stale: "foreldet", aging: "eldre", missing: "mangler",
+};
 
-function reasonText(reason: DecisionReason): string {
-  return reasonTextNb(reason);
+function decisionLabel(type?: string, status?: string | null) {
+  if (status === "abstain" || status === "insufficient_data") return "Ingen entydig anbefaling";
+  return `${workoutTypeLabel(type)}${status === "weak_preference" ? " (forsiktig forslag)" : ""}`;
 }
 
+function SignalGroup({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <div>
+      <h3 className="font-semibold text-slate-900">{title}</h3>
+      <ul className="list-disc space-y-1 pl-4">
+        {items.map((text) => <li key={text}>{text}</li>)}
+      </ul>
+    </div>
+  );
+}
 
 export function WhyThisWorkout({
   explanation,
@@ -30,21 +48,15 @@ export function WhyThisWorkout({
     asOfDate,
     level === 3 && Boolean(workoutType),
   );
-  const top = explanation?.top_reasons || fallbackReasons || [];
-  const level1 = top.slice(0, 3);
-  const title = workoutType
-    ? `Hvorfor ${workoutType.replace(/_/g, " ")} i dag?`
-    : "Hvorfor denne økten?";
+  const advice = explanation?.advice;
+  const comparison = advice?.since_yesterday;
+  const top = (explanation?.top_reasons || fallbackReasons || []).map(reasonTextNb);
+  const limit = level === 1 ? 2 : undefined;
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-            Hvorfor i dag
-          </p>
-          <h2 className="mt-1 text-lg font-semibold capitalize text-slate-900">{title}</h2>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-slate-900">Hvorfor dette rådet?</h2>
         <div
           className="flex rounded-lg border border-slate-200 p-0.5 text-[11px]"
           role="tablist"
@@ -69,46 +81,58 @@ export function WhyThisWorkout({
         </div>
       </div>
 
-      {level === 1 ? (
-        <ul
-          id="why-panel-1"
-          role="tabpanel"
-          aria-labelledby="why-tab-1"
-          className="mt-3 space-y-2"
-        >
-          {level1.length > 0 ? (
-            level1.map((reason, index) => (
-              <li key={`${reason.code || index}`} className="flex gap-2 text-sm text-slate-700">
-                <span className="text-emerald-600">✓</span>
-                <span>{reasonText(reason)}</span>
-              </li>
-            ))
-          ) : (
-            <li className="text-sm text-slate-600">
-              Anbefalingen er basert primært på konservative standardregler.
-            </li>
-          )}
-        </ul>
-      ) : null}
-
-      {level === 2 ? (
+      {level !== 3 ? (
         <div
-          id="why-panel-2"
+          id={`why-panel-${level}`}
           role="tabpanel"
-          aria-labelledby="why-tab-2"
-          className="mt-3 space-y-2 text-sm text-slate-700"
+          aria-labelledby={`why-tab-${level}`}
+          className="mt-3 space-y-3 text-sm text-slate-700"
         >
-          {top.map((reason, index) => (
-            <p key={`${reason.code || index}`}>
-              <span className="font-medium">{reason.factor || reason.code || "Signal"}:</span>{" "}
-              {reasonText(reason)}
-            </p>
-          ))}
-          {(explanation?.inputs || []).slice(0, 4).map((input, index) => (
-            <p key={index} className="text-slate-600">
-              {String(input.metric || input.name || "input")}: {String(input.value ?? "—")}
-            </p>
-          ))}
+          {advice ? (
+            <>
+              <SignalGroup title="Taler for trening" items={advice.supporting.slice(0, limit)} />
+              <SignalGroup title="Taler for lavere belastning" items={advice.cautions.slice(0, limit)} />
+              {!advice.supporting.length && !advice.cautions.length ? (
+                <p>Ingen tydelige signaler om dagsformen er oppgitt.</p>
+              ) : null}
+              {advice.limitations.length ? (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <SignalGroup title="Usikkerhet i datagrunnlaget" items={advice.limitations.slice(0, limit)} />
+                  <p className="mt-1">Manglende data betyr ikke at du trenger hvile.</p>
+                </div>
+              ) : null}
+              <div className="border-t border-slate-100 pt-2">
+                <h3 className="font-semibold text-slate-900">Siden i går</h3>
+                {comparison ? (
+                  <>
+                    <p>{comparison.changed
+                      ? `${decisionLabel(comparison.previous_workout, comparison.previous_status)} → ${decisionLabel(workoutType, explanation?.decision_status)}`
+                      : "Samme økttype og anbefalingsnivå."}</p>
+                    {comparison.changes.length ? (
+                      <p className="text-xs">{comparison.changes.join(" ")}</p>
+                    ) : comparison.changed ? (
+                      <p className="text-xs">Ingen sikker forklaring på endringen i de lagrede dataene.</p>
+                    ) : null}
+                  </>
+                ) : <p>Ingen lagret anbefaling fra i går å sammenligne med.</p>}
+              </div>
+            </>
+          ) : top.length ? (
+            <SignalGroup title="Begrunnelse" items={top.slice(0, limit)} />
+          ) : <p>Ingen begrunnelse tilgjengelig.</p>}
+          {level === 2 ? (
+            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              {Object.entries(explanation?.data_freshness || {}).map(([metric, entry]) => {
+                if (!METRICS[metric] || (entry.age_days ?? 0) < 0) return null;
+                return (
+                  <p key={metric}>
+                    {METRICS[metric]}: {STATUS[entry.status || entry.freshness || ""] || "ukjent"}
+                    {entry.age_days != null ? ` · ${entry.age_days} ${entry.age_days === 1 ? "dag" : "dager"}` : ""}
+                  </p>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -119,35 +143,8 @@ export function WhyThisWorkout({
           aria-labelledby="why-tab-3"
           className="mt-3 space-y-3 text-sm"
         >
-          <div className="flex flex-wrap items-center gap-2">
+          {explanation?.evidence_strength != null ? (
             <EvidenceBadge evidence={evidenceBand(explanation?.evidence_strength)} />
-            <span className="text-slate-600">
-              Datakvalitet{" "}
-              {explanation?.data_quality != null
-                ? `${Math.round(explanation.data_quality * 100)}%`
-                : "—"}
-            </span>
-            <span className="text-slate-600">
-              Konfidens{" "}
-              {explanation?.decision_confidence != null
-                ? `${Math.round(explanation.decision_confidence * 100)}%`
-                : "—"}
-            </span>
-          </div>
-          {explanation?.data_freshness ? (
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              {Object.entries(explanation.data_freshness)
-                .slice(0, 4)
-                .map(([metric, payload]) => (
-                  <p key={metric}>
-                    {metric}: {payload.status || payload.freshness || "ukjent"}
-                    {payload.age_days != null ? ` · ${payload.age_days} d siden` : ""}
-                  </p>
-                ))}
-            </div>
-          ) : null}
-          {explanation?.note ? (
-            <p className="text-xs text-slate-500">{explanation.note}</p>
           ) : null}
           {historical.isLoading ? (
             <p className="text-xs text-slate-500">Henter historisk støtte…</p>
@@ -180,7 +177,7 @@ export function WhyThisWorkout({
             href="/analyse?tab=sammenhenger"
             className="inline-block text-xs font-medium text-slate-800 underline"
           >
-            HISTORICAL SUPPORT → åpne sammenhenger
+            Se historiske sammenhenger →
           </a>
         </div>
       ) : null}
