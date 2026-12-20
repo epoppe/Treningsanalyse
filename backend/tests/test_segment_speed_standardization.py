@@ -319,6 +319,37 @@ class SegmentSpeedStandardizationTests(unittest.TestCase):
         self.assertGreaterEqual(exclusions.get("SPEED_OUTSIDE_MODEL_SUPPORT", 0), 1)
         self.assertGreaterEqual(exclusions.get("NO_SPEED_MODEL", 0), 1)
 
+    def test_segment_coverage_blocks_standardized_comparison(self):
+        self.seed_models()
+        activities = (
+            self.db.query(Activity)
+            .filter(Activity.local_start_date >= date(2025, 6, 1), Activity.local_start_date <= date(2026, 5, 31))
+            .all()
+        )
+        for activity in activities:
+            for index in range(2, 6):
+                self.add_segment(
+                    activity.activity_id,
+                    index,
+                    mean_speed_mps=_speed_mps(12.3),
+                    mean_heart_rate=150.0,
+                    mean_grade_pct=0.0,
+                    mean_temperature=activity.temperature,
+                )
+        self.db.commit()
+        payload = self.payload("temperature", 12)
+        may = self.point(payload, "2026-05")
+        self.assertGreaterEqual(may["adjustment_coverage_pct"], 60.0)
+        self.assertLess(may["segment_coverage_pct"], 60.0)
+        self.assertIsNone(may["standardized_median_speed_kmh"])
+        self.assertFalse(payload["standardization"]["selection"]["selection_bias"])
+        comparison = self.series(payload, 150.0)["standardized_comparison"]
+        self.assertFalse(comparison["comparable"])
+        self.assertIsNone(comparison["summary"])
+        self.assertIsNone(comparison["previous_standardized_speed_kmh"])
+        self.assertIsNone(comparison["recent_standardized_speed_kmh"])
+        self.assertIn("INSUFFICIENT_STANDARDIZED_COVERAGE", comparison["quality_reasons"])
+
     def test_low_coverage_hides_standardized_estimate(self):
         self.seed_models(months=22)
         for offset in range(8):

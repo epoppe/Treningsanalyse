@@ -68,6 +68,6 @@ Modellene trenes på det samme 24-månedersvinduet som slutter dagen før refera
 
 Et standardisert månedspunkt krever minst tre aktiviteter, minst 60 prosent aktivitetsdekning og minst 60 prosent segmentdekning. Nevneren er månedens opprinnelige brukbare segmentgrunnlag, ikke bare de segmentene som ble justert. Hvis medianfarten blant kvalifiserte segmenter avviker med minst 0,5 km/t fra medianen i det samlede grunnlaget, skjules de standardiserte estimatene.
 
-Sammenligningen av første og siste tremånedersperiode bruker standardisert fart. Den regnes ikke som sammenlignbar hvis standardisert medianpuls avviker med mer enn 1,5 slag, eller hvis dekningsgraden avviker med mer enn 20 prosentpoeng.
+Sammenligningen av første og siste tremånedersperiode bruker standardisert fart. Den krever minst 60 prosent aktivitetsdekning og minst 60 prosent segmentdekning i begge periodene. Nevneren er periodens opprinnelige brukbare grunnlag. Er dekningen for lav, skjules de standardiserte estimatene og sammenligningen regnes ikke som sammenlignbar. Den regnes heller ikke som sammenlignbar hvis standardisert medianpuls avviker med mer enn 1,5 slag, eller hvis aktivitetsdekningen avviker med mer enn 20 prosentpoeng.
 
 Analysen er retrospektiv og modellbasert. Standardisert fart er ikke en direkte måling av fysisk kapasitet.

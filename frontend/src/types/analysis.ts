@@ -606,6 +606,10 @@ export interface SegmentSpeedStandardizedComparison {
   recent_standardized_hr?: number | null;
   previous_coverage_pct?: number | null;
   recent_coverage_pct?: number | null;
+  previous_activity_coverage_pct?: number | null;
+  recent_activity_coverage_pct?: number | null;
+  previous_segment_coverage_pct?: number | null;
+  recent_segment_coverage_pct?: number | null;
   quality: SegmentHrQuality;
   quality_reasons: string[];
   comparable: boolean;

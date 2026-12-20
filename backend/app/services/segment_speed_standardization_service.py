@@ -657,18 +657,38 @@ def apply_speed_standardization(
                 for row in standardized_buckets.values()
                 if row["target_hr_bpm"] == target and _month_key(row["local_day"]) in late_months
             ]
-            early_cov = _coverage(
+            early_coverage = _coverage(
                 [item for month in early_months for item in by_month_relevant.get(month, [])],
                 [item for month in early_months for item in by_month_eligible.get(month, [])],
-            )["activity_coverage_pct"]
-            late_cov = _coverage(
+            )
+            late_coverage = _coverage(
                 [item for month in late_months for item in by_month_relevant.get(month, [])],
                 [item for month in late_months for item in by_month_eligible.get(month, [])],
-            )["activity_coverage_pct"]
+            )
+            early_cov = early_coverage["activity_coverage_pct"]
+            late_cov = late_coverage["activity_coverage_pct"]
             comparison = _standardized_comparison(target, early, late, early_cov, late_cov, bias["selection_bias"])
-            if (early_cov or 0) < MIN_COVERAGE_PCT or (late_cov or 0) < MIN_COVERAGE_PCT:
+            comparison["previous_activity_coverage_pct"] = early_cov
+            comparison["recent_activity_coverage_pct"] = late_cov
+            comparison["previous_segment_coverage_pct"] = early_coverage["segment_coverage_pct"]
+            comparison["recent_segment_coverage_pct"] = late_coverage["segment_coverage_pct"]
+            insufficient_coverage = any(
+                (value or 0) < MIN_COVERAGE_PCT
+                for value in (
+                    early_cov,
+                    late_cov,
+                    early_coverage["segment_coverage_pct"],
+                    late_coverage["segment_coverage_pct"],
+                )
+            )
+            if insufficient_coverage:
                 comparison["comparable"] = False
                 comparison["summary"] = None
+                comparison["previous_standardized_speed_kmh"] = None
+                comparison["recent_standardized_speed_kmh"] = None
+                comparison["delta_speed_kmh"] = None
+                comparison["delta_speed_pct"] = None
+                comparison["pace_improvement_seconds_per_km"] = None
                 if "INSUFFICIENT_STANDARDIZED_COVERAGE" not in comparison["quality_reasons"]:
                     comparison["quality_reasons"].append("INSUFFICIENT_STANDARDIZED_COVERAGE")
         usable = sum(1 for point in points if point["standardized_median_speed_kmh"] is not None)
