@@ -15,6 +15,7 @@ from app.services.activity_coverage import record_coverage
 from app.services.cache_calculation_service import CacheCalculationService
 from app.services.training_stress_service import (
     TSS_VERSION, TrainingStressService, activity_load, activity_tss, persist_activity_load,
+    form_quality_explanation, limiting_metric,
 )
 from scripts.rebuild_training_load import rebuild
 from tests.sqlite_test_utils import make_memory_engine
@@ -349,3 +350,100 @@ class TrainingLoadTests(unittest.TestCase):
             self.assertEqual(client.get("activity/bogus").status_code, 404)
         self.assertEqual(self.db.query(DailyTrainingLoad).count(), 0)
         self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 0)
+
+    def test_short_ctl_history_explains_form_without_missing_days(self):
+        short = self.quality(self.fill(START, 20))
+        self.assertEqual(short["ctl_quality"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(short["limiting_metric"], "CTL")
+        self.assertIn("kortere enn CTL-vinduet", short["primary_quality_reason"])
+        self.assertNotIn("mangler belastningsdata", short["primary_quality_reason"])
+
+    def test_form_explanation_follows_limiting_metric(self):
+        moderate_low = self.fill(START, 60, skip=set(range(18, 28)) | {54, 56})
+        summary = self.quality(moderate_low)
+        self.assertEqual(summary["atl_quality"], "MODERATE")
+        self.assertEqual(summary["ctl_quality"], "LOW")
+        self.assertEqual(summary["limiting_metric"], "CTL")
+        self.assertIn("42 dagene", summary["primary_quality_reason"])
+        self.assertNotIn("siste 7 dagene", summary["primary_quality_reason"])
+        self.assertNotIn("kortsiktige belastningen usikker", summary["primary_quality_reason"])
+
+        limited, primary, _ = form_quality_explanation(60, 3, 2, 1, "LOW", "GOOD", "LOW")
+        self.assertEqual(limiting_metric("LOW", "GOOD"), "ATL")
+        self.assertEqual(limited, "ATL")
+        self.assertIn("siste 7 dagene", primary)
+        self.assertIn("kortsiktige belastningen", primary)
+        self.assertNotIn("langsiktige belastningen usikker", primary)
+
+        both_low_end = self.fill(START + 80 * DAY, 60, skip=set(range(40, 50)) | {57, 58, 59})
+        both = self.quality(both_low_end)
+        self.assertEqual(both["atl_quality"], "LOW")
+        self.assertEqual(both["ctl_quality"], "LOW")
+        self.assertEqual(both["limiting_metric"], "BOTH")
+        self.assertIn("siste 7 dagene", both["primary_quality_reason"])
+        self.assertIn("siste 42 dagene", both["primary_quality_reason"])
+
+        good_end = self.fill(START + 160 * DAY, 60)
+        good = self.quality(good_end)
+        self.assertEqual((good["atl_quality"], good["ctl_quality"], good["form_quality"]), ("GOOD", "GOOD", "GOOD"))
+        self.assertEqual(good["limiting_metric"], "NONE")
+        self.assertIsNone(good["primary_quality_reason"])
+        self.assertFalse(any("usikker" in reason for reason in good["quality_reasons"]))
+
+        gap_end = self.fill(START + 280 * DAY, 60, skip=set(range(30, 40)))
+        later = self.quality(gap_end)
+        self.assertEqual(later["atl_quality"], "GOOD")
+        self.assertGreaterEqual(later["longest_gap_last_42_days"], 7)
+        self.assertEqual(later["limiting_metric"], "CTL")
+        self.assertIn("sammenhengende hull", later["primary_quality_reason"])
+        self.assertIn("langsiktige belastningen usikker", later["primary_quality_reason"])
+        self.assertNotIn("kortsiktig belastning er usikker", later["primary_quality_reason"].lower())
+
+    def test_seven_day_change_is_calendar_based_and_view_independent(self):
+        end = self.fill(START, 100)
+        baseline = {
+            days: self.service.calculate_training_load_metrics(end - (days - 1) * DAY, end)["data"]
+            for days in (5, 30, 90)
+        }
+        changes = [
+            (payload["summary"]["ctl_change_7d"], payload["summary"]["atl_change_7d"], payload["summary"]["form_change_7d"])
+            for payload in baseline.values()
+        ]
+        self.assertEqual(len(set(changes)), 1)
+        self.assertEqual(len(baseline[5]["daily_data"]), 5)
+        comparison = self.service.daily_load(end - 7 * DAY, end - 7 * DAY)[0]
+        latest = self.service.daily_load(end, end)[0]
+        summary = baseline[30]["summary"]
+        self.assertEqual(summary["ctl_change_7d"], round(latest["ctl"] - comparison["ctl"], 1))
+        self.assertEqual(summary["atl_change_7d"], round(latest["atl"] - comparison["atl"], 1))
+        self.assertEqual(summary["form_change_7d"], round(latest["form"] - comparison["form"], 1))
+        self.assertTrue(summary["trend_comparison_available"])
+        self.assertIsNone(summary["trend_comparison_reason"])
+        self.assertEqual(summary["current_ctl"], latest["ctl"])
+        self.assertEqual(summary["current_atl"], latest["atl"])
+        self.assertEqual(summary["current_form"], latest["form"])
+
+        historical_end = START + 50 * DAY
+        historical = self.quality(historical_end, historical_end - 4 * DAY)
+        self.activity("future", end + DAY, original_tss=120)
+        record_coverage(self.db, end + DAY, end + DAY)
+        self.db.flush()
+        again = self.quality(historical_end, START)
+        for field in ("ctl_change_7d", "atl_change_7d", "form_change_7d", "current_ctl", "current_atl", "current_form"):
+            self.assertEqual(again[field], historical[field], field)
+
+        hole_end = self.fill(START + 120 * DAY, 40, skip={32})
+        missing_compare = self.quality(hole_end)
+        self.assertIsNone(self.service.daily_load(hole_end - 7 * DAY, hole_end - 7 * DAY)[0]["ctl"])
+        self.assertIsNone(missing_compare["ctl_change_7d"])
+        self.assertIsNone(missing_compare["atl_change_7d"])
+        self.assertIsNone(missing_compare["form_change_7d"])
+        self.assertFalse(missing_compare["trend_comparison_available"])
+        self.assertIn("sammenligningsdatoen", missing_compare["trend_comparison_reason"])
+
+        gap_end = self.fill(START + 180 * DAY, 50, skip={46})
+        incomplete = self.quality(gap_end)
+        self.assertIsNotNone(incomplete["ctl_change_7d"])
+        self.assertFalse(incomplete["trend_comparison_available"])
+        self.assertIn("mangler belastningsdata", incomplete["trend_comparison_reason"])
+        self.assertIsNone(incomplete["trend_summary"])

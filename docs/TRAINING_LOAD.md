@@ -77,6 +77,21 @@ dagene som finnes.
 - `INSUFFICIENT_HISTORY` brukes når historikken er kortere enn vinduet, slik at
   oppstart skilles fra hull i etablert historikk.
 
+`limiting_metric` er `ATL`, `CTL`, `BOTH` eller `NONE` og følger `QUALITY_RANK`.
+Den svakeste vurderingen forklarer Form. Ved lik kvalitet kan begge relevante
+årsaker vises. En metrikk med `GOOD` beskrives ikke som usikker.
+`primary_quality_reason` skiller for kort historikk fra manglende dager, og
+nevner lange sammenhengende hull når de reduserer CTL. Frontend viser denne
+prioriteringen uten egen rangering.
+
+Syvdagersendringene `ctl_change_7d`, `atl_change_7d` og `form_change_7d` er
+differansen mot nøyaktig sju kalenderdager før valgt sluttdato. De leses fra
+samme beregnede serie som visningen, også når perioden er kortere enn åtte
+dager, og bruker ikke senere dager. Manglende verdi gir `null`, ikke 0.
+`trend_comparison_available` er sann bare når endringen både kan beregnes og
+datagrunnlaget i sammenligningsperioden er godt. Ellers forklarer
+`trend_comparison_reason` om verdien mangler eller om grunnlaget er svakt.
+
 Grensene er operative heuristikker, ikke vitenskapelig kalibrerte
 sannsynligheter. De kan justeres i `training_stress_service.py`.
 

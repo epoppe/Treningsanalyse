@@ -120,6 +120,8 @@ it('viser kvalitetsforklaring når belastningsgrunnlaget er redusert', async () 
           form_quality: 'LOW',
           missing_days_last_7_days: 4,
           quality_reasons: ['Kortsiktig belastning er usikker fordi 4 av de siste 7 dagene mangler belastningsdata.'],
+          primary_quality_reason: 'Treningsformen har svakt datagrunnlag fordi 4 av de siste 7 dagene mangler belastningsdata. Dette gjør den kortsiktige belastningen usikker.',
+          limiting_metric: 'ATL',
         },
       },
     }),
@@ -128,7 +130,119 @@ it('viser kvalitetsforklaring når belastningsgrunnlaget er redusert', async () 
   const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
   expect(within(panel).getAllByText('Svakt datagrunnlag')).toHaveLength(2);
   expect(within(panel).getByText('Noe usikkert datagrunnlag')).toBeInTheDocument();
-  expect(panel).toHaveTextContent('Treningsformen er usikker fordi 4 av de siste 7 dagene mangler belastningsdata.');
+  expect(panel).toHaveTextContent('Treningsformen har svakt datagrunnlag fordi 4 av de siste 7 dagene mangler belastningsdata.');
+});
+
+it('bruker backendens kvalitetsforklaring når CTL begrenser formen', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        ...data,
+        summary: {
+          ...data.summary,
+          current_ctl: 42.3,
+          current_atl: 51.2,
+          current_form: -8.9,
+          atl_quality: 'MODERATE',
+          ctl_quality: 'LOW',
+          form_quality: 'LOW',
+          missing_days_last_7_days: 2,
+          quality_reasons: ['Kortsiktig belastning er usikker fordi 2 av de siste 7 dagene mangler belastningsdata.'],
+          primary_quality_reason: 'Treningsformen har svakt datagrunnlag fordi 15 av de siste 42 dagene mangler belastningsdata. Dette gjør den langsiktige belastningen usikker.',
+          limiting_metric: 'CTL',
+        },
+      },
+    }),
+  });
+  showPage();
+  const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
+  expect(panel).toHaveTextContent('15 av de siste 42 dagene mangler belastningsdata');
+  expect(panel).not.toHaveTextContent('Treningsformen er usikker fordi 2 av de siste 7 dagene');
+});
+
+it('viser positive, negative og uendrede sjudagersendringer med nøytral tekst', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        ...data,
+        daily_data: [{ date: '2026-03-31', tss: 40, ctl: 42.3, atl: 51.2, form: -8.9 }],
+        summary: {
+          ...data.summary,
+          current_ctl: 42.3,
+          current_atl: 51.2,
+          current_form: -8.9,
+          atl_quality: 'GOOD',
+          ctl_quality: 'GOOD',
+          form_quality: 'GOOD',
+          ctl_change_7d: 1.8,
+          atl_change_7d: 8.4,
+          form_change_7d: -6.6,
+          trend_comparison_available: true,
+          trend_comparison_reason: null,
+          trend_summary: 'Den kortsiktige belastningen har økt raskere enn den langsiktige belastningen siste uke. Belastningsbalansen har derfor falt med 6,6 poeng.',
+        },
+      },
+    }),
+  });
+  showPage();
+  const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
+  expect(panel).toHaveTextContent('↑ 1,8 siste 7 dager');
+  expect(panel).toHaveTextContent('↑ 8,4 siste 7 dager');
+  expect(panel).toHaveTextContent('↓ 6,6 siste 7 dager');
+  expect(panel).toHaveTextContent('Belastningsbalansen har derfor falt med 6,6 poeng.');
+  expect(panel.querySelector('.change')).toHaveStyle({ color: '#475569' });
+});
+
+it('viser uendret og manglende sjudagersendring uten å late som null endring', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        ...data,
+        summary: {
+          ...data.summary,
+          current_ctl: 40,
+          current_atl: 40,
+          current_form: 0,
+          ctl_change_7d: 0,
+          atl_change_7d: 0,
+          form_change_7d: 0,
+          trend_comparison_available: true,
+        },
+      },
+    }),
+  });
+  showPage();
+  expect(await screen.findAllByText('→ 0 siste 7 dager')).toHaveLength(3);
+});
+
+it('viser ikke manglende sammenligning som null endring', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        ...data,
+        summary: {
+          ...data.summary,
+          current_ctl: 40,
+          current_atl: 38,
+          current_form: 2,
+          ctl_change_7d: null,
+          atl_change_7d: null,
+          form_change_7d: null,
+          trend_comparison_available: false,
+          trend_comparison_reason: 'Endringen siste 7 dager kan ikke beregnes fordi sammenligningsdatoen sju dager tidligere mangler belastningsverdier.',
+        },
+      },
+    }),
+  });
+  showPage();
+  const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
+  expect(within(panel).getAllByText('Endring siste 7 dager kan ikke beregnes')).toHaveLength(3);
+  expect(panel).not.toHaveTextContent('→ 0 siste 7 dager');
+  expect(panel).toHaveTextContent('sammenligningsdatoen sju dager tidligere mangler belastningsverdier');
 });
 
 it('viser kilde og metode for hver økt uten å fylle inn TSS fra andre skalaer', async () => {
