@@ -4,11 +4,12 @@ from datetime import datetime
 from typing import Any
 import logging
 
-from sqlalchemy import and_, or_
+from sqlalchemy.orm import defer
 
-from ...database.models.activity import Activity, ActivityType
+from ...database.models.activity import Activity
 from ...utils.activity_filters import is_running_activity
 from ..activity_data_validation import validate_and_repair_activity
+from ..training_stress_service import TrainingStressService, persist_activity_load, tss_needs_refresh
 
 logger = logging.getLogger(__name__)
 
@@ -16,17 +17,6 @@ logger = logging.getLogger(__name__)
 def _is_derived_running_activity(activity: Activity) -> bool:
     """Løp og tredemølle kan få negative split, decoupling og løpsøkonomi."""
     return is_running_activity(activity, include_treadmill=True)
-
-
-def tss_needs_refresh(activity: Activity) -> bool:
-    """True når TSS bør beregnes på nytt (mangler eller avviker fra EPOC)."""
-    if activity.training_stress_score is None:
-        return True
-    if activity.epoc and float(activity.epoc) > 0:
-        expected = round(float(activity.epoc), 1)
-        stored = round(float(activity.training_stress_score), 1)
-        return abs(stored - expected) > 0.05
-    return False
 
 
 class SyncMetricsService:
@@ -64,55 +54,28 @@ class SyncMetricsService:
             return False
 
     def refresh_metrics_after_te_sync(self, start_date: datetime, end_date: datetime) -> dict:
-        """
-        Oppdater TSS etter Training Effect har satt EPOC (TSS = EPOC når tilgjengelig).
-        Kalles etter sync_training_effect_data i sync_activities_with_fit_data.
-        """
-        summary = {"tss_refreshed": 0, "activities_checked": 0}
-        activities = (
-            self.sync_service.db.query(Activity)
-            .filter(
-                and_(
-                    Activity.start_time >= start_date,
-                    Activity.start_time <= end_date,
-                )
-            )
-            .all()
-        )
-        summary["activities_checked"] = len(activities)
-        for activity in activities:
-            if not tss_needs_refresh(activity):
-                continue
-            if self._calculate_tss(activity, str(activity.activity_id)):
-                summary["tss_refreshed"] += 1
+        """EPOC alene påvirker ikke TSS. Oppdater én gang per synkintervall."""
+        db = self.sync_service.db
+        summary = {"tss_refreshed": 0, "activities_checked": 0, "load_days_updated": 0}
         try:
-            self.sync_service.db.commit()
-        except Exception as exc:
-            self.sync_service.db.rollback()
-            logger.error(f"Feil ved lagring etter TE-metrics refresh: {exc}")
+            activities = (
+                db.query(Activity)
+                .options(defer(Activity.detailed_metrics))
+                .filter(Activity.start_time.between(start_date, end_date))
+                .yield_per(200)
+            )
+            for activity in activities:
+                summary["activities_checked"] += 1
+                if persist_activity_load(db, activity):
+                    summary["tss_refreshed"] += 1
+            summary["load_days_updated"] = TrainingStressService(db).refresh_daily_load(end_date.date())
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         if summary["tss_refreshed"] > 0:
             self._recalculate_performance_snapshots_once()
         return summary
-
-    def _calculate_tss(self, activity: Activity, activity_id: str) -> bool:
-        try:
-            from ..training_stress_service import TrainingStressService
-
-            tss_service = TrainingStressService(self.sync_service.db)
-            tss = tss_service.calculate_tss_for_activity(activity)
-            if tss is None:
-                return False
-            activity.training_stress_score = tss
-            logger.info(
-                "✅ Oppdatert TSS for aktivitet %s: %s (EPOC=%s)",
-                activity_id,
-                tss,
-                activity.epoc,
-            )
-            return True
-        except Exception as exc:
-            logger.warning(f"Feil ved TSS-oppdatering for aktivitet {activity_id}: {exc}")
-            return False
 
     def calculate_metrics_for_new_activity(
         self,
@@ -154,9 +117,7 @@ class SyncMetricsService:
                 if validation.warnings:
                     results["validation_warnings"] = validation.warnings
 
-            if tss_needs_refresh(activity):
-                if self._calculate_tss(activity, activity_id):
-                    results["tss_calculated"] = True
+            results["tss_calculated"] = persist_activity_load(self.sync_service.db, activity)
 
             if _is_derived_running_activity(activity):
                 if activity.average_power is None:
@@ -368,59 +329,5 @@ class SyncMetricsService:
         return results
 
     async def update_lactate_threshold_for_all_running_activities(self):
-        try:
-            current_lactate_threshold = await self.sync_service.garmin_client.get_lactate_threshold_speed()
-            if current_lactate_threshold is None:
-                logger.debug("Ingen lactate threshold verdi tilgjengelig fra Garmin, hopper over oppdatering")
-                return
-            logger.info(
-                f"🔍 Sjekker manglende lactate threshold verdier. Nåværende verdi fra Garmin: {current_lactate_threshold} m/s"
-            )
-
-            running_activities = (
-                self.sync_service.db.query(Activity)
-                .join(ActivityType)
-                .filter(
-                    or_(
-                        ActivityType.type_key == "running",
-                        ActivityType.type_key == "treadmill_running",
-                        ActivityType.type_key == "trail_running",
-                        ActivityType.type_key == "street_running",
-                        ActivityType.parent_type_key == "running",
-                    )
-                )
-                .all()
-            )
-            if not running_activities:
-                logger.debug("Ingen løpeaktiviteter funnet")
-                return
-
-            activities_to_update = []
-            for activity in running_activities:
-                if activity.lactate_threshold_speed is None:
-                    activities_to_update.append(activity)
-            if not activities_to_update:
-                logger.debug(
-                    f"Ingen løpeaktiviteter mangler lactate threshold verdi. Bevarer eksisterende historiske verdier ({current_lactate_threshold} m/s nåverdi)"
-                )
-                return
-
-            logger.info(
-                f"📝 Fyller inn lactate threshold for {len(activities_to_update)} løpeaktiviteter til {current_lactate_threshold} m/s"
-            )
-            updated_count = 0
-            for activity in activities_to_update:
-                old_value = activity.lactate_threshold_speed
-                activity.lactate_threshold_speed = current_lactate_threshold
-                updated_count += 1
-                if updated_count <= 5:
-                    logger.info(
-                        f"  - Aktivitet {activity.activity_id} ({activity.start_time.date()}): {old_value} -> {current_lactate_threshold} m/s"
-                    )
-
-            self.sync_service.db.commit()
-            logger.info(f"✅ Oppdatert lactate threshold for {updated_count} løpeaktiviteter til {current_lactate_threshold} m/s")
-        except Exception as exc:
-            logger.error(f"Feil ved oppdatering av lactate threshold for løpeaktiviteter: {exc}", exc_info=True)
-            self.sync_service.db.rollback()
-            raise
+        """Kompatibilitet: dagens terskel tilhører historikktabellen, ikke gamle økter."""
+        return None

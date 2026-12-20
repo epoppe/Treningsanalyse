@@ -322,11 +322,7 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity.stride_length, 1.2)
         self.assertEqual(activity.ground_contact_time, 250.0)
 
-    @patch("app.services.training_stress_service.TrainingStressService")
-    async def test_training_effect_sync_triggers_tss_refresh_when_epoc_differs(
-        self, mock_tss_cls
-    ):
-        mock_tss_cls.return_value.calculate_tss_for_activity.return_value = 180.0
+    async def test_training_effect_sync_preserves_original_tss(self):
         self.db.add(
             Activity(
                 activity_id="23032886496",
@@ -334,7 +330,7 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
                 start_time=datetime(2026, 5, 27, 14, 39, tzinfo=timezone.utc),
                 distance=5000,
                 duration=1800,
-                training_stress_score=55.0,
+                original_tss=55.0,
             )
         )
         self.db.commit()
@@ -353,7 +349,8 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         activity = self.db.query(Activity).filter_by(activity_id="23032886496").one()
         self.assertEqual(activity.epoc, 180.0)
         self.assertEqual(refreshed["tss_refreshed"], 1)
-        self.assertEqual(activity.training_stress_score, 180.0)
+        self.assertEqual(activity.training_stress_score, 55.0)
+        self.assertEqual(activity.original_tss, 55.0)
 
 
 if __name__ == "__main__":

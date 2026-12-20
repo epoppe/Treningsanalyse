@@ -15,6 +15,9 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Set
 INPUT_NODES: FrozenSet[str] = frozenset(
     {
         "epoc",
+        "original_tss",
+        "intensity_factor",
+        "lactate_threshold_heart_rate",
         "distance",
         "duration",
         "average_speed",
@@ -27,7 +30,8 @@ INPUT_NODES: FrozenSet[str] = frozenset(
 # metric_key → direkte avhengigheter (inputs eller andre metrikker)
 METRIC_DEPENDENCIES: Dict[str, FrozenSet[str]] = {
     "training_stress_score": frozenset(
-        {"epoc", "duration", "distance", "average_heart_rate"}
+        {"original_tss", "intensity_factor", "duration", "average_heart_rate",
+         "lactate_threshold_heart_rate"}
     ),
     "average_power": frozenset(
         {"distance", "duration", "average_speed", "fit_series"}
