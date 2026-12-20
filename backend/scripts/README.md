@@ -46,14 +46,17 @@ Kanoniske, vedlikeholdte skript ligger her. Engangs-/debug-skript på
 Historisk segmentoppbygging, fra `backend` i PowerShell:
 
 ```powershell
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --list-checkpoints
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --dry-run
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --apply --max-batches 2
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply --resume
-.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --reset-checkpoint
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --activity-id 123456789 --apply --resume
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --reset-checkpoint
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --activity-id 123456789 --reset-checkpoint
 ```
 
-Dry-run er standard. `--apply` lagrer. `--resume` fortsetter et kompatibelt sjekkpunkt. `--reset-checkpoint` nullstiller fremdriften uten å slette lagrede segmenter.
+Dry-run er standard og kan ikke kombineres med `--apply`, `--resume` eller `--reset-checkpoint`. `--apply` lagrer. `--resume` fortsetter bare en jobb med samme identitet og beregningskonfigurasjon. `--list-checkpoints` viser lagrede jobber uten å skrive. `--reset-checkpoint` krever datointervall, og `--activity-id` for en enkeltaktivitet. Nullstillingen bruker jobblåsen og sletter bare fremdriften for den valgte jobben. Lagrede segmenter beholdes.
 
 Kjøring typisk:
 

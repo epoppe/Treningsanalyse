@@ -20,13 +20,16 @@ from app.database.models import (
     SteadyRunningSegmentState,
     SyncState,
 )
+from app.services.steady_running_segment_service import ALGORITHM_VERSION
+from app.services.steady_running_segment_store import parameter_hash
 from app.services.sync_lock_service import release_lock, try_acquire_lock
 from scripts.rebuild_steady_running_segments import (
-    CHECKPOINT_KEY,
+    LEGACY_CHECKPOINT_KEY,
     LOCK_NAME,
     RebuildError,
+    checkpoint_key,
     load_checkpoint,
-    reset_checkpoint,
+    main,
     run_rebuild,
 )
 from tests.sqlite_test_utils import dispose_engine, file_sqlite_url, make_file_engine
@@ -111,6 +114,24 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
         params.update(kwargs)
         return run_rebuild(**params)
 
+    def checkpoint(self, activity_id=None, start=None, end=None):
+        self.db.expire_all()
+        return load_checkpoint(
+            self.db,
+            checkpoint_key(start or START.date(), end or START.date(), activity_id),
+        )
+
+    def cli(self, *args):
+        return main(
+            [
+                "--database",
+                str(self.db_path),
+                "--data-dir",
+                str(self.data_dir),
+                *args,
+            ]
+        )
+
     def segment_snapshot(self):
         rows = (
             self.db.query(SteadyRunningSegmentRecord)
@@ -160,17 +181,17 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
         calls = {"count": 0}
         original = __import__("scripts.rebuild_steady_running_segments", fromlist=["save_checkpoint"]).save_checkpoint
 
-        def flaky(db, meta):
+        def flaky(db, key, meta):
             calls["count"] += 1
             if calls["count"] == 1:
                 raise RuntimeError("sjekkpunkt feilet")
-            return original(db, meta)
+            return original(db, key, meta)
 
         with patch("scripts.rebuild_steady_running_segments.save_checkpoint", side_effect=flaky):
             with self.assertRaises(RuntimeError):
                 self.rebuild()
         self.assertGreater(self.db.query(SteadyRunningSegmentRecord).count(), 0)
-        self.assertIsNone(load_checkpoint(self.db))
+        self.assertIsNone(self.checkpoint())
         finished = self.rebuild()
         self.assertEqual(finished["job_status"], "COMPLETE")
         self.assertEqual(finished["examined_activities"], 6)
@@ -225,11 +246,11 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
         with patch("scripts.rebuild_steady_running_segments.calculate_and_store_segments", side_effect=selective):
             failed = self.rebuild()
         self.assertEqual(failed["errors_by_category"].get("CALCULATION_ERROR"), 1)
-        checkpoint = load_checkpoint(self.db)
+        checkpoint = self.checkpoint()
         self.assertEqual(checkpoint["outstanding"][0]["activity_id"], "102")
         resumed = self.rebuild(resume=True)
         self.assertEqual(resumed["errors_by_category"].get("CALCULATION_ERROR", 0), 0)
-        self.assertEqual(load_checkpoint(self.db)["outstanding"], [])
+        self.assertEqual(self.checkpoint()["outstanding"], [])
         self.assertTrue(
             self.db.query(SteadyRunningSegmentRecord).filter_by(activity_id="102").count() > 0
         )
@@ -237,8 +258,15 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
     def test_reset_checkpoint_keeps_segments(self):
         self.rebuild()
         before = self.segment_snapshot()
-        reset_checkpoint(self.db)
-        self.assertIsNone(self.db.query(SyncState).filter_by(key=CHECKPOINT_KEY).one_or_none())
+        code = self.cli(
+            "--start",
+            START.date().isoformat(),
+            "--end",
+            START.date().isoformat(),
+            "--reset-checkpoint",
+        )
+        self.assertEqual(code, 0)
+        self.assertIsNone(self.checkpoint())
         self.assertEqual(self.segment_snapshot(), before)
 
     def test_concurrent_rebuild_is_rejected(self):
@@ -279,7 +307,7 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
         self.rebuild()
         db_hash = _hash(self.db_path)
         parquet_hash = _hash(self.data_dir / "activity_details.parquet")
-        checkpoint = load_checkpoint(self.db)
+        checkpoint = self.checkpoint()
         with patch(
             "scripts.rebuild_steady_running_segments.calculate_and_store_segments",
             side_effect=AssertionError("dry-run skal ikke lagre"),
@@ -292,13 +320,260 @@ class RebuildSteadyRunningSegmentsTests(unittest.TestCase):
         self.assertEqual(report["dry_run_counts"]["current"], 6)
         self.assertEqual(_hash(self.db_path), db_hash)
         self.assertEqual(_hash(self.data_dir / "activity_details.parquet"), parquet_hash)
-        self.assertEqual(load_checkpoint(self.db), checkpoint)
+        self.assertEqual(self.checkpoint(), checkpoint)
 
     def test_at_most_one_parquet_read_per_activity(self):
         report = self.rebuild()
         self.assertEqual(report["parquet_read_count"], 6)
         again = self.rebuild()
         self.assertEqual(again["parquet_read_count"], 6)
+
+    def test_single_activity_does_not_overwrite_full_job_checkpoint(self):
+        paused = self.rebuild(max_batches=1)
+        self.assertEqual(paused["job_status"], "PAUSED")
+        full_before = self.checkpoint()
+        self.rebuild(activity_id="105")
+        full_after = self.checkpoint()
+        self.assertEqual(full_after["last_activity_id"], full_before["last_activity_id"])
+        self.assertEqual(full_after["processed"], full_before["processed"])
+        self.assertEqual(full_after["scope"], "FULL_RANGE")
+        single = self.checkpoint(activity_id="105")
+        self.assertEqual(single["scope"], "SINGLE_ACTIVITY")
+        self.assertEqual(single["activity_id"], "105")
+        resumed = self.rebuild(resume=True)
+        self.assertEqual(resumed["job_status"], "COMPLETE")
+        self.assertEqual(resumed["examined_activities"], 6)
+        self.assertEqual(self.checkpoint(activity_id="105")["processed"], single["processed"])
+
+    def test_different_date_ranges_keep_independent_progress(self):
+        later = START + timedelta(days=1)
+        self.db.add(
+            Activity(
+                activity_id="301",
+                start_time=later,
+                local_start_date=later.date(),
+                activity_type_id=self.run_type.id,
+            )
+        )
+        self.db.commit()
+        self._write_parquet(self.frames + [_series("301", later)])
+        first = self.rebuild(max_batches=1)
+        self.assertEqual(first["job_status"], "PAUSED")
+        first_checkpoint = self.checkpoint()
+        second = self.rebuild(start=later.date(), end=later.date())
+        self.assertEqual(second["job_status"], "COMPLETE")
+        self.assertEqual(self.checkpoint()["processed"], first_checkpoint["processed"])
+        other = self.checkpoint(start=later.date(), end=later.date())
+        self.assertEqual(other["processed"], 1)
+        self.assertNotEqual(
+            checkpoint_key(START.date(), START.date(), None),
+            checkpoint_key(later.date(), later.date(), None),
+        )
+
+    def test_two_single_activities_have_separate_checkpoints(self):
+        self.rebuild(activity_id="100", max_batches=1)
+        self.rebuild(activity_id="101", max_batches=1)
+        first = self.checkpoint(activity_id="100")
+        second = self.checkpoint(activity_id="101")
+        self.assertEqual(first["activity_id"], "100")
+        self.assertEqual(second["activity_id"], "101")
+        self.assertNotEqual(
+            checkpoint_key(START.date(), START.date(), "100"),
+            checkpoint_key(START.date(), START.date(), "101"),
+        )
+
+    def test_resume_allows_changed_batch_size(self):
+        self.rebuild(max_batches=1, batch_size=2)
+        before = self.checkpoint()
+        resumed = self.rebuild(resume=True, batch_size=3)
+        self.assertEqual(resumed["job_status"], "COMPLETE")
+        self.assertTrue(resumed["resumed"])
+        self.assertEqual(self.checkpoint()["processed"], 6)
+        self.assertEqual(before["scope"], "FULL_RANGE")
+
+    def test_resume_rejects_changed_algorithm_version(self):
+        self.rebuild(max_batches=1)
+        before = self.checkpoint()
+        segments = self.segment_snapshot()
+        with patch(
+            "scripts.rebuild_steady_running_segments.segment_service.ALGORITHM_VERSION",
+            "steady-run-test",
+        ):
+            with self.assertRaises(RebuildError) as raised:
+                self.rebuild(resume=True)
+        message = str(raised.exception)
+        self.assertIn("algoritmeversjon", message)
+        self.assertIn("ny kjøring", message.lower())
+        self.assertEqual(self.checkpoint()["algorithm_version"], before["algorithm_version"])
+        self.assertEqual(self.segment_snapshot(), segments)
+
+    def test_resume_rejects_changed_parameter_hash(self):
+        self.rebuild(max_batches=1)
+        before = self.checkpoint()
+        segments = self.segment_snapshot()
+        with patch("app.services.steady_running_segment_service.MIN_SEGMENT_SECONDS", 240.0):
+            with self.assertRaises(RebuildError) as raised:
+                self.rebuild(resume=True)
+        message = str(raised.exception)
+        self.assertIn("parameterhash", message)
+        self.assertIn("ny kjøring", message.lower())
+        self.assertEqual(self.checkpoint()["parameter_hash"], before["parameter_hash"])
+        self.assertEqual(self.segment_snapshot(), segments)
+
+    def test_legacy_checkpoint_is_not_deleted_on_resume(self):
+        self.db.add(
+            SyncState(
+                key=LEGACY_CHECKPOINT_KEY,
+                meta={
+                    "job_type": "steady_segment_rebuild",
+                    "start": START.date().isoformat(),
+                    "end": START.date().isoformat(),
+                    "algorithm_version": ALGORITHM_VERSION,
+                    "parameter_hash": parameter_hash(),
+                    "status": "PAUSED",
+                    "processed": 2,
+                },
+            )
+        )
+        self.db.commit()
+        with self.assertRaises(RebuildError) as raised:
+            self.rebuild(resume=True)
+        self.assertIn("eldre sjekkpunkt", str(raised.exception))
+        legacy = self.db.query(SyncState).filter_by(key=LEGACY_CHECKPOINT_KEY).one()
+        self.assertEqual(legacy.meta["processed"], 2)
+        self.assertIsNone(self.checkpoint())
+
+    def test_dry_run_combined_with_reset_is_rejected(self):
+        self.rebuild()
+        before = _hash(self.db_path)
+        checkpoint = self.checkpoint()
+        code = self.cli(
+            "--start",
+            START.date().isoformat(),
+            "--end",
+            START.date().isoformat(),
+            "--dry-run",
+            "--reset-checkpoint",
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(_hash(self.db_path), before)
+        self.assertEqual(self.checkpoint(), checkpoint)
+
+    def test_dry_run_cli_changes_no_database_values(self):
+        self.rebuild()
+        before = _hash(self.db_path)
+        states = {
+            row.key: dict(row.meta or {})
+            for row in self.db.query(SyncState).all()
+        }
+        code = self.cli(
+            "--start",
+            START.date().isoformat(),
+            "--end",
+            START.date().isoformat(),
+            "--dry-run",
+        )
+        self.assertEqual(code, 0)
+        self.db.expire_all()
+        after = {
+            row.key: dict(row.meta or {})
+            for row in self.db.query(SyncState).all()
+        }
+        self.assertEqual(after, states)
+        self.assertEqual(_hash(self.db_path), before)
+
+    def test_reset_during_active_job_is_rejected(self):
+        self.rebuild(max_batches=1)
+        checkpoint = self.checkpoint()
+        self.assertTrue(try_acquire_lock(self.db, LOCK_NAME, "active-owner"))
+        try:
+            code = self.cli(
+                "--start",
+                START.date().isoformat(),
+                "--end",
+                START.date().isoformat(),
+                "--reset-checkpoint",
+            )
+        finally:
+            release_lock(self.db, LOCK_NAME, "active-owner")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.checkpoint(), checkpoint)
+
+    def test_reset_only_affects_selected_job(self):
+        later = START + timedelta(days=1)
+        self.db.add(
+            Activity(
+                activity_id="301",
+                start_time=later,
+                local_start_date=later.date(),
+                activity_type_id=self.run_type.id,
+            )
+        )
+        self.db.add(SyncState(key="garmin_sync", meta={"keep": True}))
+        self.db.commit()
+        self._write_parquet(self.frames + [_series("301", later)])
+        self.rebuild(max_batches=1)
+        self.rebuild(start=later.date(), end=later.date())
+        segments = self.segment_snapshot()
+        other = self.checkpoint(start=later.date(), end=later.date())
+        code = self.cli(
+            "--start",
+            START.date().isoformat(),
+            "--end",
+            START.date().isoformat(),
+            "--reset-checkpoint",
+        )
+        self.assertEqual(code, 0)
+        self.assertIsNone(self.checkpoint())
+        self.assertEqual(self.checkpoint(start=later.date(), end=later.date()), other)
+        self.assertEqual(self.db.query(SyncState).filter_by(key="garmin_sync").one().meta, {"keep": True})
+        self.assertEqual(self.segment_snapshot(), segments)
+
+    def test_lost_lock_stops_further_processing(self):
+        calls = {"count": 0}
+        original = __import__(
+            "scripts.rebuild_steady_running_segments", fromlist=["heartbeat_lock"]
+        ).heartbeat_lock
+
+        def flaky(db, lock_name, owner, ttl_seconds=3600):
+            calls["count"] += 1
+            if calls["count"] > 2:
+                return False
+            return original(db, lock_name, owner, ttl_seconds=ttl_seconds)
+
+        with patch("scripts.rebuild_steady_running_segments.heartbeat_lock", side_effect=flaky):
+            with self.assertRaises(RebuildError) as raised:
+                self.rebuild()
+        self.assertIn("Mistet låsen", str(raised.exception))
+        self.db.expire_all()
+        processed_ids = {
+            row.activity_id for row in self.db.query(SteadyRunningSegmentRecord).all()
+        }
+        self.assertTrue(processed_ids)
+        self.assertLess(len(processed_ids), 6)
+        self.assertNotIn("105", processed_ids)
+
+    def test_list_checkpoints_is_read_only_and_filtered(self):
+        self.rebuild(max_batches=1)
+        self.db.add(SyncState(key="garmin_last_sync", meta={"cursor": "x"}))
+        self.db.commit()
+        before = _hash(self.db_path)
+        from io import StringIO
+        from contextlib import redirect_stdout
+
+        buffer = StringIO()
+        with redirect_stdout(buffer):
+            code = self.cli("--list-checkpoints")
+        self.assertEqual(code, 0)
+        self.assertEqual(_hash(self.db_path), before)
+        listed = __import__("json").loads(buffer.getvalue())
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["scope"], "FULL_RANGE")
+        self.assertEqual(listed[0]["start"], START.date().isoformat())
+        self.assertEqual(listed[0]["algorithm_version"], ALGORITHM_VERSION)
+        self.assertGreaterEqual(listed[0]["processed"], 1)
+        self.assertTrue(listed[0]["can_resume"])
+        self.assertNotIn("garmin_last_sync", buffer.getvalue())
 
 
 if __name__ == "__main__":

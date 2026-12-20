@@ -173,20 +173,29 @@ Ved cache hit kjøres ikke segmenteringsalgoritmen, og det utføres ingen `INSER
 
 Aktiviteter leses med keyset-paginering, sortert på starttid og `activity_id`. Bare nødvendige kolonner hentes. Hver aktivitet gir høyst ett Parquet-oppslag. Teknisk lesefeil registreres som feil, ikke som manglende FIT-data.
 
-Sjekkpunktet ligger i `SyncState` med nøkkelen `steady_segment_rebuild`. Det oppdateres etter hver batch og inneholder blant annet datointervall, algoritmeversjon, parameterhash, siste ferdigbehandlede aktivitet, tellere og utestående feil. `--resume` fortsetter bare et kompatibelt sjekkpunkt. Et krasj etter lagret aktivitet og før sjekkpunkt er trygt, fordi neste kjøring leser aktiviteten på nytt og cache hindrer duplikater. `--reset-checkpoint` sletter bare fremdriften.
+Hver jobb har en egen identitet: jobbtype, startdato, sluttdato, scope `FULL_RANGE` eller `SINGLE_ACTIVITY`, eventuell `activity_id`, algoritmeversjon og parameterhash. Batchstørrelse og `--max-batches` er kjøringsparametre og kan endres ved gjenopptakelse. Sjekkpunktet ligger i `SyncState` med en deterministisk nøkkel som starter med `steady_segment_rebuild:`. Uavhengige jobber, også to datointervaller eller to enkeltaktiviteter, beholder hver sin fremdrift. En enkeltaktivitetsjobb overskriver ikke sjekkpunktet til en historisk periodejobb.
 
-Dry-run åpner databasen skrivebeskyttet, endrer ikke sjekkpunktet og kjører ikke segmentalgoritmen. Den rapporterer aktiviteter som allerede er oppdaterte, må beregnes første gang, må beregnes på nytt eller mangler datagrunnlag.
+Sjekkpunktet oppdateres etter hver batch og inneholder identiteten, siste ferdigbehandlede aktivitet, tellere og utestående feil. `--resume` fortsetter bare et sjekkpunkt med samme jobbidentitet og beregningskonfigurasjon. Ved avvik avvises gjenopptakelsen, de avvikende verdiene oppgis, og eksisterende sjekkpunkt og lagrede segmenter beholdes. Endret algoritmeversjon eller parameterhash krever en ny kjøring. Et eldre sjekkpunkt med nøkkelen `steady_segment_rebuild` mangler entydig scope og slettes ikke automatisk. `--resume` avviser det.
 
-Konkurrerende `--apply`-jobber stoppes med låsen `steady_segment_rebuild`. Ctrl+C lar siste fullførte batch stå i sjekkpunktet.
+`--dry-run` kan ikke kombineres med `--apply`, `--resume` eller `--reset-checkpoint`. `--resume` kan ikke kombineres med `--reset-checkpoint`. Valideringen skjer før databasen åpnes for skriving. Dry-run åpner databasen skrivebeskyttet, endrer ikke sjekkpunkt, segmenter, jobblås eller Parquet, og kjører ikke segmentalgoritmen. En beskyttet rapportfil kan fortsatt skrives med `--output-json`.
+
+`--reset-checkpoint` krever `--start` og `--end`, og `--activity-id` når jobben gjelder én aktivitet. Nullstillingen tar samme lås som ordinær oppbygging og avvises hvis en aktiv jobb har gyldig lås. Den sletter bare sjekkpunktet for den valgte jobbidentiteten. Lagrede segmenter, andre jobbers fremdrift og øvrige `SyncState`-rader beholdes.
+
+`--list-checkpoints` er skrivebeskyttet og viser bare sjekkpunkter for historisk segmentoppbygging: jobbidentitet, datointervall, scope, eventuell aktivitet, status, algoritmeversjon, antall ferdigbehandlede aktiviteter, utestående feil, sist oppdatert, og om jobben kan gjenopptas med gjeldende algoritme.
+
+Konkurrerende skrivejobber stoppes med låsen `steady_segment_rebuild`. Hvis en kjøring mister låseeierskapet, stopper den før videre skriving. Ctrl+C lar siste fullførte batch stå i sjekkpunktet.
 
 Kjør fra `backend` i PowerShell:
 
 ```powershell
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --list-checkpoints
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --dry-run
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --apply --max-batches 2
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply
 .\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply --resume
-.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --reset-checkpoint
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --activity-id 123456789 --apply --resume
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --reset-checkpoint
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --activity-id 123456789 --reset-checkpoint
 ```
 
 Inkrementell synk er ikke koblet på ennå.
