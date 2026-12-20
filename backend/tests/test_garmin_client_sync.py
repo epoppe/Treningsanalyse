@@ -7,7 +7,10 @@ kontrollert (propagerer) ved re-auth, og (3) er tolerante for 404/manglende data
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+import requests
 
 from app.services.garmin_client import (
     GarminActivityPaginationError,
@@ -85,8 +88,24 @@ class GarminClientSyncTests(unittest.IsolatedAsyncioTestCase):
             raise GarminRateLimitError("429")
 
         self.auth.connectapi_hook = hook
-        with self.assertRaises(GarminRateLimitError):
+        with patch("app.services.garmin_client.asyncio.sleep") as sleep, self.assertRaises(GarminRateLimitError):
             await self.client.get_activities(datetime(2026, 1, 1), datetime(2026, 1, 2))
+        self.assertEqual(sleep.await_count, 2)
+
+    async def test_transient_errors_retry_same_page_with_retry_after_and_backoff(self):
+        limited = GarminRateLimitError()
+        limited.__cause__ = requests.HTTPError(response=SimpleNamespace(
+            status_code=429, headers={"Retry-After": "8"},
+        ))
+        unavailable = requests.HTTPError(response=SimpleNamespace(status_code=500, headers={}))
+        self.auth.connectapi_hook = Mock(side_effect=[[{"activityId": 1}], limited, unavailable, []])
+        with patch("app.services.garmin_client.asyncio.sleep") as sleep, \
+                patch("app.services.garmin_client.random.uniform", return_value=0.25):
+            rows = await self.client.get_activities(datetime(2026, 1, 1), datetime(2026, 1, 2))
+        self.assertEqual(rows, [{"activityId": 1}])
+        self.assertEqual([call.args[0] for call in sleep.await_args_list], [8, 2.25])
+        self.assertEqual([call.kwargs["params"]["start"] for call in self.auth.connectapi_hook.call_args_list],
+                         ["0", "1", "1", "1"])
 
     async def test_paginates_by_raw_offset_to_empty_even_after_short_page(self):
         pages = [

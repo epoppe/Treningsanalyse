@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import traceback
 import uuid
 from datetime import datetime, timedelta, date, timezone
@@ -11,7 +12,13 @@ from pydantic import BaseModel
 from app.config import settings
 from app.services.activity_field_extraction import extract_activity_summary_fields
 from app.services.hrv_fetch import HrvLiveResult, normalize_garmin_hrv_raw
+from app.services.garmin_activity_errors import (
+    GarminActivityPaginationError,
+    GarminActivityResponseError,
+    classify_activity_error,
+)
 from app.services.garmin_auth import (
+    ACTIVITY_LIST_PATH,
     GarminAuthManager,
     GarminApiError,
     GarminAuthError,
@@ -29,24 +36,17 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Kontrakt verifisert mot garminconnect 0.3.22 Garmin.get_activities_by_date.
-ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
 ACTIVITY_PAGE_SIZE = 20
 MAX_ACTIVITY_PAGES = 2000
-
-
-class GarminActivityResponseError(GarminApiError):
-    """En respons som ikke kan bekrefte at intervallet er komplett."""
-
-
-class GarminActivityPaginationError(GarminActivityResponseError):
-    """Ingen fremdrift eller for mange sider; delresultatet må ikke brukes."""
+ACTIVITY_PAGE_ATTEMPTS = 3
+MAX_RETRY_WAIT_SECONDS = 60
 
 
 def garmin_activity_id(row: dict) -> str:
     raw = row.get("activityId")
     if not isinstance(raw, (str, int)) or not str(raw).isascii() or not str(raw).isdigit():
         raise GarminActivityResponseError("Mangler gyldig Garmin activityId")
-    if not 0 < int(raw) <= 2**63 - 1:
+    if len(str(raw)) > 19 or not 0 < int(raw) <= 2**63 - 1:
         raise GarminActivityResponseError("Garmin activityId utenfor støttet område")
     return str(int(raw))
 
@@ -439,6 +439,18 @@ class GarminClient:
         """Garmin display_name (tilsvarer garth client.username)."""
         return self.auth.display_name
 
+    async def _activity_page(self, params: dict[str, str]) -> Any:
+        for attempt in range(ACTIVITY_PAGE_ATTEMPTS):
+            try:
+                return await self._connect_api(ACTIVITY_LIST_PATH, params=params)
+            except Exception as exc:
+                category, retry, delay = classify_activity_error(exc)
+                if not retry or attempt + 1 == ACTIVITY_PAGE_ATTEMPTS or delay > MAX_RETRY_WAIT_SECONDS:
+                    raise
+                wait = max(delay, 2**attempt + random.uniform(0.0, 0.5))
+                logger.warning("%s: prøver samme Garmin-side igjen om %.2fs", category.value, wait)
+                await asyncio.sleep(wait)
+
     async def get_activities(self, start_date: datetime, end_date: datetime) -> List[Dict[str, Any]]:
         """Hent hele datointervallet eller kast. Bare en tom liste bekrefter slutten.
 
@@ -452,7 +464,7 @@ class GarminClient:
         by_id: dict[str, dict] = {}
         offset = 0
         for _ in range(MAX_ACTIVITY_PAGES):
-            page = await self._connect_api(ACTIVITY_LIST_PATH, params={
+            page = await self._activity_page({
                 "startDate": start_date.date().isoformat(),
                 "endDate": end_date.date().isoformat(),
                 "start": str(offset),
