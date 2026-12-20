@@ -160,6 +160,18 @@ class Activity(Base):
     # Relasjoner
     activity_type = relationship("ActivityType", back_populates="activities")
     laps = relationship("ActivityLap", back_populates="activity", cascade="all, delete-orphan")
+    steady_running_segment_state = relationship(
+        "SteadyRunningSegmentState",
+        back_populates="activity",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    steady_running_segments = relationship(
+        "SteadyRunningSegmentRecord",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def to_dict(self):
         return {c.name: getattr(self, c.name) for c in self.__table__.columns}

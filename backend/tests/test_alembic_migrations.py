@@ -85,6 +85,8 @@ class AlembicMigrationTests(unittest.TestCase):
                 self.assertIn("garmin_performance_metrics", tables)
                 self.assertIn("activity_route_fingerprints", tables)
                 self.assertIn("sync_jobs", tables)
+                self.assertIn("steady_running_segment_state", tables)
+                self.assertIn("steady_running_segments", tables)
 
                 with engine.connect() as conn:
                     version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
