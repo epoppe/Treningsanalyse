@@ -177,6 +177,7 @@ test_*.py
 !backend/tests/test_coaching_evidence_feedback_api.py
 !backend/tests/test_session_type_review_api.py
 !backend/tests/test_manual_session_review_analyses.py
+!backend/tests/test_session_classification_quality.py
 !backend/tests/test_canonical_observation_scale.py
 !backend/tests/test_health_missing_dates.py
 !docs/COACHING_EVIDENCE_DASHBOARD.md
@@ -208,6 +209,7 @@ test_*.py
 !docs/FIT_INTERVAL_STRUCTURE.md
 !docs/FIT_INTERVAL_FALLBACK.md
 !docs/SESSION_TYPE_REVIEW.md
+!docs/SESSION_CLASSIFICATION_QUALITY.md
 !docs/EASY_VOLUME_SPEED_RESPONSE.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md

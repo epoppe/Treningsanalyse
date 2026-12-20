@@ -25,6 +25,7 @@ from ..services.load_speed_response_service import (
 from ..services.threshold_speed_response_service import threshold_speed_response
 from ..services.vo2_speed_response_service import vo2_speed_response
 from ..services.easy_volume_speed_response_service import easy_volume_speed_response
+from ..services.session_classification_quality_service import session_classification_quality
 from ..services.grade_hr_model_service import grade_hr_model
 from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
@@ -568,6 +569,21 @@ def get_easy_volume_speed_response(
             use_fit_interval_fallback,
             use_manual_session_reviews,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/session-classification-quality")
+def get_session_classification_quality(
+    months: int = Query(LOAD_SPEED_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return session_classification_quality(db, as_of_date or day or date.today(), months)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
