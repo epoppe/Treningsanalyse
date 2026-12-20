@@ -24,6 +24,7 @@ from .segment_hr_trend_service import (
     _summarize_speed,
     load_segment_observations,
 )
+from .temperature_quality import summarize_temperature
 from .steady_running_segment_service import ALGORITHM_VERSION
 
 ALLOWED_HISTORY_MONTHS = (3, 6, 12, 24, 36)
@@ -92,6 +93,11 @@ def _month_point(month: str, target: float, rows: list[dict[str, Any]]) -> dict[
         "total_duration_seconds": sum(item["duration"] for item in rows),
         "median_grade_pct": None,
         "median_temperature": None,
+        "temperature_activity_count": 0,
+        "temperature_coverage_pct": None if not rows else 0.0,
+        "temperature_quality": "MISSING",
+        "temperature_source_counts": {},
+        "temperature_quality_reasons": [],
         "quality": "INSUFFICIENT_DATA",
         "quality_reasons": ["NO_SEGMENTS_AT_SPEED"] if not rows else ["INSUFFICIENT_DATA"],
     }
@@ -105,8 +111,13 @@ def _month_point(month: str, target: float, rows: list[dict[str, Any]]) -> dict[
     point["hr_p75"] = _percentile(hrs, 0.75)
     point["actual_median_speed_kmh"] = float(median([item["speed_kmh"] for item in rows]))
     point["median_grade_pct"] = float(median([item["grade"] for item in rows]))
-    temps = [item["temperature"] for item in rows if item["temperature"] is not None]
-    point["median_temperature"] = float(median(temps)) if temps else None
+    temperature = summarize_temperature(rows)
+    point["median_temperature"] = temperature["median_temperature_c"]
+    point["temperature_activity_count"] = temperature["temperature_activity_count"]
+    point["temperature_coverage_pct"] = temperature["temperature_coverage_pct"]
+    point["temperature_quality"] = temperature["temperature_quality"]
+    point["temperature_source_counts"] = temperature["temperature_source_counts"]
+    point["temperature_quality_reasons"] = temperature["temperature_quality_reasons"]
 
     quality = _quality_from_count(len(rows))
     reasons: list[str] = []
@@ -130,7 +141,23 @@ def _period_summary(target: float, early: list[dict], late: list[dict], early_mo
         comparison["quality_reasons"] = list(comparison["quality_reasons"]) + ["OVERLAPPING_PERIODS"]
     caveats = []
     if "TEMPERATURE_DIFFERENCE" in comparison["quality_reasons"]:
-        caveats.append("Temperaturen skiller de to tremånedersperiodene.")
+        delta_c = comparison.get("temperature_delta_c")
+        if delta_c is None:
+            caveats.append("Temperaturen skiller de to tremånedersperiodene.")
+        elif delta_c > 0:
+            caveats.append(
+                f"Den siste perioden var {abs(round(delta_c))} °C varmere. Dette kan ha påvirket pulssammenligningen."
+            )
+        else:
+            caveats.append(
+                f"Den siste perioden var {abs(round(delta_c))} °C kaldere. Dette kan ha påvirket pulssammenligningen."
+            )
+    if "INSUFFICIENT_TEMPERATURE_DATA" in comparison["quality_reasons"]:
+        caveats.append("For få temperaturmålinger til å vurdere om temperaturforholdene var sammenlignbare.")
+    if "TEMPERATURE_SOURCE_UNCERTAIN" in comparison["quality_reasons"]:
+        caveats.append("Registrert temperatur kan avvike fra lufttemperaturen.")
+    if "TEMPERATURE_SOURCE_MISMATCH" in comparison["quality_reasons"]:
+        caveats.append("Temperaturkildene er ikke like i de to periodene.")
     if "SYSTEMATIC_GRADE_DIFFERENCE" in comparison["quality_reasons"]:
         caveats.append("Stigningen skiller de to tremånedersperiodene.")
     if "SYSTEMATIC_SPEED_DIFFERENCE" in comparison["quality_reasons"]:

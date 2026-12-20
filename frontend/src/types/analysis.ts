@@ -313,6 +313,7 @@ export interface PersonalBaselinesPayload {
 }
 
 export type SegmentHrQuality = "GOOD" | "MODERATE" | "LOW" | "INSUFFICIENT_DATA";
+export type TemperatureQuality = "GOOD" | "MODERATE" | "LOW" | "MISSING";
 
 export interface SegmentHrTrendSpeed {
   target_speed_kmh: number;
@@ -332,6 +333,21 @@ export interface SegmentHrTrendSpeed {
   recent_actual_speed_kmh?: number | null;
   previous_median_grade_pct?: number | null;
   recent_median_grade_pct?: number | null;
+  previous_temperature_activity_count?: number;
+  recent_temperature_activity_count?: number;
+  previous_temperature_coverage_pct?: number | null;
+  recent_temperature_coverage_pct?: number | null;
+  previous_median_temperature_c?: number | null;
+  recent_median_temperature_c?: number | null;
+  previous_temperature_mad_c?: number | null;
+  recent_temperature_mad_c?: number | null;
+  previous_temperature_source_counts?: Record<string, number>;
+  recent_temperature_source_counts?: Record<string, number>;
+  previous_temperature_quality?: TemperatureQuality;
+  recent_temperature_quality?: TemperatureQuality;
+  previous_temperature_quality_reasons?: string[];
+  recent_temperature_quality_reasons?: string[];
+  temperature_delta_c?: number | null;
   quality: SegmentHrQuality;
   quality_reasons: string[];
   comparable: boolean;
@@ -352,6 +368,11 @@ export interface SegmentHrHistoryPoint {
   total_duration_seconds: number;
   median_grade_pct?: number | null;
   median_temperature?: number | null;
+  temperature_activity_count?: number;
+  temperature_coverage_pct?: number | null;
+  temperature_quality?: TemperatureQuality;
+  temperature_source_counts?: Record<string, number>;
+  temperature_quality_reasons?: string[];
   quality: SegmentHrQuality;
   quality_reasons: string[];
 }

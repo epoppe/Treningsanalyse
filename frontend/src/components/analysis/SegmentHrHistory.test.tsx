@@ -154,7 +154,16 @@ it("viser tooltip uten å gjøre manglende verdier om til null", () => {
           target_speed_kmh: 12,
           pace_min_per_km: "5:00",
           usable_month_count: 1,
-          points: [point("2026-03", { median_temperature: null })],
+          points: [
+            point("2026-03", {
+              median_temperature: null,
+              temperature_activity_count: 0,
+              temperature_coverage_pct: 0,
+              temperature_quality: "MISSING",
+              temperature_source_counts: { MISSING: 8 },
+              temperature_quality_reasons: ["INSUFFICIENT_TEMPERATURE_DATA"],
+            }),
+          ],
         },
       ]}
     />,
@@ -169,6 +178,40 @@ it("viser tooltip uten å gjøre manglende verdier om til null", () => {
   expect(screen.getByText("Datagrunnlag: Godt")).toBeInTheDocument();
   expect(screen.queryByText(/Median temperatur/)).not.toBeInTheDocument();
   expect(screen.queryByText(/0 °C/)).not.toBeInTheDocument();
+  expect(screen.getByText("Temperaturdekning: 0 av 8 løpeturer")).toBeInTheDocument();
+  expect(screen.getByText("Temperaturgrunnlag: Mangler")).toBeInTheDocument();
+  expect(screen.getByText("For få temperaturmålinger til å vurdere om temperaturforholdene var sammenlignbare.")).toBeInTheDocument();
+});
+
+it("viser temperaturdekning og usikker kilde i tooltip", () => {
+  render(
+    <SegmentHrHistoryTooltip
+      active
+      label="2026-03"
+      series={[
+        {
+          target_speed_kmh: 12,
+          pace_min_per_km: "5:00",
+          usable_month_count: 1,
+          points: [
+            point("2026-03", {
+              median_temperature: 0,
+              temperature_activity_count: 8,
+              temperature_coverage_pct: 100,
+              temperature_quality: "GOOD",
+              temperature_source_counts: { FIT_RECORDED: 8 },
+              temperature_quality_reasons: ["TEMPERATURE_SOURCE_UNCERTAIN"],
+            }),
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Median temperatur: 0 °C")).toBeInTheDocument();
+  expect(screen.getByText("Temperaturdekning: 8 av 8 løpeturer")).toBeInTheDocument();
+  expect(screen.getByText("Kilde: Registrert FIT-temperatur")).toBeInTheDocument();
+  expect(screen.getByText("Registrert temperatur kan avvike fra lufttemperaturen.")).toBeInTheDocument();
+  expect(screen.queryByText(/utetemperatur/i)).not.toBeInTheDocument();
 });
 
 it("foreslår hastigheten med best dekning når 12 km/t mangler data", () => {

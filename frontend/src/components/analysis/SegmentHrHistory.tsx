@@ -19,6 +19,29 @@ const QUALITY_LABELS: Record<SegmentHrQuality, string> = {
   INSUFFICIENT_DATA: "Utilstrekkelig",
 };
 
+const TEMPERATURE_QUALITY_LABELS: Record<string, string> = {
+  GOOD: "Godt",
+  MODERATE: "Moderat",
+  LOW: "Begrenset",
+  MISSING: "Mangler",
+};
+
+const TEMPERATURE_SOURCE_LABELS: Record<string, string> = {
+  FIT_RECORDED: "Registrert FIT-temperatur",
+  ACTIVITY_REPORTED: "Temperatur rapportert på aktiviteten",
+  EXTERNAL_WEATHER: "Ekstern værtemperatur",
+  UNKNOWN: "Ukjent temperaturkilde",
+  MISSING: "Mangler",
+};
+
+function dominantTemperatureSource(counts?: Record<string, number>) {
+  if (!counts) return null;
+  const known = Object.entries(counts).filter(([source, count]) => source !== "MISSING" && count > 0);
+  if (known.length === 0) return null;
+  known.sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  return known[0][0];
+}
+
 const MONTH_NAMES = [
   "januar",
   "februar",
@@ -116,6 +139,27 @@ export function SegmentHrHistoryTooltip({
           {point && <p>Samlet segmenttid: {formatDuration(point.total_duration_seconds)}</p>}
           {point?.median_grade_pct != null && <p>Median stigning: {formatNumber(point.median_grade_pct, 1)} %</p>}
           {point?.median_temperature != null && <p>Median temperatur: {formatNumber(point.median_temperature, 0)} °C</p>}
+          {point?.temperature_quality && (
+            <>
+              <p>
+                Temperaturdekning: {point.temperature_activity_count ?? 0} av {point.activity_count} løpeturer
+              </p>
+              <p>Temperaturgrunnlag: {TEMPERATURE_QUALITY_LABELS[point.temperature_quality] || point.temperature_quality}</p>
+              {dominantTemperatureSource(point.temperature_source_counts) && (
+                <p>
+                  Kilde:{" "}
+                  {TEMPERATURE_SOURCE_LABELS[dominantTemperatureSource(point.temperature_source_counts) || ""] ||
+                    dominantTemperatureSource(point.temperature_source_counts)}
+                </p>
+              )}
+              {point.temperature_quality_reasons?.includes("TEMPERATURE_SOURCE_UNCERTAIN") && (
+                <p>Registrert temperatur kan avvike fra lufttemperaturen.</p>
+              )}
+              {(point.temperature_quality === "MISSING" || point.temperature_quality === "LOW") && (
+                <p>For få temperaturmålinger til å vurdere om temperaturforholdene var sammenlignbare.</p>
+              )}
+            </>
+          )}
           {point && <p>Datagrunnlag: {QUALITY_LABELS[point.quality]}</p>}
         </div>
       ))}
@@ -191,7 +235,9 @@ export default function SegmentHrHistory() {
       return typeof value === "number" ? [value, ...extras] : extras;
     }),
   );
-  const summary = selected.length === 1 ? selectedSeries[0]?.summary?.summary : null;
+  const summaryBlock = selected.length === 1 ? selectedSeries[0]?.summary : null;
+  const summary = summaryBlock?.summary ?? null;
+  const temperatureCaveats = summaryBlock?.caveats ?? [];
 
   function toggleSpeed(speed: number) {
     setSelected((current) => {
@@ -253,6 +299,13 @@ export default function SegmentHrHistory() {
         </p>
       )}
       {summary && <p className="mt-3 text-sm text-slate-800">{summary}</p>}
+      {temperatureCaveats
+        .filter((caveat) => !summary || !summary.includes(caveat))
+        .map((caveat) => (
+          <p key={caveat} className="mt-2 text-sm text-slate-700">
+            {caveat}
+          </p>
+        ))}
       {selected.length === 1 && (
         <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
           <input type="checkbox" checked={showBand} onChange={(event) => setShowBand(event.target.checked)} />
