@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models.activity import Activity
 
@@ -14,6 +14,7 @@ from ..storage import DataStorage
 from .adaptive_threshold_service import AdaptiveThresholdService
 from ..utils.activity_filters import is_running_activity
 from .activity_time import activity_local_date
+from .training_stress_service import activity_date_bounds
 from .ppap_metrics_service import PpapMetricsService
 
 SUPPORTED_EVENTS = ("5k", "10k", "half_marathon", "marathon")
@@ -217,8 +218,13 @@ def performance_history(db: Session, day: date, storage: Optional[DataStorage] =
     goals = GoalContextService(db, storage)
     rows = (
         db.query(Activity)
-        .options(joinedload(Activity.activity_type))
-        .filter(Activity.start_time.isnot(None), Activity.distance.isnot(None), Activity.duration.isnot(None))
+        .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+        .filter(
+            Activity.start_time.isnot(None),
+            Activity.distance.isnot(None),
+            Activity.duration.isnot(None),
+            activity_date_bounds(None, day),
+        )
         .all()
     )
     distances = []

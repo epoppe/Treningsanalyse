@@ -6,13 +6,14 @@ from datetime import date, timedelta
 from statistics import median
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models import BodyBattery, HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity, ActivityRouteFingerprint
 from ..storage import DataStorage
 from ..utils.activity_filters import TREADMILL_TYPE_KEYS, is_running_activity
 from .activity_time import activity_local_date
+from .training_stress_service import activity_date_bounds
 from .session_classifier_service import SessionClassifierService
 from .session_quality_service import SessionQualityService
 
@@ -49,7 +50,7 @@ class ComparableSessionService:
     ) -> Dict[str, Any]:
         activity = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter_by(activity_id=str(activity_id))
             .first()
         )
@@ -69,7 +70,7 @@ class ComparableSessionService:
 
         candidates = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(Activity.activity_id != str(activity.activity_id))
             .order_by(Activity.start_time.desc())
             .limit(500)
@@ -108,7 +109,7 @@ class ComparableSessionService:
                     "running_economy": candidate.running_economy,
                     "hr_drift_pct": candidate.hr_drift_pct,
                     "decoupling_percent": candidate.decoupling_percent,
-                    "recovery_time_h": candidate.recovery_time,
+                    "recovery_time_h": _recovery_hours(candidate.recovery_time),
                     "quality_score": quality.get("quality_score"),
                     "session_type": quality.get("session_type"),
                 }
@@ -266,6 +267,13 @@ def _is_treadmill(activity: Activity) -> bool:
     return (type_key or "").lower() in TREADMILL_TYPE_KEYS
 
 
+def _recovery_hours(minutes: Optional[float]) -> Optional[float]:
+    """Garmin recoveryTime lagres i minutter. Vis timer i personlig analyse."""
+    if minutes is None:
+        return None
+    return round(float(minutes) / 60.0, 2)
+
+
 def _uncertainty(count: int) -> str:
     if count < MIN_COMPARABLE:
         return "high"
@@ -292,10 +300,12 @@ def _robust(values: Sequence[float]) -> Optional[Dict[str, Any]]:
 def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
     """Robuste personlige normalverdier. Vinduet slutter dagen før `day`."""
     windows: Dict[str, Dict[str, Any]] = {}
+    window_start = day - timedelta(days=max(BASELINE_WINDOWS))
+    window_end = day - timedelta(days=1)
     activities = (
         db.query(Activity)
-        .options(joinedload(Activity.activity_type))
-        .filter(Activity.start_time.isnot(None))
+        .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+        .filter(activity_date_bounds(window_start, window_end))
         .all()
     )
     for window in BASELINE_WINDOWS:
@@ -359,7 +369,9 @@ def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
                 and float(activity.total_training_effect) >= 3.5
                 and activity.recovery_time is not None
             ):
-                recovery.append(float(activity.recovery_time))
+                hours = _recovery_hours(activity.recovery_time)
+                if hours is not None:
+                    recovery.append(hours)
         windows[str(window)] = {
             "hrv_rmssd": _robust(hrv),
             "resting_heart_rate": _robust(rhr),

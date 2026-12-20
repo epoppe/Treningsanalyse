@@ -396,7 +396,7 @@ async def refresh_summaries():
 async def get_sync_state(db: Session = Depends(get_db)):
     """Admin: Hent SyncState for alle nøkler."""
     try:
-        states = db.query(SyncState).all()
+        states = db.query(SyncState).filter(~SyncState.key.startswith("activity_source:")).all()
         return [
             {
                 "key": s.key,

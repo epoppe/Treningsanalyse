@@ -100,6 +100,34 @@ class PersonalAnalysisTests(unittest.TestCase):
         self.assertEqual(payload["count"], 0)
         self.assertIn("ikke at rådet forårsaket", payload["note"])
 
+    def test_recovery_baseline_converts_garmin_minutes_to_hours(self):
+        self.add_run(
+            "hard",
+            self.day - timedelta(days=2),
+            total_training_effect=4.0,
+            recovery_time=1440,
+        )
+        self.db.commit()
+        payload = personal_baselines(self.db, self.day)
+        recovery = payload["metrics"]["recovery_after_hard_h"]
+        self.assertEqual(recovery["median"], 24)
+        match = ComparableSessionService(self.db).find_comparable_sessions("hard")
+        self.assertEqual(match["status"], "ok")
+
+    def test_comparable_match_reports_recovery_in_hours(self):
+        reference = self.add_run("ref", self.day - timedelta(days=1), distance=10000, duration=3000)
+        self.add_run(
+            "peer",
+            self.day - timedelta(days=6),
+            distance=10050,
+            duration=3010,
+            recovery_time=90,
+        )
+        self.db.commit()
+        payload = ComparableSessionService(self.db).find_comparable_sessions(reference.activity_id)
+        peer = next(item for item in payload["matches"] if item["activity_id"] == "peer")
+        self.assertEqual(peer["recovery_time_h"], 1.5)
+
     def test_monthly_summary_does_not_treat_legacy_score_as_tss(self):
         self.add_run(
             "legacy",
