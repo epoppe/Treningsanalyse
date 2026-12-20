@@ -5,40 +5,40 @@ Del av SyncService-oppdelingen: coordinator beholder offentlig API.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
-import logging
 
+from sqlalchemy.orm import defer
+
+from ...config import settings
 from ...database.models.activity import Activity, ActivityType
 from ...database.models.sync_state import SyncState
-from ..activity_time import garmin_local_date, parse_activity_start_from_json
-from ..activity_field_extraction import (
-    extract_activity_list_fields,
-    extract_garmin_weather_fields,
-    extract_vo2_max_precise,
-)
+from ..activity_coverage import covered_dates, record_coverage
+from ..activity_time import parse_activity_start_from_json
 from ..activity_upsert import apply_activity_field_updates
-from ..activity_metric_backfill import (
-    derive_average_pace_sec_per_km,
-    derive_total_steps,
-    normalize_garmin_average_pace,
-)
+from ..garmin_activity_errors import ActivitySyncStatus, GarminActivityResponseError, classify_activity_error
+from ..garmin_auth import GarminReauthRequiredError
+from ..phase_timing import measure_phase
+from .activity_import import ImportRow, ordered_rows
 from ..sync_run_service import (
     advance_activities_sync_state,
     update_sync_run_checkpoint,
 )
 from ...utils.activity_filters import is_indoor_type_key
 from .metric_isolation import (
-    DERIVED_METRICS_INCOMPLETE_FACTOR,
+    aggregate_confidence,
     confidence_payload,
     merge_pending_metric_ids,
-    run_metric_batch,
+    run_metric_batch_async,
     update_derived_metrics_state,
 )
 
 logger = logging.getLogger(__name__)
 
 ACTIVITY_SYNC_COMMIT_BATCH_SIZE = 100
+ACTIVITY_INTERVAL_DAYS = 90
 
 
 def refresh_summaries_after_sync(start: date, end: date) -> Dict[str, Any]:
@@ -104,23 +104,11 @@ class ActivitySyncService:
     def _parse_fit_data(self, fit_data: bytes):
         return self._sync._parse_fit_data(fit_data)
 
-    def _extract_numeric_value(self, value):
-        return self._sync._extract_numeric_value(value)
-
     def _record_lactate_threshold_history(self, *args, **kwargs):
         return self._sync._record_lactate_threshold_history(*args, **kwargs)
 
-    def _calculate_metrics_for_new_activity(self, activity_id: str) -> dict:
-        return self._sync._calculate_metrics_for_new_activity(activity_id)
-
-    async def _update_lactate_threshold_for_all_running_activities(self):
-        return await self._sync._update_lactate_threshold_for_all_running_activities()
-
     async def sync_health_data(self, *args, **kwargs):
         return await self._sync.sync_health_data(*args, **kwargs)
-
-    async def download_fit_data_for_period(self, *args, **kwargs):
-        return await self._sync.download_fit_data_for_period(*args, **kwargs)
 
     async def sync_training_effect_data(self, *args, **kwargs):
         return await self._sync.sync_training_effect_data(*args, **kwargs)
@@ -184,149 +172,27 @@ class ActivitySyncService:
             logger.warning("Fant ingen JSON-filer å synkronisere.")
             return {"status": "Ingen JSON-filer funnet", "added": 0, "skipped": 0}
 
-        # 2. Hent alle eksisterende Garmin-aktivitets-ID-er (PK) for å unngå duplikater
-        candidate_ids = [str(act.get("activityId")) for act in json_activities if act.get("activityId") is not None]
-        existing_ids = self.storage.get_existing_activity_ids(self.db, candidate_ids)
-        logger.info(f"Fant {len(existing_ids)} eksisterende aktiviteter i databasen.")
-        
-        added_count = 0
-        updated_count = 0
-        skipped_count = 0  # unchanged
-        pending_since_commit = 0
-        
-        # Ordbok for å cache ActivityType-objekter
-        activity_type_cache = {}
-
-        for act_data in json_activities:
-            raw_id = act_data.get("activityId")
-            if raw_id is None:
-                skipped_count += 1
-                continue
-            activity_id = str(raw_id)
-
-            # Håndter ActivityType
-            act_type_block = act_data.get("activityType") or {}
-            activity_type_key = act_type_block.get("typeKey")
-            activity_type_obj = None
-            if activity_type_key:
-                if activity_type_key in activity_type_cache:
-                    activity_type_obj = activity_type_cache[activity_type_key]
-                else:
-                    activity_type_obj = self.db.query(ActivityType).filter_by(type_key=activity_type_key).first()
-                    if not activity_type_obj:
-                        # Opprett ny ActivityType hvis den ikke finnes
-                        parent_type_key = act_type_block.get("parentTypeKey", "unknown")
-                        activity_type_obj = ActivityType(type_key=activity_type_key, parent_type_key=parent_type_key)
-                        self.db.add(activity_type_obj)
-                        self.db.flush() # Få ID-en før commit
-                    activity_type_cache[activity_type_key] = activity_type_obj
-            
-            # Konverter pace/speed — Garmin averagePace er min/km, lagres som s/km
-            avg_pace = normalize_garmin_average_pace(act_data.get("averagePace"))
-            avg_speed = act_data.get("averageSpeed") or 0
-            if (not avg_speed or avg_speed <= 0) and avg_pace:
-                avg_speed = 1000.0 / avg_pace
-            elif not avg_pace and avg_speed and avg_speed > 0:
-                avg_pace = derive_average_pace_sec_per_km(average_speed=avg_speed)
-            elif not avg_pace:
-                avg_pace = derive_average_pace_sec_per_km(
-                    distance_m=act_data.get("distance"),
-                    duration_s=act_data.get("duration"),
-                )
-
+        rows = {}
+        for data in json_activities:
             try:
-                start_time = parse_activity_start_from_json(act_data)
-            except (KeyError, ValueError, TypeError) as e:
-                logger.warning("Hoppet over aktivitet %s uten gyldig starttid: %s", activity_id, e)
-                skipped_count += 1
+                row = ImportRow.parse(data)
+            except GarminActivityResponseError:
                 continue
-
-            list_fields = extract_activity_list_fields(act_data)
-            total_steps = list_fields["total_steps"]
-            if total_steps is None:
-                total_steps = derive_total_steps(
-                    distance_m=act_data.get("distance"),
-                    average_speed_mps=avg_speed if avg_speed and avg_speed > 0 else None,
-                    average_running_cadence_spm=act_data.get("averageRunningCadenceInStepsPerMinute"),
-                )
-
-            field_payload = {
-                "activity_name": act_data.get('activityName'),
-                "start_time": start_time,
-                "distance": act_data.get('distance'),
-                "duration": act_data.get('duration'),
-                "moving_duration": list_fields["moving_duration"],
-                "elapsed_duration": list_fields["elapsed_duration"],
-                "total_steps": total_steps,
-                "min_elevation": list_fields["min_elevation"],
-                "max_elevation": list_fields["max_elevation"],
-                "calories": act_data.get('calories'),
-                "vo2_max": act_data.get('vO2MaxValue'),
-                "vo2_max_precise": extract_vo2_max_precise(act_data),
-                "average_heart_rate": act_data.get('averageHR'),
-                "max_heart_rate": act_data.get('maxHR'),
-                "min_heart_rate": act_data.get('minHR'),
-                "average_speed": avg_speed if avg_speed and avg_speed > 0 else None,
-                "average_moving_speed": act_data.get('averageMovingSpeed'),
-                "avg_grade_adjusted_speed": act_data.get('avgGradeAdjustedSpeed'),
-                "average_pace": avg_pace,
-                "activity_type_id": activity_type_obj.id if activity_type_obj else None,
-                "average_running_cadence": act_data.get('averageRunningCadenceInStepsPerMinute'),
-                "max_running_cadence": list_fields["max_running_cadence"],
-                "total_training_effect": act_data.get('aerobicTrainingEffect') or act_data.get('trainingEffect'),
-                "total_anaerobic_training_effect": act_data.get('anaerobicTrainingEffect'),
-                "training_effect_label": act_data.get('trainingEffectLabel'),
-                "aerobic_training_effect_message": act_data.get('aerobicTrainingEffectMessage'),
-                "anaerobic_training_effect_message": act_data.get('anaerobicTrainingEffectMessage'),
-                "lactate_threshold_heart_rate": lactate_threshold_heart_rate,
-                "lactate_threshold_speed": lactate_threshold_speed,
-            }
-
-            if activity_id in existing_ids:
-                existing = self.db.query(Activity).filter_by(activity_id=activity_id).first()
-                if existing is None:
-                    existing_ids.discard(activity_id)
-                else:
-                    changed, _ = apply_activity_field_updates(existing, field_payload, overwrite=False)
-                    if changed:
-                        updated_count += 1
-                    else:
-                        skipped_count += 1
-                    pending_since_commit += 1
-                    if pending_since_commit >= ACTIVITY_SYNC_COMMIT_BATCH_SIZE:
-                        self._commit_activity_batch()
-                        pending_since_commit = 0
-                    continue
-
-            new_activity = Activity(activity_id=activity_id, **field_payload)
-            self.db.add(new_activity)
-            added_count += 1
-            existing_ids.add(activity_id)
-            _link_recommendation_execution(self.db, new_activity)
-
-            pending_since_commit += 1
-            if pending_since_commit >= ACTIVITY_SYNC_COMMIT_BATCH_SIZE:
-                self._commit_activity_batch()
-                pending_since_commit = 0
-
-        if pending_since_commit > 0:
+            rows[row.activity_id] = row
+        added, updated = 0, 0
+        threshold = {"speed_mps": lactate_threshold_speed, "heart_rate_bpm": lactate_threshold_heart_rate}
+        unique = list(rows.values())
+        for offset in range(0, len(unique), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
+            batch = unique[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]
+            new_ids, changed_ids, _ = self._upsert_batch(batch, threshold, None)
             self._commit_activity_batch()
-        logger.info(
-            "JSON-synk fullført. inserted=%s updated=%s unchanged=%s",
-            added_count,
-            updated_count,
-            skipped_count,
-        )
+            added += len(new_ids)
+            updated += len(changed_ids)
+        skipped = len(json_activities) - added - updated
         return {
-            "status": "Fullført",
-            "added": added_count,
-            "added_count": added_count,
-            "inserted": added_count,
-            "updated": updated_count,
-            "updated_count": updated_count,
-            "skipped": skipped_count,
-            "skipped_count": skipped_count,
-            "unchanged_count": skipped_count,
+            "status": "Fullført", "added": added, "added_count": added, "inserted": added,
+            "updated": updated, "updated_count": updated,
+            "skipped": skipped, "skipped_count": skipped, "unchanged_count": skipped,
         }
 
     def _calculate_missing_periods(
@@ -335,44 +201,24 @@ class ActivitySyncService:
         end_date_req: datetime,
         max_days_per_request: int = 90
     ) -> List[Tuple[datetime, datetime]]:
-        """
-        Beregner hvilke tidsperioder som mangler data, basert på ønsket periode
-        og eksisterende data. Deler opp i mindre biter.
-        """
-        min_stored, max_stored = self.storage.get_activity_date_coverage()
-        logger.info(f"Ønsket synkroniseringsperiode: {start_date_req} -> {end_date_req}")
-        logger.info(f"Eksisterende datadekning: {min_stored} -> {max_stored}")
-
-        periods_to_fetch = []
-
-        # Hvis ingen data finnes, er hele perioden manglende.
-        if min_stored is None or max_stored is None:
-            logger.info("Ingen eksisterende data. Hele perioden må hentes.")
-            periods_to_fetch.append((start_date_req, end_date_req))
-        else:
-            # 1. Sjekk for manglende data FØR det som allerede er lagret
-            if start_date_req < min_stored:
-                periods_to_fetch.append((start_date_req, min_stored - timedelta(days=1)))
-            
-            # 2. Sjekk for manglende data ETTER det som allerede er lagret
-            if end_date_req > max_stored:
-                periods_to_fetch.append((max_stored + timedelta(days=1), end_date_req))
-
-        if not periods_to_fetch:
-            logger.info("Ingen nye tidsperioder å hente. Data er allerede à jour for den forespurte perioden.")
-            return []
-
-        # Deler opp de manglende periodene i mindre biter for å unngå for store API-kall
-        chunked_periods = []
-        for start, end in periods_to_fetch:
-            current_start = start
-            while current_start <= end:
-                chunk_end = min(current_start + timedelta(days=max_days_per_request - 1), end)
-                chunked_periods.append((current_start, chunk_end))
-                current_start = chunk_end + timedelta(days=1)
-        
-        logger.info(f"Beregnet {len(chunked_periods)} perioder som skal hentes: {chunked_periods}")
-        return chunked_periods
+        """Bruk bekreftede intervaller, ikke MIN/MAX av aktivitetsrader."""
+        if max_days_per_request <= 0:
+            raise ValueError("Ugyldig intervallengde")
+        covered = covered_dates(self.db, start_date_req.date(), end_date_req.date())
+        left = start_date_req
+        periods = []
+        while left.date() <= end_date_req.date():
+            if left.date() in covered:
+                left += timedelta(days=1)
+                continue
+            right = left
+            while (right.date() < end_date_req.date()
+                   and (right - left).days + 1 < max_days_per_request
+                   and (right + timedelta(days=1)).date() not in covered):
+                right += timedelta(days=1)
+            periods.append((left, right))
+            left = right + timedelta(days=1)
+        return periods
 
     async def sync_activities_with_fit_data(
         self,
@@ -402,56 +248,17 @@ class ActivitySyncService:
             force_refresh_recent,
             ignore_sync_state,
             sync_run_id=sync_run_id,
+            fit_data_limit=fit_data_limit,
         )
-        
-        # Så, last ned FIT-data for aktiviteter som mangler det (kun for aktiviteter i det valgte tidsrommet)
-        fit_result = {"status": "Ikke kjørt", "success_count": 0, "total_count": 0}
-        
-        # Last ned FIT-data
-        days_diff = (end_date - start_date).days
-        try:
-            if days_diff <= 7 or fit_download_mode == "auto":
-                logger.info(f"Starter automatisk FIT-data nedlasting for aktiviteter i perioden {start_date.date()} til {end_date.date()}...")
-                fit_result = await self.download_fit_data_for_period(start_date, end_date)
-                logger.info(f"FIT-data nedlasting ferdig: {fit_result.get('message', 'Ukjent status')}")
-            else:
-                # chunked modus for lange perioder
-                logger.info(f"Starter chunket FIT-data nedlasting for periode på {days_diff} dager")
-                chunk_success = 0
-                chunk_total = 0
-                metrics_agg = {
-                    "negative_split": 0,
-                    "decoupling": 0,
-                    "hrv_available": 0,
-                    "skipped": 0,
-                }
-                chunk_start = start_date
-                while chunk_start <= end_date:
-                    chunk_end = min(chunk_start + timedelta(days=6), end_date)
-                    logger.info(f"FIT-chunk: {chunk_start.date()} -> {chunk_end.date()}")
-                    chunk_res = await self.download_fit_data_for_period(chunk_start, chunk_end)
-                    chunk_success += int(chunk_res.get("success_count", 0))
-                    chunk_total += int(chunk_res.get("total_count", 0))
-                    m = chunk_res.get("metrics_calculated", {})
-                    metrics_agg["negative_split"] += int(m.get("negative_split", 0))
-                    metrics_agg["decoupling"] += int(m.get("decoupling", 0))
-                    metrics_agg["hrv_available"] += int(m.get("hrv_available", 0))
-                    metrics_agg["skipped"] += int(m.get("skipped", 0))
-                    if m.get("metrics_confidence") == "reduced" or m.get("snapshot_timed_out"):
-                        metrics_agg["metrics_confidence"] = "reduced"
-                        metrics_agg["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
-                    chunk_start = chunk_end + timedelta(days=1)
-                fit_result = {
-                    "status": "Fullført",
-                    "message": f"Chunket FIT-data nedlasting fullført for periode {start_date.date()} til {end_date.date()}",
-                    "success_count": chunk_success,
-                    "total_count": chunk_total,
-                    "metrics_calculated": metrics_agg,
-                }
-        except Exception as e:
-            logger.error(f"Feil under automatisk FIT-data nedlasting: {e}")
-            fit_result = {"status": "Feil", "message": str(e), "success_count": 0, "total_count": 0}
-        
+        fit_result = sync_result.get("fit_data_result") or {
+            "status": "Ikke kjørt", "success_count": 0, "total_count": 0,
+        }
+        if not sync_result["success"]:
+            return {
+                **sync_result, "sync_result": sync_result, "fit_data_result": fit_result,
+                "summary": {"activities_synced": sync_result["total_fetched"]},
+            }
+
         # Synkroniser HRV-data for samme periode
         hrv_result = {"status": "Ikke kjørt", "message": "Ikke kjørt"}
         try:
@@ -467,7 +274,9 @@ class ActivitySyncService:
         te_result = {"status": "Ikke kjørt", "message": "Ikke kjørt"}
         try:
             logger.info(f"Starter automatisk Training Effect synkronisering for perioden {start_date.date()} til {end_date.date()}...")
-            te_result = await self.sync_training_effect_data(start_date, end_date, force_refresh_recent)
+            te_result = await self.sync_training_effect_data(
+                start_date, end_date, force_refresh_recent, ignore_sync_state=ignore_sync_state,
+            )
             logger.info(f"Training Effect synkronisering fullført: {te_result.get('message', 'Ukjent status')}")
         except Exception as e:
             logger.error(f"Feil under Training Effect synkronisering: {e}")
@@ -491,7 +300,7 @@ class ActivitySyncService:
             logger.error(f"Feil under værsynkronisering: {e}")
             weather_result = {"status": "Feil", "message": str(e)}
 
-        # TSS beregnes ofte før EPOC finnes — oppdater når Training Effect er synket
+        # TSS kan ha fått nye kildedata i detaljsynken.
         post_te_metrics = {"status": "Ikke kjørt"}
         if te_result.get("status") != "Feil":
             try:
@@ -510,7 +319,8 @@ class ActivitySyncService:
         if sync_result.get("total_fetched", 0) > 0:
             try:
                 logger.info("Starter automatisk oppdatering av sammendragstabeller...")
-                summary_counts = refresh_summaries_after_sync(start_date.date(), end_date.date())
+                with measure_phase("summaries"):
+                    summary_counts = refresh_summaries_after_sync(start_date.date(), end_date.date())
                 logger.info(
                     "Oppdaterte sammendrag for berørt periode: "
                     f"dag={summary_counts.get('daily_count', 0)}, "
@@ -519,12 +329,7 @@ class ActivitySyncService:
                     f"år={summary_counts.get('yearly_count', 0)}"
                 )
                 
-                if sync_result.get("metrics_confidence") == "reduced":
-                    summary_counts["metrics_confidence"] = "reduced"
-                    summary_counts["confidence_factor"] = min(
-                        float(summary_counts.get("confidence_factor") or 1),
-                        DERIVED_METRICS_INCOMPLETE_FACTOR,
-                    )
+                summary_counts.update(aggregate_confidence(sync_result, summary_counts, post_te_metrics))
                 confidence_note = ""
                 if summary_counts.get("metrics_confidence") == "reduced":
                     confidence_note = " Confidence er senket fordi avledede metrikker mangler."
@@ -551,26 +356,27 @@ class ActivitySyncService:
                 logger.error(f"Feil under automatisk oppdatering av sammendrag: {e}")
                 summary_result = {"status": "Feil", "message": str(e)}
         
-        # Kombiner resultater. Ufullstendige metrikker er ikke en feilet synk:
-        # grunndata er lagret, og sammendrag/råd kjører med lavere confidence.
-        metrics_confidence = sync_result.get("metrics_confidence") or summary_result.get(
-            "metrics_confidence", "normal"
+        confidence = aggregate_confidence(
+            sync_result, fit_result, fit_result.get("metrics_calculated"), summary_result, post_te_metrics,
         )
-        fit_metrics = fit_result.get("metrics_calculated") or {}
-        if fit_metrics.get("metrics_confidence") == "reduced":
-            metrics_confidence = "reduced"
-        confidence_factor = (
-            DERIVED_METRICS_INCOMPLETE_FACTOR
-            if metrics_confidence == "reduced"
-            else sync_result.get("confidence_factor", summary_result.get("confidence_factor", 1.0))
-        )
+        metrics_confidence = confidence["metrics_confidence"]
+        confidence_factor = confidence["confidence_factor"]
         combined_status = "Fullført med FIT-data, HRV, Training Effect, vær og sammendrag"
         if metrics_confidence == "reduced":
             combined_status = (
                 "Fullført med grunndata. Avledede metrikker er ufullstendige, "
                 "så sammendrag og råd bruker lavere confidence."
             )
+        partial = metrics_confidence == "reduced" or any(
+            part.get("status") == "Feil" or part.get("failed_count")
+            for part in (fit_result, hrv_result, te_result, weather_result, post_te_metrics, summary_result)
+        )
+        if partial and metrics_confidence != "reduced":
+            combined_status = "Grunndata lagret, men noen tilleggsdata mangler"
         combined_result = {
+            "sync_status": "PARTIAL_SUCCESS" if partial else sync_result["sync_status"],
+            "success": sync_result["success"],
+            "error_category": sync_result["error_category"],
             "sync_result": sync_result,
             "fit_data_result": fit_result,
             "hrv_result": hrv_result,
@@ -593,7 +399,7 @@ class ActivitySyncService:
                     "from_sync": sync_result.get("metrics_calculated", {}),
                     "from_fit_data": fit_result.get("metrics_calculated", {})
                 },
-                "sync_status": sync_result.get("status", "Ukjent"),
+                "sync_status": sync_result["sync_status"],
                 "fit_status": fit_result.get("status", "Ukjent"),
                 "hrv_status": hrv_result.get("status", "Ukjent"),
                 "te_status": te_result.get("status", "Ukjent"),
@@ -609,74 +415,212 @@ class ActivitySyncService:
         logger.info(f"Utvidet synkronisering fullført: {combined_result['summary']}")
         return combined_result
 
-    def _run_isolated_metric_batch(self, summary: dict, metrics_ids: list[str]) -> None:
-        """Kjør isolert metrikk-batch og skriv resultatet inn i synk-sammendraget."""
-        if not metrics_ids:
-            summary["metrics_calculated"] = {
-                "total_activities": 0,
-                "skipped_activities": 0,
-                "metrics_confidence": "normal",
-                "confidence_factor": 1.0,
-            }
-            summary["metrics_confidence"] = "normal"
-            summary["confidence_factor"] = 1.0
-            if summary.get("status") in {None, "Startet"}:
-                summary["status"] = "Fullført"
-            return
-        logger.info("Starter isolert beregning av metrics for %s aktiviteter...", len(metrics_ids))
-        try:
-            batch = run_metric_batch(self.db, metrics_ids)
-        except Exception as metrics_exc:
-            logger.error(
-                "Metrikk-batch feilet etter committet grunnsynk: %s",
-                metrics_exc,
-                exc_info=True,
-            )
+    async def _sync_missing_fit(self, candidates: list[str]) -> dict:
+        """Berik kun manglende FIT etter commit. Én metrikkbatch kjøres til slutt."""
+        succeeded = []
+        for offset in range(0, len(candidates), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
+            details_by_id, records = {}, []
+            for activity_id in candidates[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]:
+                try:
+                    with measure_phase("fit_download"):
+                        data = await self.garmin_client.get_activity_details(activity_id)
+                    if not data:
+                        continue
+                    with measure_phase("fit_parse"):
+                        details = await asyncio.to_thread(self._parse_fit_data, data)
+                        if not details or not details.get("records"):
+                            continue
+                        parsed = self.fit_sync._to_parquet_records(int(activity_id), details)
+                    if parsed:
+                        records.extend(parsed)
+                        details_by_id[activity_id] = details
+                except Exception:
+                    logger.warning("FIT-berikelse feilet for %s", activity_id, exc_info=True)
+            if not records:
+                continue
             try:
-                self.db.rollback()
+                self.storage.save_activity_details(records, replace_activity_ids=list(map(int, details_by_id)))
+                activities = self.db.query(Activity).options(defer(Activity.detailed_metrics)).filter(
+                    Activity.activity_id.in_(list(details_by_id))
+                )
+                for activity in activities:
+                    details = details_by_id[activity.activity_id]
+                    activity.detailed_metrics = details
+                    if activity.total_ascent is None:
+                        activity.total_ascent = details.get("total_ascent")
+                    if activity.total_descent is None:
+                        activity.total_descent = details.get("total_descent")
+                self.db.commit()
+                succeeded.extend(details_by_id)
             except Exception:
-                pass
+                self.db.rollback()
+                logger.exception("Kunne ikke lagre FIT-batch; grunndata er bevart")
+        failed = len(candidates) - len(succeeded)
+        return {
+            "status": "Fullført" if not failed else "Delvis fullført",
+            "activity_ids": succeeded, "success_count": len(succeeded),
+            "total_count": len(candidates), "failed_count": failed,
+        }
+    def _periods(
+        self, start: datetime, end: datetime, ignore_sync_state: bool,
+    ) -> list[tuple[datetime, datetime]]:
+        """Garmin tar inklusive lokale datoer, ikke et UTC-tidsintervall."""
+        left, right = start.date(), end.date()
+        if left > right:
+            raise ValueError("Startdato etter sluttdato")
+        state = self.db.query(SyncState).filter_by(key="activities").one_or_none()
+        meta = (state.meta or {}) if state else {}
+        if (meta.get("requested_start") == left.isoformat()
+                and meta.get("requested_end") == right.isoformat() and meta.get("resume_from")):
+            left = max(left, date.fromisoformat(meta["resume_from"]))
+        elif not ignore_sync_state and state and state.last_synced_date:
+            latest = state.last_synced_date
+            if left <= latest <= right:
+                # En vannstand alene beviser ikke at vi har alle historiske dager.
+                covered = covered_dates(self.db, left, latest)
+                overlap = latest - timedelta(days=settings.ACTIVITY_SYNC_OVERLAP_DAYS)
+                while left < overlap and left in covered:
+                    left += timedelta(days=1)
+
+        periods = []
+        while left <= right:
+            last = min(left + timedelta(days=ACTIVITY_INTERVAL_DAYS - 1), right)
+            periods.append((
+                datetime.combine(left, datetime.min.time(), tzinfo=timezone.utc),
+                datetime.combine(last, datetime.max.time(), tzinfo=timezone.utc),
+            ))
+            left = last + timedelta(days=1)
+        return periods
+
+    def _upsert_batch(
+        self, rows: list[ImportRow], threshold: dict, parquet_ids: set[str] | None,
+    ) -> tuple[list[str], list[str], list[str]]:
+        """Last bare metadata for ID-ene i batchen, aldri komplette FIT-serier."""
+        if not rows:
+            return [], [], []
+        ids = [row.activity_id for row in rows]
+        query = self.db.query(Activity).options(defer(Activity.detailed_metrics)).filter(
+            Activity.activity_id.in_(ids)
+        )
+        has_fit = set()
+        if parquet_ids is not None:
+            present = Activity.detailed_metrics["records"][0].as_string().is_not(None)
+            pairs = query.add_columns(present).all()
+            existing = {a.activity_id: a for a, _ in pairs}
+            has_fit = {a.activity_id for a, ok in pairs if ok and a.activity_id in parquet_ids}
+        else:
+            existing = {a.activity_id: a for a in query}
+        type_ids = dict(self.db.query(ActivityType.type_key, ActivityType.id).all())
+        inserted, updated, fit_candidates = [], [], []
+        for row in rows:
+            activity = existing.get(row.activity_id)
+            block = row.data.get("activityType") or {}
+            key = block.get("typeKey")
+            if key and key not in type_ids:
+                kind = ActivityType(type_key=key, parent_type_key=block.get("parentTypeKey", "unknown"))
+                self.db.add(kind)
+                self.db.flush()
+                type_ids[key] = kind.id
+            fields = row.fields(type_ids.get(key))
+            if activity is None:
+                activity = Activity(
+                    activity_id=row.activity_id,
+                    lactate_threshold_speed=threshold.get("speed_mps"),
+                    lactate_threshold_heart_rate=threshold.get("heart_rate_bpm"),
+                    **fields,
+                )
+                self.db.add(activity)
+                inserted.append(row.activity_id)
+                _link_recommendation_execution(self.db, activity)
+            else:
+                # En ny listelesing skal ikke fjerne eller erstatte mer detaljerte
+                # data med en verdi utledet bare fra distanse og tid.
+                if row.data.get("steps") is None and activity.total_steps is not None:
+                    fields.pop("total_steps")
+                if activity.weather_condition not in (None, "garmin_list"):
+                    fields.pop("weather_condition")
+                    fields.pop("temperature")
+                changed, _ = apply_activity_field_updates(activity, fields)
+                if changed:
+                    updated.append(row.activity_id)
+            if parquet_ids is not None and row.activity_id not in has_fit and not is_indoor_type_key(key):
+                fit_candidates.append(row.activity_id)
+        return inserted, updated, fit_candidates
+
+    def _commit_interval(
+        self, rows: list[ImportRow], summary: dict, threshold: dict,
+        start: date, end: date, sync_run_id: int | None, parquet_ids: set[str] | None,
+    ) -> list[str]:
+        """Bare siste batch bekrefter intervallet. Også en tom liste bekrefter datoene."""
+        candidates = []
+        for offset in range(0, max(1, len(rows)), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
+            batch = rows[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]
+            inserted, updated, missing = self._upsert_batch(batch, threshold, parquet_ids)
+            candidates.extend(missing)
+            added_count = summary["added_count"] + len(inserted)
+            updated_count = summary["updated_count"] + len(updated)
+            processed = summary["processed"] + len(batch)
+            unchanged = processed - added_count - updated_count
+            confirmed = offset + len(batch) == len(rows)
+            complete = confirmed and end.isoformat() == summary["requested_end"]
+            if confirmed:
+                record_coverage(self.db, start, end)
+                state = advance_activities_sync_state(self.db, end, commit=False)
+                state.meta = {
+                    **(state.meta or {}),
+                    "requested_start": summary["requested_start"],
+                    "requested_end": summary["requested_end"],
+                    "resume_from": None if complete else (end + timedelta(days=1)).isoformat(),
+                }
+            if sync_run_id is not None:
+                checkpoint = {
+                    "last_activity_id": batch[-1].activity_id if batch else None,
+                    "last_start_date": batch[-1].local_day.isoformat() if batch else None,
+                    "last_confirmed_date": end.isoformat() if confirmed else summary["last_confirmed_date"],
+                    "processed": processed,
+                    "complete": complete,
+                }
+                update_sync_run_checkpoint(
+                    self.db, sync_run_id, checkpoint, inserted=added_count,
+                    updated=updated_count, skipped=unchanged, commit=False,
+                )
+            self._commit_activity_batch()
+            summary["activity_ids"].extend(inserted)
+            summary["updated_activity_ids"].extend(updated)
+            summary.update(
+                processed=processed, total_fetched=added_count + updated_count,
+                added_count=added_count, inserted=added_count,
+                updated_count=updated_count, updated=updated_count,
+                skipped_count=unchanged, unchanged_count=unchanged,
+            )
+            if confirmed:
+                summary["periods_synced"] += 1
+                summary["last_confirmed_date"] = end.isoformat()
+        return candidates
+
+    async def _run_isolated_metric_batch(self, summary: dict, metrics_ids: list[str]) -> None:
+        """Ingen aktive ID-er kan fortsatt bety en ventende snapshot-retry."""
+        try:
+            metrics = (await run_metric_batch_async(self.db, metrics_ids))["summary"]
+            self.db.expire_all()
+            metrics.update(aggregate_confidence(metrics, confidence_payload(self.db)))
+        except Exception:
+            logger.exception("Metrikkberegning feilet etter lagring av aktivitetslisten")
+            self.db.rollback()
             try:
                 update_derived_metrics_state(
-                    self.db,
-                    skipped=[str(activity_id) for activity_id in metrics_ids],
-                    timed_out=[str(activity_id) for activity_id in metrics_ids],
+                    self.db, skipped=metrics_ids, snapshot_failed=True if not metrics_ids else None,
                 )
             except Exception:
-                logger.warning("Kunne ikke merke ufullstendige metrikker", exc_info=True)
-            summary["metrics_calculated"] = {
-                "total_activities": len(metrics_ids),
-                "skipped_activities": len(metrics_ids),
+                self.db.rollback()
+                logger.exception("Kunne ikke merke ventende metrikker")
+            metrics = {
+                "total_activities": len(metrics_ids), "skipped_activities": len(metrics_ids),
+                **aggregate_confidence("reduced"),
             }
-            summary["metrics_confidence"] = "reduced"
-            summary["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
-            summary["metrics_error"] = str(metrics_exc)
-            summary["status"] = "Fullført med ufullstendige metrikker"
-        else:
-            metrics_summary = batch["summary"]
-            summary["metrics_calculated"] = metrics_summary
-            summary["metrics_confidence"] = metrics_summary["metrics_confidence"]
-            summary["confidence_factor"] = metrics_summary["confidence_factor"]
-            logger.info(
-                "Metrics-beregning fullført for %s aktiviteter: TSS=%s, power=%s, "
-                "løpsøkonomi=%s, negative split=%s, decoupling=%s, HRV=%s, hoppet over=%s",
-                metrics_summary["total_activities"],
-                metrics_summary["tss"],
-                metrics_summary["power"],
-                metrics_summary["running_economy"],
-                metrics_summary["negative_split"],
-                metrics_summary["decoupling"],
-                metrics_summary["hrv_available"],
-                metrics_summary["skipped_activities"],
-            )
-            if metrics_summary["metrics_confidence"] == "reduced":
-                summary["status"] = "Fullført med ufullstendige metrikker"
-            else:
-                summary["status"] = "Fullført"
-        try:
-            self.db.expire_all()
-        except Exception:
-            pass
+            summary["metrics_error"] = "Kunne ikke fullføre avledede metrikker"
+        summary["metrics_calculated"] = metrics
+        summary.update(aggregate_confidence(summary, metrics))
 
     async def sync_activities(
         self,
@@ -686,441 +630,76 @@ class ActivitySyncService:
         ignore_sync_state: bool = False,
         skip_fit_download: bool = False,
         sync_run_id: Optional[int] = None,
+        fit_data_limit: int | None = None,
     ) -> dict:
-        """
-        Orkestrerer synkronisering av aktiviteter for en gitt tidsperiode og lagrer dem i databasen.
-
-        Med skip_fit_download=True hentes kun aktivitetslisten fra Garmin (metadata),
-        uten FIT-nedlasting eller metrics-beregning — raskere for historisk backfill.
-        """
-        summary = {"total_fetched": 0, "periods_synced": 0, "status": "Startet"}
-        base_sync_committed = False
-
+        """Importer bekreftede intervaller før separat FIT- og metrikkarbeid."""
+        summary = {
+            "requested_start": start_date.date().isoformat(), "requested_end": end_date.date().isoformat(),
+            "total_fetched": 0, "processed": 0, "periods_synced": 0, "last_confirmed_date": None,
+            "added_count": 0, "inserted": 0, "updated_count": 0, "updated": 0,
+            "skipped_count": 0, "unchanged_count": 0, "activity_ids": [], "updated_activity_ids": [],
+            "success": False, "error_category": None, "failed": 0,
+        }
+        seen, candidates = set(), []
+        threshold = None
+        parquet_ids = None
         try:
-            if not await self.garmin_client.initialize():
-                logger.error("Kunne ikke initialisere Garmin-klient.")
-                summary["status"] = "Feil: Kunne ikke autentisere mot Garmin"
-                return summary
-
-            # Inkrementell startdato basert på SyncState, med mulighet for å ignorere
-            effective_start = start_date
-            if not ignore_sync_state:
-                try:
-                    act_state = self.db.query(SyncState).filter_by(key="activities").first()
-                    if act_state and act_state.last_synced_date and not force_refresh_recent:
-                        effective_start = max(
-                            effective_start,
-                            datetime.combine(act_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc) + timedelta(days=1)
-                        )
-                except Exception as e:
-                    logger.debug(f"Kunne ikke lese SyncState for activities: {e}")
-
-            logger.info(f"Henter aktiviteter fra Garmin: {effective_start.date()} -> {end_date.date()}")
-            
-            activities_raw = await self.garmin_client.get_activities(effective_start, end_date)
-            
-            # Beregn grensen for "nylige" data (siste 2 dager)
-            recent_cutoff = datetime.now(timezone.utc) - timedelta(days=2)
-
-            # Inkluder alle aktiviteter, ikke bare de med GPS-data
-            # Dette sikrer at styrketrening, indoor cycling, svømming etc. også synkroniseres
-            activities_to_save = [
-                act for act in activities_raw
-                if act.get('activityId') is not None  # Bare sørg for at vi har en gyldig ID
-            ]
-
-            candidate_ids = [str(act.get('activityId')) for act in activities_to_save]
-            existing_ids = self.storage.get_existing_activity_ids(self.db, candidate_ids)
-
-            if not activities_to_save:
-                pending = [] if skip_fit_download else merge_pending_metric_ids(self.db, [])
-                if pending:
-                    logger.info(
-                        "Ingen nye aktiviteter hos Garmin. Prøver metrikker på nytt for %s tidligere hoppede.",
-                        len(pending),
-                    )
-                    self.db.commit()
-                    base_sync_committed = True
-                    self._run_isolated_metric_batch(summary, pending)
-                    return summary
-                summary["status"] = "Fant ingen nye aktiviteter med GPS-data hos Garmin."
-                logger.info(summary["status"])
-                return summary
-
-            logger.info(f"Fant {len(activities_to_save)} aktiviteter hos Garmin. Lagrer til database.")
-
-            lactate_threshold_speed = None
-            lactate_threshold_heart_rate = None
-            try:
-                threshold_info = await self.garmin_client.get_lactate_threshold_info()
-                if threshold_info:
-                    lactate_threshold_speed = threshold_info.get("speed_mps")
-                    lactate_threshold_heart_rate = threshold_info.get("heart_rate_bpm")
-                    self._record_lactate_threshold_history(threshold_info, sync_context="activity_sync")
-            except Exception as e:
-                logger.warning(f"Kunne ikke hente lactate threshold speed: {e}")
-            
-            activity_type_cache = {}
-            added_count = 0
-            updated_count = 0
-            skipped_count = 0  # unchanged — bakoverkompatibelt alias
-            unchanged_count = 0
-            pending_since_commit = 0
-            batch_latest_date = None
-            batch_last_activity_id: Optional[str] = None
-            inserted_activity_ids: List[str] = []
-            updated_activity_ids: List[str] = []
-            buffered_parquet_records: List[Dict[str, Any]] = []
-            refreshed_parquet_activity_ids: List[int] = []
-
-            def _persist_checkpoint() -> None:
-                nonlocal batch_latest_date, batch_last_activity_id
-                if batch_latest_date is None:
-                    return
-                try:
-                    advance_activities_sync_state(self.db, batch_latest_date)
-                    if sync_run_id is not None:
-                        update_sync_run_checkpoint(
-                            self.db,
-                            sync_run_id,
-                            {
-                                "last_activity_id": batch_last_activity_id,
-                                "last_start_date": batch_latest_date.isoformat(),
-                                "processed": added_count + updated_count + unchanged_count,
-                            },
-                            inserted=added_count,
-                            updated=updated_count,
-                            skipped=unchanged_count,
-                        )
-                except Exception as checkpoint_exc:
-                    logger.warning(
-                        "Kunne ikke lagre aktivitetssynk-checkpoint: %s",
-                        checkpoint_exc,
-                    )
-                batch_latest_date = None
-                batch_last_activity_id = None
-
-            for act_data in activities_to_save:
-                activity_id = str(act_data.get('activityId'))
-
-                if not activity_id:
-                    continue
-                    
-                activity_start_time = parse_activity_start_from_json(act_data)
-                is_recent = activity_start_time >= recent_cutoff
-                exists = activity_id in existing_ids
-                # Overskriv list-felter ved manuell periode-synk eller force-refresh av nylige
-                overwrite = bool(ignore_sync_state or (force_refresh_recent and is_recent))
-
-                existing_activity = None
-                if exists:
-                    existing_activity = self.db.query(Activity).filter_by(activity_id=activity_id).first()
-                    if existing_activity is None:
-                        exists = False
-
-                act_type_block = act_data.get("activityType") or {}
-                activity_type_key = act_type_block.get("typeKey")
-
-                # Hent FIT når ny, overwrite, eller eksisterende mangler detailed_metrics
-                needs_fit = (
-                    not skip_fit_download
-                    and not is_indoor_type_key(activity_type_key)
-                    and (
-                        not exists
-                        or overwrite
-                        or (existing_activity is not None and existing_activity.detailed_metrics is None)
-                    )
-                )
-
-                details_json = None
-                if needs_fit:
-                    fit_data = await self.garmin_client.get_activity_details(activity_id)
-                    if fit_data:
-                        details_json = self._parse_fit_data(fit_data)
-
-                        if details_json and 'records' in details_json:
-                            parquet_records = self.fit_sync._to_parquet_records(int(activity_id), details_json)
-
-                            if parquet_records:
-                                buffered_parquet_records.extend(parquet_records)
-                                if exists:
-                                    refreshed_parquet_activity_ids.append(int(activity_id))
-                            else:
-                                logger.warning(f"Ingen gyldige FIT-records funnet for aktivitet {activity_id}")
-                        else:
-                            logger.warning(f"Ingen FIT-records tilgjengelig for aktivitet {activity_id}")
-                    else:
-                        logger.warning(f"Ingen FIT-data tilgjengelig for aktivitet {activity_id}")
-                elif not skip_fit_download and is_indoor_type_key(activity_type_key):
-                    logger.debug(
-                        "Hopper over FIT-nedlasting for innendørs aktivitet %s (%s)",
-                        activity_id,
-                        activity_type_key,
-                    )
-
-                # Håndter ActivityType
-                activity_type_obj = None
-                if activity_type_key:
-                    if activity_type_key in activity_type_cache:
-                        activity_type_obj = activity_type_cache[activity_type_key]
-                    else:
-                        activity_type_obj = self.db.query(ActivityType).filter_by(type_key=activity_type_key).first()
-                        if not activity_type_obj:
-                            parent_type_key = act_type_block.get("parentTypeKey", "unknown")
-                            activity_type_obj = ActivityType(type_key=activity_type_key, parent_type_key=parent_type_key)
-                            self.db.add(activity_type_obj)
-                            self.db.flush()
-                        activity_type_cache[activity_type_key] = activity_type_obj
-
-                # Konverter pace/speed — Garmin averagePace er min/km, lagres som s/km
-                avg_pace = normalize_garmin_average_pace(act_data.get("averagePace"))
-                avg_speed = act_data.get("averageSpeed") or 0
-                if (not avg_speed or avg_speed <= 0) and avg_pace:
-                    avg_speed = 1000.0 / avg_pace
-                elif not avg_pace and avg_speed and avg_speed > 0:
-                    avg_pace = derive_average_pace_sec_per_km(average_speed=avg_speed)
-                elif not avg_pace:
-                    avg_pace = derive_average_pace_sec_per_km(
-                        distance_m=act_data.get("distance"),
-                        duration_s=act_data.get("duration"),
-                    )
-
-                start_time = parse_activity_start_from_json(act_data)
-                
-                # Hent elevation gain fra Garmin API (kan være i ulike felter)
-                elevation_gain = (
-                    act_data.get('elevationGain') or 
-                    act_data.get('totalElevationGain') or 
-                    act_data.get('elevationGainMeters') or
-                    None
-                )
-                elevation_loss = (
-                    act_data.get('elevationLoss') or 
-                    act_data.get('totalElevationLoss') or 
-                    act_data.get('elevationLossMeters') or
-                    None
-                )
-                
-                # Hvis elevation gain ikke er i aktivitetslisten, prøv å hente fra FIT-data
-                if elevation_gain is None and details_json:
-                    elevation_gain = details_json.get('total_ascent') or details_json.get('elevation_gain')
-                if elevation_loss is None and details_json:
-                    elevation_loss = details_json.get('total_descent') or details_json.get('elevation_loss')
-                
-                # Hvis elevation gain fortsatt mangler, prøv å hente fra activity-service
-                if elevation_gain is None and is_recent:
+            periods = self._periods(start_date, end_date, ignore_sync_state or force_refresh_recent)
+            initialize = getattr(self.garmin_client, "initialize_or_raise", self.garmin_client.initialize)
+            with measure_phase("garmin_api"):
+                if not await initialize():
+                    raise GarminReauthRequiredError("Innlogging hos Garmin mislyktes")
+            for left, right in periods:
+                with measure_phase("garmin_api"):
+                    rows = ordered_rows(await self.garmin_client.get_activities(left, right))
+                rows = [row for row in rows if row.activity_id not in seen]
+                seen.update(row.activity_id for row in rows)
+                if rows and threshold is None and not skip_fit_download:
+                    threshold = {}
                     try:
-                        epoc_data = await self.garmin_client.get_activity_epoc_data(activity_id)
-                        if isinstance(epoc_data, dict):
-                            ep_gain = self._extract_numeric_value(epoc_data.get("elevation_gain"))
-                            ep_loss = self._extract_numeric_value(epoc_data.get("elevation_loss"))
-                            if elevation_gain is None:
-                                elevation_gain = ep_gain
-                            if elevation_loss is None:
-                                elevation_loss = ep_loss
-                    except Exception as e:
-                        logger.debug(f"Kunne ikke hente elevation gain fra activity-service for {activity_id}: {e}")
-
-                list_fields = extract_activity_list_fields(act_data)
-                weather_fields = extract_garmin_weather_fields(act_data)
-                total_steps = list_fields["total_steps"]
-                if total_steps is None:
-                    total_steps = derive_total_steps(
-                        distance_m=act_data.get("distance"),
-                        average_speed_mps=avg_speed if avg_speed and avg_speed > 0 else None,
-                        average_running_cadence_spm=act_data.get("averageRunningCadenceInStepsPerMinute"),
-                    )
-                # Temperatur fra Garmin-listen lagres i Activity-kolonner (lag 2),
-                # ikke blandet inn i detailed_metrics (rå FIT-JSON).
-
-                field_payload: Dict[str, Any] = {
-                    "activity_name": act_data.get('activityName'),
-                    "start_time": start_time,
-                    "distance": act_data.get('distance'),
-                    "duration": act_data.get('duration'),
-                    "moving_duration": list_fields["moving_duration"],
-                    "elapsed_duration": list_fields["elapsed_duration"],
-                    "total_steps": total_steps,
-                    "min_elevation": list_fields["min_elevation"],
-                    "max_elevation": list_fields["max_elevation"],
-                    "calories": act_data.get('calories'),
-                    "vo2_max": act_data.get('vO2MaxValue'),
-                    "vo2_max_precise": extract_vo2_max_precise(act_data),
-                    "average_heart_rate": act_data.get('averageHR'),
-                    "max_heart_rate": act_data.get('maxHR'),
-                    "min_heart_rate": act_data.get('minHR'),
-                    "average_speed": avg_speed if avg_speed and avg_speed > 0 else None,
-                    "average_moving_speed": act_data.get('averageMovingSpeed'),
-                    "avg_grade_adjusted_speed": act_data.get('avgGradeAdjustedSpeed'),
-                    "average_pace": avg_pace,
-                    "activity_type_id": activity_type_obj.id if activity_type_obj else None,
-                    "average_running_cadence": act_data.get('averageRunningCadenceInStepsPerMinute'),
-                    "max_running_cadence": list_fields["max_running_cadence"],
-                    "total_training_effect": act_data.get('aerobicTrainingEffect') or act_data.get('trainingEffect'),
-                    "total_anaerobic_training_effect": act_data.get('anaerobicTrainingEffect'),
-                    "training_effect_label": act_data.get('trainingEffectLabel'),
-                    "aerobic_training_effect_message": act_data.get('aerobicTrainingEffectMessage'),
-                    "anaerobic_training_effect_message": act_data.get('anaerobicTrainingEffectMessage'),
-                    "epoc": act_data.get('activityTrainingLoad'),
-                    "lactate_threshold_heart_rate": lactate_threshold_heart_rate,
-                    "lactate_threshold_speed": lactate_threshold_speed,
-                    "total_ascent": elevation_gain,
-                    "total_descent": elevation_loss,
-                    "temperature": weather_fields.get("temperature"),
-                    "weather_condition": weather_fields.get("weather_condition"),
-                    "detailed_metrics": details_json,
-                }
-
-                if not exists:
-                    new_activity = Activity(activity_id=activity_id, **{
-                        k: v for k, v in field_payload.items() if k != "detailed_metrics" or v is not None
-                    })
-                    new_activity.detailed_metrics = details_json
-                    self.db.add(new_activity)
-                    added_count += 1
-                    inserted_activity_ids.append(activity_id)
-                    existing_ids.add(activity_id)
-                    _link_recommendation_execution(self.db, new_activity)
-                else:
-                    changed, changed_fields = apply_activity_field_updates(
-                        existing_activity,
-                        field_payload,
-                        overwrite=overwrite,
-                    )
-                    if changed:
-                        updated_count += 1
-                        updated_activity_ids.append(activity_id)
-                        logger.debug(
-                            "Oppdaterte aktivitet %s (%s): %s",
-                            activity_id,
-                            "overwrite" if overwrite else "richer",
-                            ", ".join(changed_fields[:12]),
-                        )
-                    else:
-                        unchanged_count += 1
-                        skipped_count += 1
-
-                act_date = activity_start_time.date()
-                if batch_latest_date is None or act_date > batch_latest_date:
-                    batch_latest_date = act_date
-                batch_last_activity_id = activity_id
-
-                pending_since_commit += 1
-                if pending_since_commit >= ACTIVITY_SYNC_COMMIT_BATCH_SIZE:
-                    self._commit_activity_batch(
-                        buffered_parquet_records=buffered_parquet_records,
-                        refreshed_parquet_activity_ids=refreshed_parquet_activity_ids,
-                    )
-                    _persist_checkpoint()
-                    pending_since_commit = 0
-
-            if pending_since_commit > 0 or buffered_parquet_records:
-                self._commit_activity_batch(
-                    buffered_parquet_records=buffered_parquet_records,
-                    refreshed_parquet_activity_ids=refreshed_parquet_activity_ids,
-                )
-                _persist_checkpoint()
-
-            # Fyll inn lactate threshold på eldre løpeaktiviteter som mangler verdi.
-            # Eksisterende historiske verdier skal bevares.
-            try:
-                await self._update_lactate_threshold_for_all_running_activities()
-            except Exception as e:
-                logger.warning(f"Feil ved oppdatering av lactate threshold for løpeaktiviteter: {e}")
-
-            # Endelig SyncState (dekker også tilfeller uten inserts/updates i siste batch)
-            try:
-                if added_count > 0 or updated_count > 0:
-                    last_date = end_date.date()
-                    try:
-                        latest = max(
-                            parse_activity_start_from_json(a).date()
-                            for a in activities_to_save
-                            if a.get('startTimeGMT') or a.get('startTimeInSeconds') or a.get('startTimeLocal')
-                        )
-                        last_date = latest
+                        parquet_ids = self.storage.existing_fit_ids()
                     except Exception:
-                        pass
-                    advance_activities_sync_state(self.db, last_date)
-                    if sync_run_id is not None:
-                        update_sync_run_checkpoint(
-                            self.db,
-                            sync_run_id,
-                            {
-                                "last_activity_id": (
-                                    inserted_activity_ids[-1]
-                                    if inserted_activity_ids
-                                    else (
-                                        updated_activity_ids[-1]
-                                        if updated_activity_ids
-                                        else None
-                                    )
-                                ),
-                                "last_start_date": last_date.isoformat(),
-                                "processed": added_count + updated_count + unchanged_count,
-                                "complete": True,
-                            },
-                            inserted=added_count,
-                            updated=updated_count,
-                            skipped=unchanged_count,
-                        )
-            except Exception as e:
-                logger.warning(f"Kunne ikke oppdatere SyncState for activities: {e}")
-            
-            summary["total_fetched"] = added_count + updated_count
-            summary["added_count"] = added_count
-            summary["inserted"] = added_count
-            summary["updated_count"] = updated_count
-            summary["updated"] = updated_count
-            summary["skipped_count"] = skipped_count
-            summary["unchanged_count"] = unchanged_count
-            summary["activity_ids"] = inserted_activity_ids
-            summary["updated_activity_ids"] = updated_activity_ids
-            logger.info(
-                "Aktivitetssynk: inserted=%s updated=%s unchanged=%s",
-                added_count,
-                updated_count,
-                unchanged_count,
+                        logger.warning("Kunne ikke lese FIT-indeks; beholder aktivitetslisten", exc_info=True)
+                        summary["fit_data_result"] = {"status": "Feil", "failed_count": 1}
+                    try:
+                        threshold = await self.garmin_client.get_lactate_threshold_info() or {}
+                        if threshold:
+                            self._record_lactate_threshold_history(threshold, sync_context="activity_sync")
+                    except Exception:
+                        self.db.rollback()
+                        logger.warning("Kunne ikke hente terskeldata", exc_info=True)
+                with measure_phase("database"):
+                    candidates.extend(self._commit_interval(
+                        rows, summary, threshold or {}, left.date(), right.date(), sync_run_id,
+                        parquet_ids=parquet_ids,
+                    ))
+        except Exception as exc:
+            self.db.rollback()
+            category, _, _ = classify_activity_error(exc)
+            partial = summary["periods_synced"] or summary["processed"]
+            summary.update(
+                sync_status=ActivitySyncStatus.PARTIAL_SUCCESS.value if partial else category.value,
+                error_category=category.value, failed=1, status="Feil: Ubekreftet aktivitetsintervall",
             )
-            # Grunnsynken (aktivitetsrader) er committet i batchene over.
-            # Metrikk-feil skal ikke rulle den tilbake.
-            self.db.commit()
-            base_sync_committed = True
-
-            # Nye/oppdaterte pluss aktiviteter som timet ut i en tidligere kjøring.
-            fresh_ids = list(dict.fromkeys(inserted_activity_ids + updated_activity_ids))
-            if skip_fit_download:
-                summary["metrics_calculated"] = {"skipped": True, "total_activities": len(fresh_ids)}
-                summary["metrics_confidence"] = "normal"
-                summary["confidence_factor"] = 1.0
-                summary["status"] = "Fullført"
-            else:
-                metrics_ids = merge_pending_metric_ids(self.db, fresh_ids)
-                self._run_isolated_metric_batch(summary, metrics_ids)
-            logger.info(
-                "Synkronisering fra Garmin fullført (%s). La til %s nye aktiviteter i databasen.",
-                summary["status"],
-                added_count,
+            logger.error("Aktivitetsimport stoppet: %s (%s)", category.value, type(exc).__name__)
+            if not partial:
+                return summary
+        else:
+            summary.update(
+                sync_status=(ActivitySyncStatus.SUCCESS if seen else ActivitySyncStatus.SUCCESS_EMPTY).value,
+                status="Fullført" if seen else "Ingen aktiviteter i perioden", success=True,
             )
 
-        except Exception as e:
-            logger.critical(f"En alvorlig feil oppstod under Garmin-synkronisering: {e}", exc_info=True)
-            if base_sync_committed:
-                logger.error(
-                    "Grunnsynken er committet. Ruller ikke tilbake aktiviteter etter feil i etterarbeid: %s",
-                    e,
-                )
-                try:
-                    self.db.rollback()
-                except Exception:
-                    pass
-                summary["status"] = "Fullført med ufullstendige metrikker"
-                summary["metrics_confidence"] = "reduced"
-                summary["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
-                summary["metrics_error"] = str(e)
-            else:
-                self.db.rollback()
-                summary["status"] = f"Feil: {e}"
-        
-        return summary 
-
+        fresh = summary["activity_ids"] + summary["updated_activity_ids"]
+        if skip_fit_download:
+            summary["metrics_calculated"] = {"skipped": True, "total_activities": len(fresh)}
+            summary.update(aggregate_confidence(confidence_payload(self.db)))
+            return summary
+        if summary["success"] and candidates:
+            fit_result = await self._sync_missing_fit(candidates[:fit_data_limit])
+            summary["fit_data_result"] = fit_result
+            fresh.extend(fit_result["activity_ids"])
+        await self._run_isolated_metric_batch(summary, merge_pending_metric_ids(self.db, fresh))
+        if summary["success"] and summary.get("metrics_confidence") == "reduced":
+            summary["status"] = "Fullført med ufullstendige metrikker"
+        return summary

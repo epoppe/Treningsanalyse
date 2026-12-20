@@ -22,6 +22,9 @@ RICH_GARMIN_FIELDS = (
     "aerobic_training_effect_message",
     "anaerobic_training_effect_message",
     "epoc",
+    "garmin_training_load",
+    "original_tss",
+    "intensity_factor",
     "temperature",
     "weather_condition",
     "humidity",
@@ -48,6 +51,7 @@ RICH_GARMIN_FIELDS = (
     "duration",
     "activity_type_id",
     "start_time",
+    "local_start_date",
 )
 
 # Ved overwrite (force refresh) — ikke nullstill beregnede metrikker

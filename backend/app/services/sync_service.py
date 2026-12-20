@@ -142,6 +142,7 @@ class SyncService:
         ignore_sync_state: bool = False,
         skip_fit_download: bool = False,
         sync_run_id: Optional[int] = None,
+        fit_data_limit: Optional[int] = None,
     ) -> dict:
         return await self.activity_sync.sync_activities(
             start_date,
@@ -150,6 +151,7 @@ class SyncService:
             ignore_sync_state=ignore_sync_state,
             skip_fit_download=skip_fit_download,
             sync_run_id=sync_run_id,
+            fit_data_limit=fit_data_limit,
         )
 
     def _normalize_hrv_data(self, hrv_data: dict, calendar_date: str) -> Optional[dict]:
