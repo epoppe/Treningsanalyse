@@ -226,6 +226,38 @@ def grade_segment_adjustment(segment: dict[str, Any], speed_model: dict[str, Any
     }
 
 
+def _loaded_in_window(loaded: dict[str, Any], start: date, end: date) -> dict[str, Any]:
+    """Behold bare aktiviteter og segmenter innenfor det oppgitte modellvinduet."""
+    local_days = {
+        activity_id: local_day
+        for activity_id, local_day in loaded["local_day_by_activity"].items()
+        if start <= local_day <= end
+    }
+    allowed = set(local_days)
+
+    def keep(ids):
+        return {item for item in (ids or set()) if item in allowed}
+
+    return {
+        **loaded,
+        "local_day_by_activity": local_days,
+        "segments": [row for row in loaded["segments"] if str(row.activity_id) in allowed],
+        "current_ids": keep(loaded.get("current_ids")),
+        "stale_ids": keep(loaded.get("stale_ids")),
+        "missing_ids": keep(loaded.get("missing_ids")),
+        "relevant_count": len(allowed),
+        "activity_temperature_by_id": {
+            key: value for key, value in loaded.get("activity_temperature_by_id", {}).items() if key in allowed
+        },
+        "weather_condition_by_id": {
+            key: value for key, value in loaded.get("weather_condition_by_id", {}).items() if key in allowed
+        },
+        "weather_source_by_id": {
+            key: value for key, value in loaded.get("weather_source_by_id", {}).items() if key in allowed
+        },
+    }
+
+
 def history_segments(loaded: dict[str, Any], start: date, end: date) -> list[dict[str, Any]]:
     """Segmenter som inngår i den historiske pulsgrafen, med ±1,0 % stigningsgrense."""
     rows = []
@@ -663,8 +695,9 @@ def apply_combined_adjustment(
         day,
         ADJUSTMENT_MODEL_MONTHS,
     )
-    grade_model = grade_hr_model_from_loaded(model_loaded, day, ADJUSTMENT_MODEL_MONTHS)
-    grade_qualified = qualify_segments(model_loaded)
+    model_grade_loaded = _loaded_in_window(model_loaded, bounds["start"], bounds["end"])
+    grade_model = grade_hr_model_from_loaded(model_grade_loaded, day, ADJUSTMENT_MODEL_MONTHS)
+    grade_qualified = qualify_segments(model_grade_loaded)
     temperature_by_speed = {item["target_speed_kmh"]: item for item in temperature_model["speeds"]}
     grade_by_speed = {item["target_speed_kmh"]: item for item in grade_model["speeds"]}
 
