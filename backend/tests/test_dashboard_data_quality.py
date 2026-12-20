@@ -153,3 +153,16 @@ class DashboardDataQualityTests(unittest.TestCase):
         self.assertEqual(overview["derived"], {
             "status": "incomplete", "skipped_count": 2, "timed_out_count": 1, "snapshot_incomplete": True,
         })
+        self.assertEqual(overview["retry"]["pending"], 2)
+
+    def test_retry_queue_hides_raw_errors_and_separates_manual_retry(self):
+        self.db.add(SyncState(key="activity_derived_metrics", meta={"retry_by_activity_id": {
+            "1": {"next_retry_at": "2026-08-28T18:15:00+00:00", "last_error": "privat"},
+            "2": {"quarantined": True, "last_error": "privat"},
+        }}))
+        self.db.commit()
+        result = dashboard_data_quality(self.db, self.day)
+        self.assertEqual(result["retry"], {
+            "pending": 1, "quarantined": 1, "next_retry_at": "2026-08-28T18:15:00+00:00",
+        })
+        self.assertNotIn("privat", str(result))

@@ -14,7 +14,7 @@ from ..database.models import (
 from ..utils.activity_filters import is_indoor_type_key
 from .activity_coverage import covered_dates
 from .freshness_policy import FreshnessPolicy
-from .sync_modules.metric_isolation import derived_metrics_freshness
+from .sync_modules.metric_isolation import STATE_KEY, derived_metrics_freshness
 
 WINDOWS = (7, 28, 90)
 ACTIVITY_JOBS = ("activities_sync", "full_sync", "new_activities_sync")
@@ -95,6 +95,20 @@ def _fit_ids(activities: list) -> set[str] | None:
         return {str(key) for key in table["activity_id"].unique().to_pylist()}
     except (OSError, ValueError, TypeError):
         return None  # Lesefeil er ikke det samme som manglende FIT.
+
+
+def _retry_status(db: Session) -> dict:
+    """Alle ventende forsøk, også historiske feil uten betydning for dagens råd."""
+    meta = db.query(SyncState.meta).filter(SyncState.key == STATE_KEY).scalar() or {}
+    retries = meta.get("retry_by_activity_id") or {}
+    ids = set(meta.get("skipped_activity_ids") or []) | retries.keys()
+    pending = [retries.get(key, {}) for key in ids if not retries.get(key, {}).get("quarantined")]
+    next_attempt = min((r["next_retry_at"] for r in pending if r.get("next_retry_at")), default=None)
+    return {
+        "pending": len(pending),
+        "quarantined": len(ids) - len(pending),
+        "next_retry_at": next_attempt,
+    }
 
 
 def _calculations(db: Session, day: date) -> list[dict]:
@@ -203,6 +217,7 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
         "sources": sources,
         "calculations": _calculations(db, date.today()),
         "latest_sync": _latest_activity_sync(db),
+        "retry": _retry_status(db),
         "derived": {
             "status": derived["status"],
             "skipped_count": len(derived["skipped_activity_ids"]),

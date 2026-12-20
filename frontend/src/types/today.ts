@@ -47,6 +47,12 @@ export interface DecisionExplanation {
     limitations: string[];
     confidence_reduced: boolean;
     adjustment: string;
+    since_yesterday: {
+      previous_workout: string;
+      previous_status: DecisionStatus | null;
+      changed: boolean;
+      changes: string[];
+    } | null;
   };
   decision?: string;
   decision_status?: DecisionStatus;
@@ -63,6 +69,15 @@ export interface DecisionExplanation {
   note?: string;
 }
 
+export interface QualitySource {
+  key: string;
+  label: string;
+  origin: "measured" | "imported" | "calculated" | "estimated";
+  status: string;
+  age_days?: number | null;
+  last_success_at: string | null;
+}
+
 export interface DataQualityOverview {
   start: string;
   end: string;
@@ -74,10 +89,13 @@ export interface DataQualityOverview {
     confirmed_empty_days: number;
     unverified_dates: string[];
     with_hr: number;
-    with_details: number;
     with_load: number;
   };
-  health: Array<{ key: string; label: string; days: number; latest: string | null }>;
+  sources: Array<QualitySource & {
+    coverage: Record<7 | 28 | 90, { present: number | null; expected: number }>;
+  }>;
+  calculations: QualitySource[];
+  retry: { pending: number; quarantined: number; next_retry_at: string | null };
   latest_sync: {
     job_type: string;
     status: string;
