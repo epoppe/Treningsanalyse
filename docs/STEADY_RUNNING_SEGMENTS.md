@@ -26,6 +26,14 @@ python scripts/validate_steady_running_segments.py --days 180
 
 Scriptet bruker `load_fit_series(..., allow_raw_materialize=False)`. Det gjør ingen Garmin-kall, ingen materialisering, ingen databaseoppdatering og ingen endring av Parquet. Bare `--output-json` og `--output-csv` skriver filer. Rapportene skal ikke committes.
 
+`--reference-time` setter vinduet for `--days`, slik at en kontroll kan gjentas uavhengig av dagens dato.
+
+Rapporten skiller legitimt manglende FIT-data fra tekniske feil. Aktivitetsstatus er `SUCCESS`, `NO_FIT_DATA`, `PARQUET_NOT_FOUND`, `PARQUET_READ_ERROR`, `INVALID_SCHEMA`, `INVALID_ACTIVITY_ID`, `INVALID_TIMESERIES` eller `ANALYSIS_ERROR`. `validation_status` er `SUCCESS`, `PARTIAL_SUCCESS`, `FAILED` eller `NO_DATA`. Manglende eller uleselig Parquet er en feil i datakilden, ikke en aktivitet uten FIT-data.
+
+`examined_activities` skal være summen av `successfully_analyzed_activities`, `missing_fit_activities` og `failed_activities`. Vellykket analyserte aktiviteter skal være summen av aktiviteter med og uten godkjente segmenter. Godkjent segmenttid kan høyst overstige analyserbar tid med 0,01 sekund avrunding. Dekningsgrader klippes ikke til 0 eller 1. Avvik står i `consistency_errors`.
+
+Rapportstier avvises før skriving dersom de peker på databasen, SQLite WAL/SHM, `activity_details.parquet` eller samme fil som den andre rapporten. Sammenligningen bruker absolutte stier, symbolske lenker, hardlenker og plattformens regler for store og små bokstaver. Rapportfiler skrives atomisk.
+
 ## Enheter
 
 - Hastighet: m/s. `mean_speed_kmh` og `pace_seconds_per_km` bruker eksisterende konvertering.

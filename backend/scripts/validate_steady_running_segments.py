@@ -9,12 +9,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 from sqlalchemy import create_engine
@@ -43,6 +45,25 @@ SPEED_BUCKETS = (
     ("16_plus", 16.0, None),
 )
 
+REQUIRED_PARQUET_COLUMNS = (
+    "activity_id",
+    "timestamp",
+    "speed",
+    "heart_rate",
+    "distance",
+    "altitude",
+)
+ACTIVITY_STATUSES = (
+    "SUCCESS",
+    "NO_FIT_DATA",
+    "PARQUET_NOT_FOUND",
+    "PARQUET_READ_ERROR",
+    "INVALID_SCHEMA",
+    "INVALID_ACTIVITY_ID",
+    "INVALID_TIMESERIES",
+    "ANALYSIS_ERROR",
+)
+TIME_TOLERANCE_SECONDS = 0.01
 LONG_RUN_SECONDS = 30 * 60
 LOW_COVERAGE_SHARE = 0.25
 GPS_SPIKE_FLAG = 5
@@ -55,27 +76,63 @@ class ReadOnlyFitStorage:
 
     def __init__(self, data_dir: Path):
         self.activity_details_file = Path(data_dir) / "activity_details.parquet"
+        self.source_status = "SUCCESS"
+        self.source_error: Optional[str] = None
+        self._open_source()
+
+    def _open_source(self) -> None:
+        path = self.activity_details_file
+        if not path.exists():
+            self.source_status = "PARQUET_NOT_FOUND"
+            self.source_error = f"Fant ikke Parquet-filen {path}"
+            return
+        try:
+            import pyarrow.parquet as pq
+
+            schema = pq.read_schema(path)
+            columns = set(schema.names)
+            missing = [name for name in REQUIRED_PARQUET_COLUMNS if name not in columns]
+            if missing:
+                self.source_status = "INVALID_SCHEMA"
+                self.source_error = "Parquet mangler obligatoriske kolonner: " + ", ".join(missing)
+        except Exception as exc:
+            self.source_status = "PARQUET_READ_ERROR"
+            self.source_error = f"Kunne ikke lese Parquet-filen: {exc}"
 
     def get_activity_details(self, activity_id: int) -> Optional[pd.DataFrame]:
-        if not self.activity_details_file.exists():
+        frame, status, _message = self.read_activity_details(activity_id)
+        if status != "SUCCESS":
             return None
+        return frame
+
+    def read_activity_details(self, activity_id: Any) -> Tuple[Optional[pd.DataFrame], str, Optional[str]]:
+        if self.source_status != "SUCCESS":
+            return None, self.source_status, self.source_error
+        try:
+            numeric_id = int(activity_id)
+        except (TypeError, ValueError):
+            return None, "INVALID_ACTIVITY_ID", "activity_id er ikke numerisk"
         try:
             import pyarrow.parquet as pq
 
             table = pq.read_table(
                 self.activity_details_file,
-                filters=[("activity_id", "==", int(activity_id))],
+                filters=[("activity_id", "==", numeric_id)],
             )
-            if table.num_rows == 0:
-                return None
-            frame = table.to_pandas()
-            if "timestamp" not in frame.columns and frame.index.name == "timestamp":
-                frame = frame.reset_index()
-            if "timestamp" in frame.columns:
-                frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True).dt.tz_convert(None)
-            return frame.reset_index(drop=True)
-        except Exception:
-            return None
+        except Exception as exc:
+            return None, "PARQUET_READ_ERROR", f"Kunne ikke lese aktivitet {numeric_id}: {exc}"
+        if table.num_rows == 0:
+            return None, "NO_FIT_DATA", None
+        frame = table.to_pandas()
+        if "timestamp" not in frame.columns and frame.index.name == "timestamp":
+            frame = frame.reset_index()
+        if "timestamp" not in frame.columns:
+            return None, "INVALID_TIMESERIES", "FIT-serien mangler timestamp"
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True)
+        if frame["timestamp"].notna().sum() == 0:
+            return None, "INVALID_TIMESERIES", "FIT-serien har ingen gyldige tidsstempler"
+        frame["timestamp"] = frame["timestamp"].dt.tz_convert(None)
+        return frame.reset_index(drop=True), "SUCCESS", None
 
 
 def _readonly_session(database_path: Path):
@@ -118,7 +175,6 @@ def _quality_notes(activity_id: str, duration: float, result: Dict[str, Any]) ->
     diagnostics = result["diagnostics"]
     notes: List[Dict[str, Any]] = []
     approved = diagnostics.get("approved_segments", 0)
-    unknown = diagnostics.get("grade_unknown_segments", 0)
     post = float(diagnostics.get("post_warmup_duration_seconds") or 0.0)
     approved_duration = float(diagnostics.get("approved_duration_seconds") or 0.0)
     coverage = None if post <= 0 else approved_duration / post
@@ -180,13 +236,7 @@ def _quality_notes(activity_id: str, duration: float, result: Dict[str, Any]) ->
                 "detail": "Puls- eller hastighetsgrunnlaget er mangelfullt.",
             }
         )
-    if (
-        approved == 0
-        and not missing_altitude
-        and not missing_hr
-        and not missing_speed
-        and variation > 0
-    ):
+    if approved == 0 and not missing_altitude and not missing_hr and not missing_speed and variation > 0:
         notes.append(
             {
                 "activity_id": activity_id,
@@ -198,6 +248,72 @@ def _quality_notes(activity_id: str, duration: float, result: Dict[str, Any]) ->
     return notes
 
 
+def _reference_time(reference_time: Optional[datetime]) -> datetime:
+    if reference_time is None:
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+    if reference_time.tzinfo is not None:
+        return reference_time.astimezone(timezone.utc).replace(tzinfo=None)
+    return reference_time
+
+
+def check_report_consistency(report: Dict[str, Any]) -> List[str]:
+    errors: List[str] = []
+    examined = int(report.get("examined_activities") or 0)
+    analyzed = int(report.get("successfully_analyzed_activities") or 0)
+    missing = int(report.get("missing_fit_activities") or 0)
+    failed = int(report.get("failed_activities") or 0)
+    if examined != analyzed + missing + failed:
+        errors.append(
+            "examined_activities stemmer ikke med successfully_analyzed_activities + "
+            "missing_fit_activities + failed_activities"
+        )
+    with_segments = int(report.get("activities_with_approved_segments") or 0)
+    without_segments = int(report.get("activities_without_approved_segments") or 0)
+    if analyzed != with_segments + without_segments:
+        errors.append(
+            "successfully_analyzed_activities stemmer ikke med aktiviteter med og uten godkjente segmenter"
+        )
+
+    approved = float(report.get("approved_segment_seconds") or 0.0)
+    analyzable = 0.0
+    for row in report.get("activities") or []:
+        if row.get("status") == "SUCCESS":
+            analyzable += float(row.get("analyzable_duration_seconds") or 0.0)
+    if approved > analyzable + TIME_TOLERANCE_SECONDS:
+        errors.append(
+            f"approved_segment_seconds {approved} overstiger analyserbar tid {analyzable}"
+        )
+
+    for key in ("share_of_activity", "share_after_warmup", "share_of_analyzable"):
+        value = report.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, (int, float)) or value < 0 or value > 1:
+            errors.append(f"{key} er utenfor 0–1: {value}")
+    for row in report.get("activities") or []:
+        for key in ("share_of_activity", "share_after_warmup", "share_of_analyzable"):
+            if key not in row:
+                continue
+            value = row.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, (int, float)) or value < 0 or value > 1:
+                errors.append(f"aktivitet {row.get('activity_id')} har {key} utenfor 0–1: {value}")
+    return errors
+
+
+def _validation_status(examined: int, analyzed: int, missing: int, failed: int, source_status: str) -> str:
+    if source_status != "SUCCESS":
+        return "FAILED"
+    if examined == 0:
+        return "NO_DATA"
+    if failed == 0:
+        return "SUCCESS"
+    if analyzed == 0 and missing == 0:
+        return "FAILED"
+    return "PARTIAL_SUCCESS"
+
+
 def build_report(
     *,
     database_path: Path,
@@ -205,13 +321,14 @@ def build_report(
     days: int,
     limit: int,
     activity_id: Optional[str],
+    reference_time: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     started = time.perf_counter()
-    session, engine = _readonly_session(database_path)
     storage = ReadOnlyFitStorage(data_dir)
     activities_out: List[Dict[str, Any]] = []
     quality: List[Dict[str, Any]] = []
     rejections: Dict[str, int] = {}
+    error_counts = {status: 0 for status in ACTIVITY_STATUSES if status != "SUCCESS"}
     buckets = {
         name: {"segments": 0, "activities": set(), "approved_seconds": 0.0}
         for name, _low, _high in SPEED_BUCKETS
@@ -220,8 +337,9 @@ def build_report(
     speeds: List[float] = []
     heart_rates: List[float] = []
     examined = 0
-    with_fit = 0
-    without_fit = 0
+    analyzed = 0
+    missing_fit = 0
+    failed = 0
     with_segments = 0
     without_segments = 0
     total_segments = 0
@@ -231,18 +349,33 @@ def build_report(
     approved_distance = 0.0
     post_warmup_seconds = 0.0
     analyzable_seconds = 0.0
-    errors = 0
+    source_status = storage.source_status
+    source_error = storage.source_error
 
+    session = None
+    engine = None
     try:
+        session, engine = _readonly_session(database_path)
         query = session.query(Activity).options(joinedload(Activity.activity_type))
         query = apply_running_activity_filter(query, include_treadmill=False)
         if activity_id:
             query = query.filter(Activity.activity_id == str(activity_id))
         else:
-            cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+            cutoff = _reference_time(reference_time) - timedelta(days=days)
             query = query.filter(Activity.start_time >= cutoff)
         rows = query.order_by(Activity.start_time.desc()).limit(limit).all()
+    except Exception as exc:
+        source_status = "DATABASE_READ_ERROR" if source_status == "SUCCESS" else source_status
+        source_error = f"Kunne ikke lese databasen: {exc}"
+        rows = []
+        if session is not None:
+            session.close()
+        if engine is not None:
+            engine.dispose()
+        session = None
+        engine = None
 
+    try:
         for activity in rows:
             examined += 1
             activity_started = time.perf_counter()
@@ -252,46 +385,57 @@ def build_report(
                 "start_time": activity.start_time.isoformat() if activity.start_time else None,
                 "activity_type_key": type_key,
                 "has_fit_series": False,
+                "status": None,
                 "error": None,
             }
             try:
-                try:
-                    numeric_id = int(activity.activity_id)
-                except (TypeError, ValueError):
-                    without_fit += 1
-                    row["error"] = "activity_id er ikke numerisk og kan ikke slås opp i FIT-serien"
+                frame, status, message = storage.read_activity_details(activity.activity_id)
+                if status != "SUCCESS" or frame is None:
+                    row["status"] = status
+                    row["error"] = message
+                    error_counts[status] = error_counts.get(status, 0) + 1
+                    if status == "NO_FIT_DATA":
+                        missing_fit += 1
+                    else:
+                        failed += 1
                     row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
                     activities_out.append(row)
                     continue
-                frame = load_fit_series(
-                    numeric_id,
+
+                loaded = load_fit_series(
+                    int(activity.activity_id),
                     storage,
                     activity=None,
                     allow_raw_materialize=False,
                 )
-                if frame is None or frame.empty:
-                    without_fit += 1
+                if loaded is None or loaded.empty:
+                    row["status"] = "INVALID_TIMESERIES"
+                    row["error"] = "FIT-serien kunne ikke lastes som tidsserie"
+                    error_counts["INVALID_TIMESERIES"] += 1
+                    failed += 1
                     row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
                     activities_out.append(row)
                     continue
-                with_fit += 1
+
                 row["has_fit_series"] = True
                 result = identify_steady_running_segments(
                     activity.activity_id,
-                    frame,
+                    loaded,
                     activity_type_key=type_key or "running",
                 )
                 diagnostics = result["diagnostics"]
                 segments = result["segments"]
                 unknown = result["grade_unknown_segments"]
                 duration = float(diagnostics.get("activity_duration_seconds") or 0.0)
+                analyzable = float(diagnostics.get("analyzable_duration_seconds") or 0.0)
                 analyzed_seconds += duration
                 post_warmup_seconds += float(diagnostics.get("post_warmup_duration_seconds") or 0.0)
-                analyzable_seconds += float(diagnostics.get("analyzable_duration_seconds") or 0.0)
+                analyzable_seconds += analyzable
                 approved_seconds += float(diagnostics.get("approved_duration_seconds") or 0.0)
                 approved_distance += float(diagnostics.get("approved_distance_m") or 0.0)
                 total_segments += len(segments)
                 unknown_segments += len(unknown)
+                analyzed += 1
                 if segments:
                     with_segments += 1
                 else:
@@ -312,7 +456,9 @@ def build_report(
                 quality.extend(_quality_notes(str(activity.activity_id), duration, result))
                 row.update(
                     {
+                        "status": "SUCCESS",
                         "activity_duration_seconds": duration,
+                        "analyzable_duration_seconds": analyzable,
                         "approved_segments": len(segments),
                         "grade_unknown_segments": len(unknown),
                         "approved_duration_seconds": diagnostics.get("approved_duration_seconds"),
@@ -327,19 +473,23 @@ def build_report(
                         ),
                         "share_of_analyzable": _share(
                             float(diagnostics.get("approved_duration_seconds") or 0.0),
-                            float(diagnostics.get("analyzable_duration_seconds") or 0.0),
+                            analyzable,
                         ),
                         "rejections": diagnostics.get("rejections"),
                     }
                 )
-            except Exception as exc:  # Én aktivitet skal ikke stoppe valideringen.
-                errors += 1
+            except Exception as exc:
+                failed += 1
+                error_counts["ANALYSIS_ERROR"] = error_counts.get("ANALYSIS_ERROR", 0) + 1
+                row["status"] = "ANALYSIS_ERROR"
                 row["error"] = str(exc)
             row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
             activities_out.append(row)
     finally:
-        session.close()
-        engine.dispose()
+        if session is not None:
+            session.close()
+        if engine is not None:
+            engine.dispose()
 
     bucket_report = {
         name: {
@@ -349,19 +499,26 @@ def build_report(
         }
         for name, payload in buckets.items()
     }
-    elapsed = time.perf_counter() - started
-    return {
+    report = {
         "algorithm_version": ALGORITHM_VERSION,
         "read_only": True,
         "days": days,
         "limit": limit,
         "activity_id": activity_id,
+        "reference_time": _reference_time(reference_time).isoformat(),
+        "validation_status": _validation_status(examined, analyzed, missing_fit, failed, source_status),
+        "data_source_status": source_status,
+        "data_source_error": source_error,
         "examined_activities": examined,
-        "activities_with_fit": with_fit,
-        "activities_without_fit": without_fit,
+        "successfully_analyzed_activities": analyzed,
+        "missing_fit_activities": missing_fit,
+        "failed_activities": failed,
+        "error_counts_by_type": error_counts,
+        "activities_with_fit": analyzed,
+        "activities_without_fit": missing_fit,
         "activities_with_approved_segments": with_segments,
         "activities_without_approved_segments": without_segments,
-        "activity_errors": errors,
+        "activity_errors": failed,
         "total_segments": total_segments,
         "grade_unknown_segments": unknown_segments,
         "analyzed_running_seconds": round(analyzed_seconds, 3),
@@ -384,15 +541,25 @@ def build_report(
         },
         "speed_buckets_kmh": bucket_report,
         "quality_notes": quality,
-        "elapsed_seconds": round(elapsed, 4),
+        "elapsed_seconds": round(time.perf_counter() - started, 4),
         "activities": activities_out,
+        "time_tolerance_seconds": TIME_TOLERANCE_SECONDS,
     }
+    report["consistency_errors"] = check_report_consistency(report)
+    if report["consistency_errors"] and report["validation_status"] == "SUCCESS":
+        report["validation_status"] = "PARTIAL_SUCCESS"
+    return report
 
 
 def _print_report(report: Dict[str, Any]) -> None:
     print("=== Validering av stabile løpssegmenter ===")
     print(f"Algoritme: {report['algorithm_version']}")
+    print(f"Valideringsstatus: {report['validation_status']}")
+    print(f"Datakilde: {report['data_source_status']}")
     print(f"Undersøkte aktiviteter: {report['examined_activities']}")
+    print(f"Vellykket analysert: {report['successfully_analyzed_activities']}")
+    print(f"Mangler FIT-data: {report['missing_fit_activities']}")
+    print(f"Feilede aktiviteter: {report['failed_activities']}")
     print(f"Med FIT-data: {report['activities_with_fit']}")
     print(f"Uten FIT-data: {report['activities_without_fit']}")
     print(f"Aktiviteter med feil: {report['activity_errors']}")
@@ -406,6 +573,10 @@ def _print_report(report: Dict[str, Any]) -> None:
     print(f"Andel av aktiviteten: {report['share_of_activity']}")
     print(f"Andel etter oppvarming: {report['share_after_warmup']}")
     print(f"Andel av analyserbar tid: {report['share_of_analyzable']}")
+    if report["consistency_errors"]:
+        print("Konsistensavvik:")
+        for item in report["consistency_errors"]:
+            print(f"  {item}")
     print(f"Beregningstid (s): {report['elapsed_seconds']}")
     print("Hastighetsintervaller:")
     for name, payload in report["speed_buckets_kmh"].items():
@@ -413,6 +584,94 @@ def _print_report(report: Dict[str, Any]) -> None:
             f"  {name}: segmenter={payload['segments']} "
             f"aktiviteter={payload['activities']} tid={payload['approved_seconds']}"
         )
+
+
+def _resolved(path: Path) -> Path:
+    return path.expanduser().resolve()
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    left_resolved = _resolved(left)
+    right_resolved = _resolved(right)
+    if os.path.normcase(str(left_resolved)) == os.path.normcase(str(right_resolved)):
+        return True
+    try:
+        if left_resolved.exists() and right_resolved.exists() and os.path.samefile(left_resolved, right_resolved):
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def protected_source_paths(database_path: Path, data_dir: Path) -> List[Path]:
+    database = Path(database_path)
+    return [
+        database,
+        Path(str(database) + "-wal"),
+        Path(str(database) + "-shm"),
+        Path(data_dir) / "activity_details.parquet",
+    ]
+
+
+def validate_output_paths(
+    *,
+    output_json: Optional[str],
+    output_csv: Optional[str],
+    database_path: Path,
+    data_dir: Path,
+) -> None:
+    outputs = [Path(value) for value in (output_json, output_csv) if value]
+    if output_json and output_csv and _same_file(Path(output_json), Path(output_csv)):
+        raise ValueError("JSON- og CSV-rapporten kan ikke skrives til samme fil.")
+    protected = protected_source_paths(database_path, data_dir)
+    for output in outputs:
+        for source in protected:
+            if _same_file(output, source):
+                raise ValueError(f"Rapportstien {output} ville overskrevet kildefilen {source}.")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _csv_text(rows: Sequence[Dict[str, Any]]) -> str:
+    fieldnames = [
+        "activity_id",
+        "start_time",
+        "activity_type_key",
+        "status",
+        "has_fit_series",
+        "approved_segments",
+        "grade_unknown_segments",
+        "approved_duration_seconds",
+        "approved_distance_m",
+        "share_of_activity",
+        "share_after_warmup",
+        "share_of_analyzable",
+        "elapsed_seconds",
+        "error",
+    ]
+    from io import StringIO
+
+    buffer = StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buffer.getvalue()
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -424,10 +683,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--output-csv", default=None)
     parser.add_argument("--database", default=None, help="Valgfri sti til SQLite-database")
     parser.add_argument("--data-dir", default=None, help="Valgfri katalog med activity_details.parquet")
+    parser.add_argument("--reference-time", default=None, help="Kontrollert referansetid, ISO-8601")
     return parser.parse_args(argv)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[List[str]] = None, reference_time: Optional[datetime] = None) -> int:
     args = parse_args(argv)
     if args.database and args.data_dir:
         database_path = Path(args.database)
@@ -438,37 +698,35 @@ def main(argv: Optional[List[str]] = None) -> int:
         settings = get_settings()
         database_path = Path(args.database) if args.database else Path(settings.sqlite_db_path)
         data_dir = Path(args.data_dir) if args.data_dir else Path(settings.DATA_DIR)
+    try:
+        validate_output_paths(
+            output_json=args.output_json,
+            output_csv=args.output_csv,
+            database_path=database_path,
+            data_dir=data_dir,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    chosen_reference = reference_time
+    if chosen_reference is None and args.reference_time:
+        chosen_reference = datetime.fromisoformat(args.reference_time)
     report = build_report(
         database_path=database_path,
         data_dir=data_dir,
         days=args.days,
         limit=args.limit,
         activity_id=args.activity_id,
+        reference_time=chosen_reference,
     )
     _print_report(report)
     if args.output_json:
-        Path(args.output_json).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_text(Path(args.output_json), json.dumps(report, indent=2, ensure_ascii=False))
     if args.output_csv:
-        fieldnames = [
-            "activity_id",
-            "start_time",
-            "activity_type_key",
-            "has_fit_series",
-            "approved_segments",
-            "grade_unknown_segments",
-            "approved_duration_seconds",
-            "approved_distance_m",
-            "share_of_activity",
-            "share_after_warmup",
-            "share_of_analyzable",
-            "elapsed_seconds",
-            "error",
-        ]
-        with Path(args.output_csv).open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
-            writer.writeheader()
-            for row in report["activities"]:
-                writer.writerow(row)
+        _atomic_write_text(Path(args.output_csv), _csv_text(report["activities"]))
+    if report["validation_status"] == "FAILED" or report["consistency_errors"]:
+        return 1
     return 0
 
 
