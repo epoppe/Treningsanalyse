@@ -34,6 +34,7 @@ Kanoniske, vedlikeholdte skript ligger her. Engangs-/debug-skript på
 | `generate_mcp_fresh_export.py` | MCP-eksport |
 | `inspect_data_coverage.py` | Dekning |
 | `validate_steady_running_segments.py` | Skrivebeskyttet kontroll av stabile løpssegmenter |
+| `rebuild_steady_running_segments.py` | Historisk oppbygging av stabile løpssegmenter |
 | `portable_data_bundle.py` | Portabel datapakke |
 
 ### CI / smoke
@@ -41,6 +42,18 @@ Kanoniske, vedlikeholdte skript ligger her. Engangs-/debug-skript på
 |--------|--------|
 | `preflight.sh` | Lokal smoke / guardrails |
 | `ci_smoke_api.sh` | API-smoke for CI |
+
+Historisk segmentoppbygging, fra `backend` i PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --dry-run
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --apply --max-batches 2
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply --resume
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --reset-checkpoint
+```
+
+Dry-run er standard. `--apply` lagrer. `--resume` fortsetter et kompatibelt sjekkpunkt. `--reset-checkpoint` nullstiller fremdriften uten å slette lagrede segmenter.
 
 Kjøring typisk:
 

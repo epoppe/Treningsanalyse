@@ -143,6 +143,7 @@ test_*.py
 !backend/tests/test_fit_record_normalizer.py
 !backend/tests/test_steady_running_segments.py
 !backend/tests/test_steady_running_segment_store.py
+!backend/tests/test_rebuild_steady_running_segments.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py

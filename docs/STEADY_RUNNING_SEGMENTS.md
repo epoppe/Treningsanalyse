@@ -167,9 +167,41 @@ Kall for samme aktivitet serialiseres i prosessen. Før skriving leses tilstande
 
 Ved cache hit kjøres ikke segmenteringsalgoritmen, og det utføres ingen `INSERT`, `UPDATE` eller `DELETE`.
 
-### Senere bruk
+### Historisk oppbygging
 
-Historisk oppbygging kan kalle `calculate_and_store_segments` for én aktivitet om gangen. Inkrementell synk kan gjøre det samme etter at lag 2-tidsserien er oppdatert, og hoppe over aktiviteten når `needs_recalculation` er usann. Ingen av delene er koblet på ennå.
+`backend/scripts/rebuild_steady_running_segments.py` bygger segmenter for utendørs løp i et lukket datointervall. Dry-run er standard. Permanent lagring krever `--apply`. Jobben leser lokal Parquet, gjør ingen Garmin-kall og bruker `calculate_and_store_segments`.
+
+Aktiviteter leses med keyset-paginering, sortert på starttid og `activity_id`. Bare nødvendige kolonner hentes. Hver aktivitet gir høyst ett Parquet-oppslag. Teknisk lesefeil registreres som feil, ikke som manglende FIT-data.
+
+Sjekkpunktet ligger i `SyncState` med nøkkelen `steady_segment_rebuild`. Det oppdateres etter hver batch og inneholder blant annet datointervall, algoritmeversjon, parameterhash, siste ferdigbehandlede aktivitet, tellere og utestående feil. `--resume` fortsetter bare et kompatibelt sjekkpunkt. Et krasj etter lagret aktivitet og før sjekkpunkt er trygt, fordi neste kjøring leser aktiviteten på nytt og cache hindrer duplikater. `--reset-checkpoint` sletter bare fremdriften.
+
+Dry-run åpner databasen skrivebeskyttet, endrer ikke sjekkpunktet og kjører ikke segmentalgoritmen. Den rapporterer aktiviteter som allerede er oppdaterte, må beregnes første gang, må beregnes på nytt eller mangler datagrunnlag.
+
+Konkurrerende `--apply`-jobber stoppes med låsen `steady_segment_rebuild`. Ctrl+C lar siste fullførte batch stå i sjekkpunktet.
+
+Kjør fra `backend` i PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --dry-run
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2026-06-01 --end 2026-06-07 --apply --max-batches 2
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --start 2008-01-01 --end 2026-12-20 --apply --resume
+.\.venv\Scripts\python.exe scripts\rebuild_steady_running_segments.py --reset-checkpoint
+```
+
+Inkrementell synk er ikke koblet på ennå.
+
+### Målt historisk oppbygging
+
+Syntetiske utendørsløp på 20 minutter, batchstørrelse 25. Tidene er enkeltmålinger. Maksimalt minne er prosessens `ru_maxrss`.
+
+| Aktiviteter | Første beregning | Andre kjøring | 5 % endret | Dry-run | Maks RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 0,837 s | 0,155 s | 0,190 s | 0,139 s | 223 MB |
+| 100 | 3,145 s | 0,654 s | 0,754 s | 0,579 s | 260 MB |
+| 250 | 8,435 s | 1,773 s | 2,122 s | 1,679 s | 336 MB |
+
+Andre kjøring ga bare cachetreff. 5 % endrede aktiviteter var 1, 5 og 12. Dry-run kjørte ikke segmentalgoritmen.
 
 ### Målt lagringstid
 
@@ -186,7 +218,7 @@ Cache hit utførte 0 skrivende SQL-setninger i alle tre målingene. Hashingen er
 ## Begrensninger
 
 - Terskler er heuristikker.
-- Lagrede segmenter brukes ikke ennå i historisk sammenligning, synk, API eller frontend.
+- Historisk oppbygging lagrer segmenter, men de brukes ikke ennå i pulssammenligning, synk, API eller frontend.
 - Glatting kan dempe svært korte fartsendringer.
 - Tidsserier med hull eller manglende høyde gir færre godkjente segmenter.
 - Kandidatgitteret er 30 sekunder. Resttid kortere enn 180 sekunder etter siste gyldige slutt blir ikke et eget segment.
