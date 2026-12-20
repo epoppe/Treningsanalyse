@@ -29,7 +29,7 @@ Et par må ha:
 
 Puls, pulsdrift og løpsøkonomi brukes ikke til å velge par. Forskjell i segmentvarighet inngår bare som siste rangeringsledd etter tidsavstand.
 
-Matchingen er generell, ikke todelt mellom to perioder. Samme aktivitet kan være den varmere i ett mulig par og den kaldere i et annet, men den brukes høyst én gang i hastighetsmodellen. Algoritmen maksimerer først antall par. Deretter reduseres samlet fartsforskjell, stigningsforskjell, tidsavstand og varighetsforskjell. Ingen nye eksterne avhengigheter brukes.
+Matchingen er generell, ikke todelt mellom to perioder. Samme aktivitet kan være den varmere i ett mulig par og den kaldere i et annet, men den brukes høyst én gang i hastighetsmodellen. Algoritmen maksimerer først antall par. Deretter reduseres samlet fartsforskjell, stigningsforskjell, tidsavstand og varighetsforskjell. En paret aktivitet kan byttes mot en uparet aktivitet når antallet par er uendret og kostnaden blir lavere. Ingen nye eksterne avhengigheter brukes.
 
 ## Statistikk
 
@@ -47,7 +47,7 @@ Forventet pulsforskjell ved 5 °C og 10 °C vises bare når kvaliteten er minst 
 
 Foreløpige grenser: under 5 par `INSUFFICIENT_DATA`, 5–9 `LOW`, 10–19 `MODERATE`, 20 eller flere `GOOD`.
 
-Kvaliteten nedgraderes ett nivå per forhold, og stopper på `LOW` når det finnes minst fem par. De operative grensene er MAD for koeffisienten minst 0,40 slag per °C, observert temperaturspenn under 8 °C, høyst to representerte måneder eller minst 80 prosent av de parede aktivitetene i én årstid, andel par der den varmeste aktiviteten kom sist på minst 0,80 eller høyst 0,20, FIT-kilde, og vesentlig endring i sensitivitetsanalysen.
+Kvaliteten nedgraderes ett nivå per forhold, og stopper på `LOW` når det finnes minst fem par. De operative grensene er MAD for koeffisienten minst 0,40 slag per °C, temperaturspenn under 8 °C blant de parede aktivitetene, høyst to representerte måneder eller minst 80 prosent av de parede aktivitetene i én årstid, andel par der den varmeste aktiviteten kom sist på minst 0,80 eller høyst 0,20, FIT-kilde, og vesentlig endring i sensitivitetsanalysen. Uparede aktiviteter utvider ikke dette spennet.
 
 Når det finnes minst ti par, beregnes et bootstrap-intervall for mediankoeffisienten med 1000 gjentak og fast seed `20261220`. Hvert uttrekk sampler hele par med tilbakelegging. Intervallet er betinget på de valgte parene og matchingen. Det er ikke et mål på fysiologisk årsakssikkerhet.
 
