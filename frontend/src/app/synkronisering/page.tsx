@@ -437,6 +437,7 @@ export default function SynkroniseringPage() {
           refreshActivitiesAfterSync(dispatch, status);
           scheduleRemoveJobFromList(jobId, REMOVE_JOB_AFTER_MS.completed);
         } else if (status.status === 'failed') {
+          if (status.result?.synced_activity_ids?.length) refreshActivitiesAfterSync(dispatch, status);
           scheduleRemoveJobFromList(jobId, REMOVE_JOB_AFTER_MS.failed);
         } else if (status.status === 'not_found') {
           scheduleRemoveJobFromList(jobId, REMOVE_JOB_AFTER_MS.not_found);
@@ -516,7 +517,7 @@ export default function SynkroniseringPage() {
 
   return (
     <Container>
-      <Title>Synkronisering av Data</Title>
+      <Title>Synkronisering av data</Title>
 
       {/* Cache Calculation Panel */}
       <CacheCalculationPanel />
@@ -540,8 +541,8 @@ export default function SynkroniseringPage() {
           <ActionBlock>
             <ActionBlockTitle>Daglig oppdatering</ActionBlockTitle>
             <ActionBlockText>
-              Henter nye økter og oppdaterer alt du trenger i daglig bruk: aktiviteter, FIT, helse,
-              trenings effekt, Garmin performance (VO2 max), HRV og beregninger.
+              Henter nye økter og sjekker tidligere dager for endringer og forsinkede opplastinger.
+              Oppdaterer også helsedata og beregninger.
             </ActionBlockText>
             <PrimaryButton onClick={syncNewActivities} disabled={isLoading}>
               Synk nye (anbefalt)
@@ -552,7 +553,7 @@ export default function SynkroniseringPage() {
             <ActionBlockTitle>Valgt periode</ActionBlockTitle>
             <ActionBlockText>
               Bruk datofeltene under for et bestemt intervall. «Kun aktiviteter» er raskest;
-              «Full synk» tar med helse, TE, performance metrics og beregninger for perioden.
+              «Full synk» tar også med prestasjonsdata fra Garmin for perioden.
             </ActionBlockText>
             <DateFields>
               <DateContainer style={{ marginBottom: 0 }}>
@@ -586,14 +587,17 @@ export default function SynkroniseringPage() {
             <summary>Avansert — reparer eller fyll inn manglende data</summary>
             <ActionBlockText>
               Disse jobbene er vanligvis ikke nødvendige hvis du bruker «Synk nye» regelmessig.
-              Bruk dem ved manglende VO2 max-desimaler, trenings effekt eller Body Battery.
+              Du kan prøve manglende beregninger på nytt uten å hente øktene fra Garmin igjen.
             </ActionBlockText>
             <ActionRow>
+              <SecondaryButton onClick={() => startSync(api.retryPendingMetrics)} disabled={isLoading}>
+                Prøv manglende beregninger på nytt
+              </SecondaryButton>
               <SecondaryButton onClick={refreshTrainingEffect} disabled={isLoading}>
-                Hent manglende trenings effekt
+                Hent manglende treningseffekt
               </SecondaryButton>
               <SecondaryButton onClick={syncGarminPerformance} disabled={isLoading}>
-                Synk Garmin performance (90 dager)
+                Hent prestasjonsdata (90 dager)
               </SecondaryButton>
               <SecondaryButton onClick={syncBodyBattery} disabled={isLoading}>
                 Synk Body Battery for perioden
@@ -620,7 +624,7 @@ export default function SynkroniseringPage() {
       {/* Active Jobs */}
       {Object.keys(activeJobs).length > 0 && (
         <SyncSection>
-          <SectionTitle>Aktive Synkroniseringsjobber</SectionTitle>
+          <SectionTitle>Pågående og nylige synkroniseringer</SectionTitle>
           {Object.entries(activeJobs).map(([jobId, job]) => (
             <StatusContainer key={jobId}>
               <div style={{ marginBottom: '0.35rem' }}>
@@ -629,16 +633,16 @@ export default function SynkroniseringPage() {
               <div>
                 <strong>Jobb ID:</strong> {jobId.substring(0, 8)}...
               </div>
-              <StatusText $status={job.status}>
-                Status: {syncStatusLabel(job.status)}
+              <StatusText $status={job.result?.sync_status === 'PARTIAL_SUCCESS' ? 'partial' : job.status}>
+                Status: {syncStatusLabel(job.status, job.result?.sync_status)}
               </StatusText>
-              {job.message && (
+              {job.message && !job.error && (
                 <div style={{ marginTop: '0.5rem' }}>
                   <strong>Fase / melding:</strong> {job.message}
                 </div>
               )}
               {job.error && (
-                <div style={{ marginTop: '0.5rem', color: '#e74c3c' }}>
+                <div role="alert" style={{ marginTop: '0.5rem', color: '#a22519' }}>
                   <strong>Feil:</strong> {job.error}
                 </div>
               )}
@@ -654,11 +658,11 @@ export default function SynkroniseringPage() {
               ) : (job.status === 'processing' || job.status === 'queued') ? (
                 <IndeterminateProgress aria-label="Jobb kjører" />
               ) : null}
-              {job.status === 'completed' && job.result?.validation && (
+              {job.result?.validation && (job.status === 'completed' || job.result.synced_activity_ids?.length) ? (
                 <ValidationBox>
                   <strong>Kvalitetssjekk:</strong> {job.result.validation.summary_text}
                 </ValidationBox>
-              )}
+              ) : null}
               {job.start_time && (
                 <div style={{ marginTop: '0.5rem', fontSize: '0.9rem', color: '#7f8c8d' }}>
                   Startet: {format(new Date(job.start_time), 'dd.MM.yyyy HH:mm', { locale: nb })}

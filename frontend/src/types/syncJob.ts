@@ -9,6 +9,17 @@ export type SyncJobLifecycleStatus =
   | 'failed'
   | 'not_found';
 
+export type ImportStatus = 'SUCCESS' | 'SUCCESS_EMPTY' | 'PARTIAL_SUCCESS'
+  | 'AUTH_REQUIRED' | 'RATE_LIMITED' | 'NETWORK_ERROR'
+  | 'PROVIDER_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT';
+
+interface ImportOutcome {
+  sync_status?: ImportStatus;
+  base_sync_success?: boolean;
+  error_category?: ImportStatus | null;
+  message?: string;
+}
+
 export interface SyncMetricsCalculated {
   negative_split?: number;
   decoupling?: number;
@@ -44,7 +55,7 @@ export interface SyncValidationActivityRow {
   has_hrv: boolean;
 }
 
-export interface SyncValidationReport {
+export interface SyncValidationReport extends ImportOutcome {
   total_activities: number;
   with_fit: number;
   with_fatigue: number;
@@ -64,7 +75,7 @@ export interface SyncJobProgress {
   sub_label?: string;
 }
 
-export interface SyncJobResultPayload {
+export interface SyncJobResultPayload extends ImportOutcome {
   summary?: SyncSummaryPayload;
   summary_result?: SyncSummaryResultPayload;
   validation?: SyncValidationReport;

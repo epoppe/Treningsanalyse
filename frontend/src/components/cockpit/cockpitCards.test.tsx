@@ -78,8 +78,9 @@ describe("PostSyncSummaryCard", () => {
         }}
       />,
     );
-    expect(screen.getByText(/lavere confidence/i)).toBeInTheDocument();
-    expect(screen.getByText(/Konfidens 44%/i)).toBeInTheDocument();
+    expect(screen.getByText(/Noen beregninger mangler/i)).toBeInTheDocument();
+    expect(screen.queryByText(/44%|confidence/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Prøv på nytt/ })).toHaveAttribute("href", "/synkronisering");
   });
 });
 

@@ -155,7 +155,7 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
         const statusData: SyncJobStatusResponse = await api.getSyncStatus(jobId);
         const summaryParts = [
           statusData.job_type ? jobTypeLabel(statusData.job_type) : null,
-          syncStatusLabel(statusData.status),
+          syncStatusLabel(statusData.status, statusData.result?.sync_status),
           typeof statusData.message === 'string' && statusData.message ? statusData.message : null,
         ].filter(Boolean);
         setStatusMessage(summaryParts.length ? summaryParts.join(' · ') : `Status: ${syncStatusLabel(statusData.status)}`);
@@ -205,12 +205,13 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
                 message += ` | ${summaryMessage}`;
               }
             }
-            setStatusMessage(message);
+            setStatusMessage(statusData.result?.message || message);
             // Hent nye aktiviteter og trigger oppdatering av statistikk
             dispatch(fetchActivities({}));
             setTimeout(() => setStatusMessage(''), 8000); // Fjerner melding etter 8 sek
           } else {
-            setStatusMessage(`Feil under synkronisering: ${statusData.error}`);
+            if (statusData.result?.synced_activity_ids?.length) dispatch(fetchActivities({}));
+            setStatusMessage(statusData.error || 'Synkroniseringen ble avbrutt. Prøv igjen.');
           }
         }
       } catch (error) {

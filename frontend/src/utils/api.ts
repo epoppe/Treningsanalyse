@@ -649,6 +649,9 @@ export const syncApi = {
   },
   
   // --- Jobb-status ---
+  retryPendingMetrics: () =>
+    apiCall('post', '/sync/metrics/retry', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
   getSyncStatus: async (jobId: string): Promise<SyncJobStatusResponse> => {
     try {
       const response = await apiClient.get<SyncJobStatusResponse>(`/sync/status/${jobId}`);

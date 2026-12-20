@@ -24,7 +24,7 @@ export function PostSyncSummaryCard({ data }: { data: PostSyncSummaryPayload }) 
   return (
     <section className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-4 shadow-sm">
       <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-700">
-        Ny økt analysert
+        {data.metrics_confidence === "reduced" ? "Økt lagret" : "Ny økt analysert"}
       </p>
       <h2 className="mt-1 text-lg font-semibold text-slate-900">
         {data.activity_name || "Siste økt"}
@@ -51,11 +51,10 @@ export function PostSyncSummaryCard({ data }: { data: PostSyncSummaryPayload }) 
 
       {data.metrics_confidence === "reduced" ? (
         <p className="mt-2 rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-          {data.metrics_note ||
-            "Sammendraget bruker ferske grunndata. Avledede metrikker mangler, så konfidensen er senket."}
-          {quality?.confidence != null
-            ? ` Konfidens ${Math.round(quality.confidence * 100)}%.`
-            : ""}
+          Noen beregninger mangler. Vurderingen av økten er derfor mer usikker.{" "}
+          <Link href="/synkronisering" className="underline">
+            Prøv på nytt under Avansert
+          </Link>
         </p>
       ) : null}
 
