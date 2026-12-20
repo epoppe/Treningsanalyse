@@ -237,6 +237,39 @@ class GarminImportTests(unittest.IsolatedAsyncioTestCase):
         self.client.get_activity_details.assert_awaited_once_with("1")
         metrics.assert_awaited_once_with(self.db, ["1", "2", "3"])
         self.assertEqual(self.db.get(Activity, "1").detailed_metrics["records"][0]["heart_rate"], 125)
+        self.assertEqual(result["fit_data_result"]["remaining_count"], 1)
+        self.assertEqual(self.state().meta["pending_fit_ids"], ["2"])
+        self.db.close()
+        self.client.auth.connectapi.side_effect = [[]]
+        self.client.get_activity_details.reset_mock()
+        later = DAY + timedelta(days=60)
+        with patch.object(importer, "run_metric_batch_async", return_value={"summary": {}}) as metrics:
+            result = await self.sync.sync_activities(later, later, fit_data_limit=1)
+        self.client.get_activity_details.assert_awaited_once_with("2")
+        metrics.assert_awaited_once_with(self.db, ["2"])
+        self.assertEqual(result["fit_data_result"]["remaining_count"], 0)
+        self.assertEqual(self.state().meta["pending_fit_ids"], [])
+
+    async def test_failed_fit_does_not_block_deferred_candidates(self):
+        with patch.object(importer, "run_metric_batch_async", return_value={"summary": {}}):
+            result = await self.sync_pages([row(), row(2)], [], list_only=False, fit_data_limit=1)
+            self.assertEqual(result["fit_data_result"]["failed_count"], 1)
+            self.assertEqual(result["fit_data_result"]["deferred_count"], 1)
+            self.assertEqual(self.state().meta["pending_fit_ids"], ["2", "1"])
+            self.client.get_activity_details.reset_mock()
+            await self.sync_pages([row(), row(2)], [], list_only=False, fit_data_limit=1)
+            self.client.get_activity_details.assert_awaited_once_with("2")
+
+    async def test_another_fit_import_can_resolve_queued_id(self):
+        with patch.object(importer, "run_metric_batch_async", return_value={"summary": {}}):
+            await self.sync_pages([row()], [], list_only=False, fit_data_limit=0)
+            self.assertEqual(self.state().meta["pending_fit_ids"], ["1"])
+            self.db.get(Activity, "1").detailed_metrics = {"records": [{"heart_rate": 140}]}
+            self.db.commit()
+            self.storage.existing_fit_ids.return_value = {"1"}
+            await self.sync_pages([], list_only=False)
+        self.client.get_activity_details.assert_not_awaited()
+        self.assertEqual(self.state().meta["pending_fit_ids"], [])
 
     async def test_sync_keeps_base_commit_outside_metric_failure(self):
         visible = []

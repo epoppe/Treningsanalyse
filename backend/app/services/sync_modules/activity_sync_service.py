@@ -353,7 +353,7 @@ class ActivitySyncService:
                 "Fullført med grunndata. Avledede metrikker er ufullstendige, "
                 "så sammendrag og råd bruker lavere confidence."
             )
-        partial = metrics_confidence == "reduced" or any(
+        partial = metrics_confidence == "reduced" or bool(fit_result.get("remaining_count")) or any(
             part.get("status") == "Feil" or part.get("failed_count")
             for part in (fit_result, hrv_result, te_result, weather_result, post_te_metrics, summary_result)
         )
@@ -377,6 +377,7 @@ class ActivitySyncService:
                 "activities_synced": sync_result.get("total_fetched", 0),
                 "fit_data_downloaded": fit_result.get("success_count", 0),
                 "fit_data_attempted": fit_result.get("total_count", 0),
+                "fit_data_remaining": fit_result.get("remaining_count", 0),
                 "hrv_synced": hrv_result.get("status") == "Fullført",
                 "te_synced": te_result.get("status") == "Fullført",
                 "weather_synced": weather_result.get("status") == "Fullført",
@@ -401,8 +402,28 @@ class ActivitySyncService:
         logger.info(f"Utvidet synkronisering fullført: {combined_result['summary']}")
         return combined_result
 
-    async def _sync_missing_fit(self, candidates: list[str]) -> dict:
+    async def _sync_missing_fit(
+        self, pending: list[str], limit: int | None, seen: set[str], parquet_ids: set[str] | None,
+    ) -> dict:
         """Berik kun manglende FIT etter commit. Én metrikkbatch kjøres til slutt."""
+        # Gamle køelementer kan ha blitt fylt av en separat FIT-jobb.
+        older = [key for key in pending if key not in seen]
+        if older:
+            if parquet_ids is None:
+                parquet_ids = await asyncio.to_thread(self.storage.existing_fit_ids)
+            missing = set()
+            for offset in range(0, len(older), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
+                present = Activity.detailed_metrics["records"][0].as_string().is_not(None)
+                batch = older[offset:offset + ACTIVITY_SYNC_COMMIT_BATCH_SIZE]
+                query = self.db.query(Activity.activity_id, ActivityType.type_key, present).outerjoin(
+                    ActivityType, Activity.activity_type_id == ActivityType.id
+                ).filter(Activity.activity_id.in_(batch))
+                missing.update(
+                    key for key, type_key, ok in query
+                    if not is_indoor_type_key(type_key) and (not ok or key not in parquet_ids)
+                )
+            pending = [key for key in pending if key in seen or key in missing]
+        candidates = pending[:max(0, limit)] if limit is not None else pending
         succeeded = []
         for offset in range(0, len(candidates), ACTIVITY_SYNC_COMMIT_BATCH_SIZE):
             details_by_id, records = {}, []
@@ -416,7 +437,7 @@ class ActivitySyncService:
                         details = await asyncio.to_thread(self._parse_fit_data, data)
                         if not details or not details.get("records"):
                             continue
-                        parsed = self.fit_sync._to_parquet_records(int(activity_id), details)
+                        parsed = await asyncio.to_thread(self.fit_sync._to_parquet_records, int(activity_id), details)
                     if parsed:
                         records.extend(parsed)
                         details_by_id[activity_id] = details
@@ -425,7 +446,9 @@ class ActivitySyncService:
             if not records:
                 continue
             try:
-                self.storage.save_activity_details(records, replace_activity_ids=list(map(int, details_by_id)))
+                await asyncio.to_thread(
+                    self.storage.save_activity_details, records, replace_activity_ids=list(map(int, details_by_id)),
+                )
                 activities = self.db.query(Activity).options(defer(Activity.detailed_metrics)).filter(
                     Activity.activity_id.in_(list(details_by_id))
                 )
@@ -442,10 +465,18 @@ class ActivitySyncService:
                 self.db.rollback()
                 logger.exception("Kunne ikke lagre FIT-batch; grunndata er bevart")
         failed = len(candidates) - len(succeeded)
+        # Legg feil sist slik at en utilgjengelig fil ikke sulter resten av køen.
+        done = set(succeeded)
+        remaining = pending[len(candidates):] + [key for key in candidates if key not in done]
+        state = self.db.query(SyncState).filter_by(key="activities").one()
+        state.meta = {**state.meta, "pending_fit_ids": remaining}
+        self.db.commit()
         return {
-            "status": "Fullført" if not failed else "Delvis fullført",
+            "status": "Delvis fullført" if remaining else "Fullført",
             "activity_ids": succeeded, "success_count": len(succeeded),
             "total_count": len(candidates), "failed_count": failed,
+            "remaining_count": len(remaining), "deferred_count": len(pending) - len(candidates),
+            "sync_status": "PARTIAL_SUCCESS" if remaining else "SUCCESS",
         }
 
     def _periods(
@@ -566,8 +597,15 @@ class ActivitySyncService:
             if confirmed:
                 record_coverage(self.db, start, end)
                 state = advance_activities_sync_state(self.db, end, commit=False)
+                # Kø og vannstand lagres atomisk. Også en senere tom Garmin-liste
+                # må kunne hente resten, selv etter omstart eller utenfor overlapp.
+                pending = (state.meta or {}).get("pending_fit_ids", [])
+                if parquet_ids is not None:
+                    resolved = {row.activity_id for row in rows}.difference(candidates)
+                    pending = list(dict.fromkeys([key for key in pending if key not in resolved] + candidates))
                 state.meta = {
                     **(state.meta or {}),
+                    "pending_fit_ids": pending,
                     "requested_start": summary["requested_start"],
                     "requested_end": summary["requested_end"],
                     "resume_from": None if complete else (end + timedelta(days=1)).isoformat(),
@@ -596,7 +634,7 @@ class ActivitySyncService:
             if confirmed:
                 summary["periods_synced"] += 1
                 summary["last_confirmed_date"] = end.isoformat()
-        return candidates
+        return pending
 
     async def _run_isolated_metric_batch(self, summary: dict, metrics_ids: list[str]) -> None:
         """Ingen aktive ID-er kan fortsatt bety en ventende snapshot-retry."""
@@ -669,10 +707,10 @@ class ActivitySyncService:
                         self.db.rollback()
                         logger.warning("Kunne ikke hente terskeldata", exc_info=True)
                 with measure_phase("database"):
-                    candidates.extend(self._commit_interval(
+                    candidates = self._commit_interval(
                         rows, summary, left.date(), right.date(), sync_run_id,
                         parquet_ids=parquet_ids,
-                    ))
+                    )
         except Exception as exc:
             self.db.rollback()
             category, _, _ = classify_activity_error(exc)
@@ -695,10 +733,17 @@ class ActivitySyncService:
             summary["metrics_calculated"] = {"skipped": True, "total_activities": len(fresh)}
             summary.update(aggregate_confidence(confidence_payload(self.db)))
             return summary
-        if summary["success"] and candidates:
-            fit_result = await self._sync_missing_fit(candidates[:fit_data_limit])
-            summary["fit_data_result"] = fit_result
-            fresh.extend(fit_result["activity_ids"])
+        if summary["success"] and candidates and "fit_data_result" not in summary:
+            try:
+                fit_result = await self._sync_missing_fit(candidates, fit_data_limit, seen, parquet_ids)
+                summary["fit_data_result"] = fit_result
+                fresh.extend(fit_result["activity_ids"])
+            except Exception:
+                self.db.rollback()
+                logger.exception("Kunne ikke behandle FIT-kø; grunndata er bevart")
+                summary["fit_data_result"] = {"status": "Feil", "failed_count": 1}
+        if candidates:
+            summary.setdefault("fit_data_result", {}).setdefault("remaining_count", len(candidates))
         await self._run_isolated_metric_batch(summary, merge_pending_metric_ids(self.db, fresh))
         if summary["success"] and summary.get("metrics_confidence") == "reduced":
             summary["status"] = "Fullført med ufullstendige metrikker"
