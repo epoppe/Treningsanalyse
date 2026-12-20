@@ -2,7 +2,7 @@
 
 import unittest
 from datetime import date, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -12,6 +12,7 @@ from app.database.models import Activity, ActivityLoadEstimate, Base, DailyTrain
 from app.database.session import get_db
 from app.routers.training_stress import router
 from app.services.activity_coverage import record_coverage
+from app.services.cache_calculation_service import CacheCalculationService
 from app.services.training_stress_service import (
     TSS_VERSION, TrainingStressService, activity_load, activity_tss, persist_activity_load,
 )
@@ -74,6 +75,17 @@ class TrainingLoadTests(unittest.TestCase):
         self.assertEqual(activity_tss(row), 0)
         self.assertEqual(snapshot.value, 64)
         self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 3)
+
+    def test_cache_rebuild_uses_versioned_score_writer(self):
+        self.activity(1, START, epoc=180, training_stress_score=180, original_tss=25)
+        self.db.commit()
+        cache = CacheCalculationService(self.db, MagicMock())
+        first = cache.calculate_and_cache_activity("1")["calculations"]["tss"]
+        self.assertEqual(first["value"], 25)
+        self.assertEqual(first["status"], "calculated")
+        second = cache.calculate_and_cache_activity("1")["calculations"]["tss"]
+        self.assertEqual(second["status"], "cached")
+        self.assertEqual(self.db.query(ActivityLoadEstimate).one().value, 25)
 
     def test_covered_week_uses_calendar_days_not_training_days(self):
         record_coverage(self.db, START, END)
