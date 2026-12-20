@@ -91,12 +91,16 @@ def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
     # Databaser laget med create_all før versjonert belastning må også få
     # feltene. Å stemple dem direkte til head ville hoppet over migreringen.
     columns = {c["name"] for c in inspect(connection).get_columns("activities")}
+    tables = set(inspect(connection).get_table_names())
     target = head
     if "garmin_training_load" not in columns:
         from .models import MetricProvenance
 
         MetricProvenance.__table__.create(connection, checkfirst=True)
         target = "b2485dfd8319" if "tss_algorithm_version" in columns else "a71c2e8f0b03"
+    elif "steady_running_segment_state" not in tables:
+        # Eldre create_all-databaser matcher forrige head, ikke de nye segmenttabellene.
+        target = "c13644d93e71"
     logger.info(
         "Eksisterende database uten alembic_version funnet. "
         "Stempler schema til %s før oppgradering.",

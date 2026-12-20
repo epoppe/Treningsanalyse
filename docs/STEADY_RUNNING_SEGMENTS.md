@@ -1,6 +1,6 @@
 # Stabile løpssegmenter
 
-`identify_steady_running_segments` finner stabile løpssegmenter i én normalisert FIT-tidsserie. Funksjonen sammenligner ikke historikk og lagrer ingenting.
+`identify_steady_running_segments` finner stabile løpssegmenter i én normalisert FIT-tidsserie. Funksjonen sammenligner ikke historikk og lagrer ingenting. Lagring skjer bare når kalleren eksplisitt bruker `steady_running_segment_store`.
 
 ## Bruk
 
@@ -114,10 +114,79 @@ Hastighetsintervallene er halvåpne og overlapper ikke: under 9, 9–10, 10–11
 
 Lav segmentdekning alene klassifiseres ikke som feil. Rapporten skiller manglende høyde eller puls, datagap og GPS-spikes fra økter som ellers varierer i fart eller terreng.
 
+## Lagring
+
+Beregning, lagring, lesing og validering er skilt.
+
+- Beregning: `identify_steady_running_segments` kan fortsatt brukes uten database.
+- Lagring: `calculate_and_store_segments` i `backend/app/services/steady_running_segment_store.py`.
+- Lesing: `get_segment_state` og `get_segments`.
+- Validering: `backend/scripts/validate_steady_running_segments.py` er fortsatt skrivebeskyttet og lagrer ikke segmenter.
+
+### Tabeller
+
+`steady_running_segment_state` har én rad per aktivitet. `activity_id` er `String(255)`, samme type som `activities.activity_id`, og slettes med aktiviteten.
+
+Feltene er `algorithm_version`, `source_hash`, `parameter_hash`, `calculated_at`, `status`, `segment_count`, `grade_unknown_count`, `approved_duration_seconds`, `approved_distance_m`, `diagnostics_json`, `last_attempt_at`, `last_error` og `last_attempt_status`.
+
+`steady_running_segments` har én rad per identifisert segment, både godkjente segmenter og segmenter med ukjent høyde. `grade_unknown` skiller dem. Hastighet lagres som `mean_speed_mps`. `mean_speed_kmh` og `pace_seconds_per_km` beregnes ved lesing med de eksisterende konverteringsfunksjonene. Øvrige målefelt følger `SteadyRunningSegment`.
+
+Unik nøkkel er `(activity_id, segment_index)`. Indekser finnes for `activity_id`, `mean_speed_mps` og kombinasjonen `(mean_speed_mps, grade_unknown)` for senere søk etter sammenlignbare segmenter.
+
+Alembic-revisjonen er `e8c4a91b7d20`. Oppgradering og nedgradering er testet på testdatabase. Migreringen skal ikke kjøres mot produksjonsdatabasen som en del av denne endringen.
+
+### Hash og versjon
+
+Et lagret resultat gjenbrukes bare når `source_hash`, `parameter_hash` og `algorithm_version` alle er uendret.
+
+`source_hash` dekker aktivitetstype og de normaliserte feltene `timestamp`, `speed`, `heart_rate`, `distance`, `altitude`, `cadence` og `temperature`. Før hashing blir tidssoner gjort om til UTC, verdier konvertert til tall, NaN og infinity behandlet som manglende, kolonnene satt i fast rekkefølge, radene sortert kronologisk og dupliserte tidsstempler redusert til siste rad, slik beregningsmotoren gjør. Aktivitetsnavn, GPS-koordinater og annen metadata inngår ikke.
+
+`parameter_hash` dekker tersklene i `algorithm_parameters()`, inkludert segmentlengde, oppvarming, hastighetsgrenser, hastighetsvariasjon, stigningsgrenser, dekningskrav, gap-håndtering og glatting, samt listen over løpstyper. Konstantene er ikke duplisert i lagringstjenesten.
+
+`algorithm_version` leses fra `ALGORITHM_VERSION` i beregningsmodulen.
+
+### Status
+
+Utfallet av ett kall er `CALCULATED`, `CACHE_HIT`, `RECALCULATED`, `NO_VALID_SEGMENTS`, `MISSING_FIT_DATA`, `NOT_APPLICABLE` eller `FAILED`.
+
+`status` beskriver det lagrede resultatet: `CALCULATED`, `NO_VALID_SEGMENTS`, `NOT_APPLICABLE`, `MISSING_FIT_DATA`, `STALE` eller `FAILED`. `last_attempt_status` beskriver siste forsøk og kan avvike fra `status`.
+
+Et gyldig resultat uten godkjente segmenter lagres som `NO_VALID_SEGMENTS` og gjenbrukes. Manglende FIT-data lagres som `MISSING_FIT_DATA`, ikke som null segmenter. Segmenter med ukjent høyde lagres, men telles ikke som godkjente.
+
+`get_segments` returnerer bare gjeldende resultater. Foreldede rader kan ligge igjen i databasen, men presenteres ikke som oppdaterte.
+
+### Invalidering og transaksjon
+
+Ny beregning skjer når aktiviteten ikke er beregnet før, når kildedata, parametere eller algoritmeversjon er endret, eller når `force=True`.
+
+Selve segmentberegningen kjøres før skrivetransaksjonen. I samme transaksjon slettes tidligere segmenter for aktiviteten, nye segmenter settes inn, og tilstand og diagnostikk oppdateres. Feil ruller transaksjonen tilbake. Et mislykket forsøk oppdaterer deretter bare forsøksfeltene.
+
+Hvis kilden er uendret og ny beregning feiler, beholdes forrige vellykkede resultat som gjeldende. Hvis kilden er endret og ny beregning feiler, settes `status` til `STALE`. Tidligere segmentrader slettes ikke av den feilen.
+
+Kall for samme aktivitet serialiseres i prosessen. Før skriving leses tilstanden på nytt, slik at en eldre beregning ikke overskriver et nyere resultat og parallelle kall ikke lager duplikater.
+
+Ved cache hit kjøres ikke segmenteringsalgoritmen, og det utføres ingen `INSERT`, `UPDATE` eller `DELETE`.
+
+### Senere bruk
+
+Historisk oppbygging kan kalle `calculate_and_store_segments` for én aktivitet om gangen. Inkrementell synk kan gjøre det samme etter at lag 2-tidsserien er oppdatert, og hoppe over aktiviteten når `needs_recalculation` er usann. Ingen av delene er koblet på ennå.
+
+### Målt lagringstid
+
+Én syntetisk serie per størrelse, flat fart 3,0 m/s. Hash er median av tre kjøringer. Segmenttid er median av tre direkte kjøringer av algoritmen. Lagringstidene er enkeltmålinger.
+
+| Records | Hash | Segmentberegning | Første lagring | Cache hit | Reberegning | Lesing |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 000 | 0,0043 s | 0,2668 s | 0,2824 s | 0,0051 s | 0,2769 s | 0,0005 s |
+| 20 000 | 0,0076 s | 1,2580 s | 1,2791 s | 0,0100 s | 1,2764 s | 0,0009 s |
+| 50 000 | 0,0153 s | 3,3406 s | 3,3348 s | 0,0173 s | 3,3286 s | 0,0016 s |
+
+Cache hit utførte 0 skrivende SQL-setninger i alle tre målingene. Hashingen er liten sammenlignet med segmentberegningen. Cache hit følger hashen, ikke en ny segmentberegning.
+
 ## Begrensninger
 
 - Terskler er heuristikker.
-- Segmentene lagres ikke og brukes ikke ennå i historisk sammenligning.
+- Lagrede segmenter brukes ikke ennå i historisk sammenligning, synk, API eller frontend.
 - Glatting kan dempe svært korte fartsendringer.
 - Tidsserier med hull eller manglende høyde gir færre godkjente segmenter.
 - Kandidatgitteret er 30 sekunder. Resttid kortere enn 180 sekunder etter siste gyldige slutt blir ikke et eget segment.
