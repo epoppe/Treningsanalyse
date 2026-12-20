@@ -348,6 +348,26 @@ class ThresholdSpeedResponseTests(unittest.TestCase):
         matched = next(item for item in payload["blocks"] if item["load_start"] == block["load_start"].isoformat())
         self.assertEqual(matched["threshold_session_count"], 0)
 
+    def test_threshold_after_local_midnight_is_not_used_the_previous_day(self):
+        chosen = self.seed_blocks([1.0])
+        block = chosen[0]
+        day = block["load_start"]
+        activity = self.db.query(Activity).filter(Activity.activity_id == "load-0").one()
+        activity.average_heart_rate = 160.0
+        self.db.add(
+            LactateThresholdHistory(
+                observed_at=datetime(day.year, day.month, day.day, 23, 30, tzinfo=timezone.utc),
+                source="garmin",
+                lactate_threshold_heart_rate=150.0,
+                lactate_threshold_speed=3.8,
+            )
+        )
+        self.db.commit()
+        payload = self.payload()
+        matched = next(item for item in payload["blocks"] if item["load_start"] == day.isoformat())
+        self.assertEqual(matched["threshold_session_count"], 1)
+        self.assertTrue(matched["historical_classification_documented"])
+
     def test_historical_thresholds_ignore_future_values(self):
         chosen = self.seed_blocks([1.0])
         block = chosen[0]

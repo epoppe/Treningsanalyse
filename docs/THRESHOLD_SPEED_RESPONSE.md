@@ -24,7 +24,7 @@ Fart før og etter, prosentvis fartsendring og kvalitetskrav er de samme som i b
 
 Løpeaktiviteter i belastningsperioden klassifiseres med `SessionClassifierService`. Bare `session_type == "threshold"` telles. Tempo, VO2-intervaller, anaerobe økter, blandede økter og konkurranser telles ikke.
 
-LT1 og LT2 hentes for aktivitetsdatoen. Terskelhistorikk etter den datoen brukes ikke. Dersom historiske terskler ikke kan dokumenteres, er klassifiseringen usikker og blokken tas ikke med som dokumentert grunnlag.
+LT1 og LT2 hentes fra siste terskelobservasjon der den lokale observasjonsdatoen er på eller før aktivitetsdatoen. `observed_at` lagres i UTC, så en observasjon etter midnatt lokal tid hører til neste lokale dag. Terskelhistorikk etter aktivitetsdatoen brukes ikke. Dersom ingen slik observasjon finnes, er klassifiseringen usikker og blokken tas ikke med som dokumentert grunnlag. Klassifiseringsalgoritmen i `SessionClassifierService` er uendret.
 
 En aktivitet telles høyst én gang. En terskeløkt med flere intervaller er én økt. `total_running_duration_minutes` er samlet løpstid, ikke tid ved terskelintensitet. Oppvarming, pauser og nedjogging presenteres ikke som terskeltid.
 

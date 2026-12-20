@@ -13,9 +13,10 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database.models.activity import Activity
+from ..database.models.lactate_threshold_history import LactateThresholdHistory
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
-from .activity_time import activity_local_date
+from .activity_time import activity_local_date, local_date_from_utc
 from .load_speed_response_service import (
     DEFAULT_MONTHS,
     DEFAULT_TARGET_HR_BPM,
@@ -39,7 +40,7 @@ METHOD = (
     "21 dagers referanse, 28 dagers belastning og 21 dagers oppfølging. "
     "Prestasjonsendringen er den samme observerte prosentvise endringen i løpsfart ved målpulsen. "
     "I belastningsperioden telles løpeaktiviteter klassifisert som threshold av SessionClassifierService. "
-    "Terskler hentes for aktivitetsdatoen, og senere terskelverdier brukes ikke. "
+    "Terskler hentes for aktivitetsdatoen etter lokal observasjonsdato, og senere terskelverdier brukes ikke. "
     "En aktivitet telles høyst én gang, uavhengig av antall intervaller. "
     "Hele øktens varighet rapporteres som løpstid, ikke som tid ved terskelintensitet. "
     "En blokk må allerede være godkjent av load-speed-response, ha minst én relevant løpeaktivitet "
@@ -93,18 +94,61 @@ def _load_running_activities(db: Session, start: date, end: date) -> list[Activi
     return selected
 
 
+def _threshold_history_rows(db: Session) -> list[LactateThresholdHistory]:
+    return (
+        db.query(LactateThresholdHistory)
+        .order_by(LactateThresholdHistory.observed_at.asc(), LactateThresholdHistory.id.asc())
+        .all()
+    )
+
+
+def _thresholds_on_local_day(
+    rows: list[LactateThresholdHistory],
+    local_day: date,
+) -> tuple[Optional[float], Optional[float]]:
+    """Siste terskel hvis lokale observasjonsdato er på eller før aktivitetsdatoen.
+
+    ``observed_at`` lagres i UTC. Sammenligning mot aktivitetens lokale dato
+    hindrer at en observasjon etter midnatt i Europe/Oslo brukes dagen før.
+    """
+    chosen = None
+    for row in rows:
+        if row.observed_at is None or row.lactate_threshold_heart_rate is None:
+            continue
+        if local_date_from_utc(row.observed_at) <= local_day:
+            chosen = row
+    if chosen is None:
+        return None, None
+    lt2 = float(chosen.lactate_threshold_heart_rate)
+    return round(lt2 * 0.85, 0), round(lt2, 0)
+
+
 def _classify_running_activities(
     db: Session,
     storage: Optional[DataStorage],
     activities: list[Activity],
 ) -> dict[str, dict[str, Any]]:
     classifier = SessionClassifierService(db, storage)
+    history = _threshold_history_rows(db)
     classified: dict[str, dict[str, Any]] = {}
     for activity in activities:
         activity_id = str(activity.activity_id)
         local_day = activity_local_date(activity)
-        lt1_hr, lt2_hr = classifier.resolve_thresholds(local_day, include_treadmill=False)
+        lt1_hr, lt2_hr = _thresholds_on_local_day(history, local_day)
         documented = lt1_hr is not None and lt2_hr is not None
+        if not documented:
+            classified[activity_id] = {
+                "activity_id": activity_id,
+                "local_day": local_day,
+                "session_type": "unknown",
+                "classified": False,
+                "historical_thresholds_documented": False,
+                "lt1_hr": None,
+                "lt2_hr": None,
+                "threshold_session": False,
+                "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
+            }
+            continue
         result = classifier.classify_activity(
             activity,
             end_date=local_day,
@@ -113,7 +157,7 @@ def _classify_running_activities(
             include_treadmill=False,
         )
         session_type = result["session_type"]
-        is_classified = documented and session_type != "unknown"
+        is_classified = session_type != "unknown"
         classified[activity_id] = {
             "activity_id": activity_id,
             "local_day": local_day,
