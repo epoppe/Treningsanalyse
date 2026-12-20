@@ -148,6 +148,7 @@ test_*.py
 !backend/tests/test_segment_hr_trend.py
 !backend/tests/test_segment_hr_history.py
 !backend/tests/test_temperature_quality.py
+!backend/tests/test_temperature_hr_model.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py
@@ -182,6 +183,7 @@ test_*.py
 !docs/CI.md
 !docs/DATA_LAYERS.md
 !docs/STEADY_RUNNING_SEGMENTS.md
+!docs/TEMPERATURE_HR_MODEL.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md

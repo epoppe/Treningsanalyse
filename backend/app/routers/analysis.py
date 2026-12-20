@@ -16,6 +16,7 @@ from ..database.models.activity import Activity
 from ..services.comparable_session_service import personal_baselines
 from ..services.segment_hr_history_service import DEFAULT_HISTORY_MONTHS, segment_hr_history
 from ..services.segment_hr_trend_service import DEFAULT_WINDOW_DAYS, segment_hr_trend
+from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
 from ..services.recommendation_outcome_service import advice_history
 from ..services.vo2_max_resolver import build_vo2_max_precise_lookup, resolve_effective_vo2_max
@@ -459,6 +460,18 @@ def get_segment_hr_history(
 ) -> dict:
     try:
         return segment_hr_history(db, day or date.today(), months)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/temperature-hr-model")
+def get_temperature_hr_model(
+    months: int = Query(DEFAULT_MODEL_MONTHS),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return temperature_hr_model(db, day or date.today(), months)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
