@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -14,7 +13,8 @@ from ..database.models.lactate_threshold_history import LactateThresholdHistory
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_request_cache import cached_activity_details, cached_get, cached_set, get_cache, get_or_set
-from .training_stress_service import TrainingStressService
+from .load_windows import complete_sum, load_ratio_7_28
+from .training_stress_service import LOAD_VERSION, TrainingStressService
 
 
 class CoachingAnalysisService:
@@ -58,8 +58,7 @@ class CoachingAnalysisService:
             for activity in activities
             if is_running_activity(activity, include_treadmill=include_treadmill)
         ]
-        daily_load = self._daily_training_load(activities, warmup_start, end_date)
-        banister = self._banister_model(daily_load, start_date, end_date)
+        banister = self._banister_model(start_date, end_date)
         thresholds = self._threshold_estimates(running_activities, end_date)
         polarized = self._polarized_distribution(
             running_activities,
@@ -85,7 +84,7 @@ class CoachingAnalysisService:
             "diagnostics": diagnostics,
             "calculated_at": datetime.now(timezone.utc).isoformat(),
             "model_notes": [
-                "Fitness/fatigue uses 42/7 day impulse-response EMA over daily training load.",
+                "Fitness/fatigue uses canonical all-sport daily TSS (42/7). Treadmill filtering applies to running analysis only.",
                 "Intensity distribution is time in LT1/LT2 buckets from detailed HR samples when available, otherwise average HR fallback.",
                 "LT2 uses latest lactate threshold HR/speed from Garmin/history. LT1 is estimated heuristically when not directly measured.",
                 "HRV guidance compares recent RMSSD, sleep and resting HR with personal baselines.",
@@ -188,83 +187,48 @@ class CoachingAnalysisService:
             )
         ]
 
-    def _activity_load(self, activity: Activity) -> float:
-        if activity.training_stress_score and activity.training_stress_score > 0:
-            return float(activity.training_stress_score)
-        if activity.epoc and activity.epoc > 0:
-            return float(activity.epoc)
-        return float(self.tss_service.calculate_tss_for_activity(activity) or 0.0)
-
-    def _daily_training_load(
-        self,
-        activities: List[Activity],
-        start_date: date,
-        end_date: date,
-    ) -> Dict[date, float]:
-        daily = defaultdict(float)
-        for activity in activities:
-            if not activity.start_time:
-                continue
-            load = self._activity_load(activity)
-            if load > 0:
-                daily[activity.start_time.date()] += load
-
-        current = start_date
-        while current <= end_date:
-            daily.setdefault(current, 0.0)
-            current += timedelta(days=1)
-        return dict(daily)
-
-    def _banister_model(
-        self,
-        daily_load: Dict[date, float],
-        report_start: date,
-        end_date: date,
-    ) -> Dict[str, Any]:
-        fitness = 0.0
-        fatigue = 0.0
-        fitness_alpha = 1.0 - pow(2.718281828, -1.0 / self.FITNESS_TAU_DAYS)
-        fatigue_alpha = 1.0 - pow(2.718281828, -1.0 / self.FATIGUE_TAU_DAYS)
-        rows = []
-
-        for day in sorted(daily_load):
-            load = float(daily_load[day])
-            fitness = fitness + fitness_alpha * (load - fitness)
-            fatigue = fatigue + fatigue_alpha * (load - fatigue)
-            if day >= report_start:
-                rows.append(
-                    {
-                        "date": day.isoformat(),
-                        "load": round(load, 1),
-                        "fitness": round(fitness, 1),
-                        "fatigue": round(fatigue, 1),
-                        "performance": round(fitness - fatigue, 1),
-                    }
-                )
-
-        latest = rows[-1] if rows else {"fitness": 0, "fatigue": 0, "performance": 0, "load": 0}
-        previous_7_load = sum(v for d, v in daily_load.items() if end_date - timedelta(days=6) <= d <= end_date)
-        previous_28_load = sum(v for d, v in daily_load.items() if end_date - timedelta(days=27) <= d <= end_date)
-        avg_28 = previous_28_load / 4 if previous_28_load else 0
-        load_ratio = previous_7_load / avg_28 if avg_28 > 0 else None
+    def _banister_model(self, report_start: date, end_date: date) -> Dict[str, Any]:
+        """Preserve the coaching payload, not a second EMA or a running-only TSS."""
+        daily = self.tss_service.daily_load(min(report_start, end_date - timedelta(days=27)), end_date)
+        rows = [
+            {
+                "date": point["date"],
+                "load": point["tss"],
+                "fitness": point["ctl"],
+                "fatigue": point["atl"],
+                "performance": point["tsb"],
+                "coverage_status": point["coverage_status"],
+            }
+            for point in daily if point["date"] >= report_start.isoformat()
+        ]
+        latest = rows[-1]
+        loads = [point["tss"] for point in daily[-28:]]
+        previous_7_load = complete_sum(loads[-7:])
+        previous_28_load = complete_sum(loads)
+        load_ratio = load_ratio_7_28(loads)
 
         return {
             "model": "banister_fitness_fatigue",
+            "algorithm_version": LOAD_VERSION,
+            "load_unit": "tss",
+            "load_scope": "all_activities",
             "fitness_tau_days": self.FITNESS_TAU_DAYS,
             "fatigue_tau_days": self.FATIGUE_TAU_DAYS,
             "summary": {
                 "fitness": latest["fitness"],
                 "fatigue": latest["fatigue"],
                 "performance": latest["performance"],
-                "last_7_days_load": round(previous_7_load, 1),
-                "previous_28_days_weekly_avg_load": round(avg_28, 1),
-                "load_ratio_7d_to_28d_week": round(load_ratio, 2) if load_ratio is not None else None,
-                "status": self._banister_status(float(latest["performance"]), load_ratio),
+                "last_7_days_load": round(previous_7_load, 1) if previous_7_load is not None else None,
+                "previous_28_days_weekly_avg_load": round(previous_28_load / 4, 1) if previous_28_load is not None else None,
+                "load_ratio_7d_to_28d_week": round(load_ratio, 3) if load_ratio is not None else None,
+                "status": self._banister_status(latest["performance"], load_ratio),
             },
             "daily": rows,
         }
 
-    def _banister_status(self, performance: float, load_ratio: Optional[float]) -> str:
+    def _banister_status(self, performance: Optional[float], load_ratio: Optional[float]) -> str:
+        if performance is None:
+            return "insufficient_data"
         if load_ratio is not None and load_ratio > 1.5:
             return "rapid_load_increase"
         if performance < -20:

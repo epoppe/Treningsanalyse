@@ -13,6 +13,7 @@ from ..database.models import HRV, RestingHeartRate
 from ..database.models.activity import Activity
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
+from .load_windows import complete_sum
 from .metric_evidence import confidence_from_sample_count
 from .coaching_session_types import HARD_SESSION_TYPES
 from .ppap_metrics_service import PpapMetricsService
@@ -74,6 +75,7 @@ class AthleteCalibrationService:
             start = max(start, training_context.train_start)
         elif training_context is not None and hasattr(training_context, "history_start"):
             start = max(start, training_context.history_start)
+        self._ppap.prime_load_series(start, end)
         parameters = [
             self.calibrate_hrv_drop(start, end),
             self.calibrate_rhr_rise(start, end),
@@ -243,10 +245,8 @@ class AthleteCalibrationService:
         good_acwr: List[float] = []
         current = start + timedelta(days=42)
         while current <= end:
-            ctl = self._ppap.get_ctl(current)
-            atl = self._ppap.get_atl(current)
-            if ctl and atl and float(ctl) > 0:
-                acwr = float(atl) / float(ctl)
+            acwr = self._ppap.get_acwr(current)
+            if acwr is not None:
                 quality = self._hard_or_any_quality(current)
                 if quality is not None and quality >= 70 and acwr > 0.8:
                     good_acwr.append(acwr)
@@ -502,19 +502,4 @@ class AthleteCalibrationService:
         return round(total, 1) if found else None
 
     def _tss_sum(self, start: date, end: date) -> Optional[float]:
-        activities = (
-            self.db.query(Activity)
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= end,
-                )
-            )
-            .all()
-        )
-        total = 0.0
-        for activity in activities:
-            load = activity.training_stress_score or activity.epoc
-            if load:
-                total += float(load)
-        return total if total > 0 else None
+        return complete_sum(self._ppap.daily_tss(end, (end - start).days + 1))

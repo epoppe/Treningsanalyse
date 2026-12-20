@@ -84,12 +84,12 @@ METRIC_REGISTRY: Dict[str, Dict[str, Any]] = {
         "as_of": "day",
     },
     "weekly_load": {
-        "canonical_producer": "LoadVariabilityService._daily_loads (sum) / LoadProgressionService minutes",
-        "units": "tss_or_minutes",
+        "canonical_producer": "PpapMetricsService.daily_tss (7-day sum)",
+        "units": "tss",
         "freshness_key": "calibration_snapshot",
-        "fallback": 0,
+        "fallback": None,
         "as_of": "week_end",
-        "note": "Prefer LoadProgressionService for volume minutes; LoadVariability for TSS monotony",
+        "note": "LoadProgressionService reports running minutes separately.",
     },
     "monotony": {
         "canonical_producer": "LoadVariabilityService.analyze",
@@ -107,11 +107,11 @@ METRIC_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "readiness": {
         "canonical_producer": "PpapMetricsService.get_readiness_component('readiness.total_score')",
-        "units": "garmin_0_100",
+        "units": "score_0_100",
         "freshness_key": "hrv_baseline",
         "fallback": "missing",
         "as_of": "day",
-        "note": "Live coaching uses Garmin total_score — not MCP readiness_score composite",
+        "note": "Live coaching uses local total_score — not MCP readiness_score composite",
     },
 }
 

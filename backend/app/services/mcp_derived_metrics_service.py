@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime, timedelta, timezone
-from statistics import mean, median as stats_median, pstdev
+from statistics import mean, median as stats_median
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
@@ -13,6 +13,7 @@ from ..database.models.activity import Activity, GarminPerformanceMetric
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
+from .load_windows import foster
 from .performance_metrics_service import PerformanceMetricsService
 from .ppap_metrics_service import (
     COACHING_ZONE_METRICS,
@@ -32,7 +33,10 @@ RACE_DISTANCES_M = {
 
 # Metrikker som leser den delte CTL/ATL/TSB-load-serien; disse primes én gang per
 # tidsserie-vindu i stedet for å bygges på nytt per dag.
-LOAD_SERIES_METRICS = {"fitness.ctl", "fitness.atl", "fitness.tsb", "fitness.form"}
+LOAD_SERIES_METRICS = {
+    "fitness.ctl", "fitness.atl", "fitness.tsb", "fitness.form",
+    "load.acwr", "load.monotony", "load.strain",
+}
 
 
 class McpDerivedMetricsService:
@@ -505,34 +509,13 @@ class McpDerivedMetricsService:
         )
 
     def _load_acwr(self, day: date) -> Optional[float]:
-        row = self._garmin_row(day)
-        if row is not None:
-            if row.daily_acute_chronic_workload_ratio is not None:
-                return round(float(row.daily_acute_chronic_workload_ratio), 3)
-            if row.acwr_percent is not None:
-                return round(float(row.acwr_percent) / 100.0, 3)
-        analysis = self._coaching(day)
-        ratio = analysis.get("banister", {}).get("summary", {}).get("load_ratio_7d_to_28d_week")
+        # Garmin's own ACWR is exposed separately under performance.*.
+        ratio = self._ppap.get_acwr(day)
         return round(float(ratio), 3) if ratio is not None else None
 
     def _load_monotony_strain(self, day: date) -> Tuple[Optional[float], Optional[float]]:
-        start = day - timedelta(days=6)
-        analysis = self._coaching(day, days=90)
-        daily_rows = analysis.get("banister", {}).get("daily", [])
-        loads = [
-            float(row["load"])
-            for row in daily_rows
-            if start.isoformat() <= row["date"] <= day.isoformat()
-        ]
-        if len(loads) < 3:
-            return None, None
-        avg_load = mean(loads)
-        std_load = pstdev(loads)
-        if std_load <= 0:
-            return None, None
-        monotony = avg_load / std_load
-        strain = sum(loads) * monotony
-        return round(monotony, 2), round(strain, 1)
+        monotony, strain, _ = foster(self._ppap.daily_tss(day, 7))
+        return monotony, strain
 
     def _banister_scores(self, day: date) -> Tuple[Optional[float], Optional[float], Optional[float]]:
         summary = self._coaching(day).get("banister", {}).get("summary", {})

@@ -113,7 +113,7 @@ class DataQualitySnapshotService:
                 "hrv": trend.get("hrv_coverage"),
                 "sleep": trend.get("sleep_coverage"),
                 "rhr": trend.get("rhr_coverage"),
-                "tss_epoc_activity_share": trend.get("tss_epoc_activity_share"),
+                "tss_activity_share": trend.get("tss_activity_share"),
                 "activity_count": trend.get("activity_count"),
                 "sample_days": trend.get("sample_count"),
             },

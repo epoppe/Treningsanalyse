@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..database.models.coaching_v5 import AthleteFeedback
 from .athlete_feedback_service import AthleteFeedbackService
 from .outcome_maturity import SHORT_TERM_LAG_DAYS
@@ -27,7 +28,7 @@ class PerceivedLoadService:
         duration_min = (float(activity.duration) / 60.0) if activity.duration else None
         rpe = feedback.get("rpe") if feedback else None
         srpe = round(duration_min * rpe, 1) if duration_min and rpe else None
-        tss = activity.training_stress_score or activity.epoc
+        tss = activity_tss(activity)
         te = activity.total_training_effect
         flags: List[str] = []
         expected_srpe = None
@@ -88,7 +89,7 @@ class PerceivedLoadService:
             if activity is None or not activity.duration or row.rpe is None:
                 continue
             duration_min = float(activity.duration) / 60.0
-            tss = activity.training_stress_score or activity.epoc
+            tss = activity_tss(activity)
             if not tss:
                 continue
             expected = min(10.0, max(2.0, 2.5 + float(tss) / max(duration_min, 1) * 3.5))

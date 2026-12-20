@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..database.models.coaching_v5 import AthleteFeedback, RecommendationExecution, RecommendationRecord
 from ..utils.activity_filters import is_running_activity
 from .athlete_feedback_service import feedback_on_or_before
@@ -281,7 +282,7 @@ class CanonicalProspectiveObservationService:
                 )
             evidence_weight = EXPLICIT_EVIDENCE_WEIGHT
             if activity_id and activity_id in activities:
-                actual_load = _activity_load(activities[activity_id])
+                actual_load = activity_tss(activities[activity_id])
                 if actual_type is None:
                     actual_type = _session_hint(activities[activity_id])
         else:
@@ -296,7 +297,7 @@ class CanonicalProspectiveObservationService:
             elif legacy is not None:
                 activity, why, confidence = legacy
                 activity_id = activity.activity_id
-                actual_load = _activity_load(activity)
+                actual_load = activity_tss(activity)
                 actual_type = _session_hint(activity)
                 execution_status = _legacy_execution_status(tip.recommended_workout_type, actual_type)
                 match_source = "legacy_heuristic"
@@ -631,14 +632,6 @@ def _execution_for_chain(
         return None
     found.sort(key=lambda row: (_aware(row.linked_at), row.id or 0), reverse=True)
     return found[0]
-
-
-def _activity_load(activity: Activity) -> Optional[float]:
-    if activity.training_stress_score is not None:
-        return float(activity.training_stress_score)
-    if activity.epoc is not None:
-        return float(activity.epoc)
-    return None
 
 
 def _session_hint(activity: Activity) -> Optional[str]:

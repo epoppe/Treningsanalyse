@@ -106,7 +106,7 @@ class LoadProgressionService:
             variability = self._variability.analyze(week_end)
         except Exception:
             variability = {}
-        monotony = (variability or {}).get("monotony")
+        monotony = (variability or {}).get("training_monotony")
         if monotony is not None and float(monotony) > MONOTONY_PROGRESSION_BLOCK:
             return False
         hrv = self._ppap.get_hrv_delta_pct(week_end)

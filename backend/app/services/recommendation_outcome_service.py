@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database.models import HRV, RestingHeartRate
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .canonical_prospective_observation import CanonicalProspectiveObservationService
@@ -73,7 +74,7 @@ class RecommendationOutcomeService:
                 end_date=next_activity.start_time.date() if next_activity.start_time else recommendation_date,
             )
             actual_type = classification.get("session_type")
-            actual_load = next_activity.training_stress_score or next_activity.epoc
+            actual_load = activity_tss(next_activity)
             session_quality = self._utility.session_quality_score(
                 next_activity.activity_id,
                 session_type=actual_type,
@@ -147,10 +148,10 @@ class RecommendationOutcomeService:
             if classified:
                 actual_type = classified
             if actual_load is None:
-                load = activity.training_stress_score or activity.epoc
+                load = activity_tss(activity)
                 actual_load = float(load) if load is not None else None
         elif activity is not None and observation.get("match_source") == "explicit_execution" and actual_load is None:
-            load = activity.training_stress_score or activity.epoc
+            load = activity_tss(activity)
             actual_load = float(load) if load is not None else None
         if activity is not None and observation.get("match_source") in {"legacy_heuristic", "explicit_execution"}:
             session_quality = self._utility.session_quality_score(

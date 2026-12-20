@@ -10,6 +10,7 @@ from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database.models.activity import Activity
+from .load_windows import complete_sum
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .adaptive_threshold_service import AdaptiveThresholdService
@@ -159,6 +160,7 @@ class TrainingResponseService:
         start = end - timedelta(days=lookback_days)
         if training_context is not None and hasattr(training_context, "train_start"):
             start = max(start, training_context.train_start)
+        self._ppap.prime_load_series(start, end)
         # Conservative family size for stimulus × outcome × lag search.
         family_size = max(1, len(STIMULUS_METRICS) * len(OUTCOME_METRICS) * len(lag_windows))
         relationships: List[Dict[str, Any]] = []
@@ -535,24 +537,8 @@ class TrainingResponseService:
         return totals
 
     def _weekly_tss_sum(self, start: date, end: date) -> Optional[float]:
-        activities = (
-            self.db.query(Activity)
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= end,
-                )
-            )
-            .all()
-        )
-        total = 0.0
-        for activity in activities:
-            if not is_running_activity(activity):
-                continue
-            tss = activity.training_stress_score or activity.epoc
-            if tss:
-                total += float(tss)
-        return round(total, 1) if total > 0 else None
+        total = complete_sum(self._ppap.daily_tss(end, (end - start).days + 1))
+        return round(total, 1) if total is not None else None
 
     def _session_type_minutes(
         self,

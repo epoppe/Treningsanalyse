@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from statistics import mean, pstdev
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func
@@ -17,7 +16,7 @@ from .coaching_session_types import HARD_SESSION_TYPES
 from .coaching_constants import HARD_DAYS_7D_MAX, MONOTONY_HIGH, RAPID_LOAD_RATIO
 from .ppap_metrics_service import PpapMetricsService
 from .session_classifier_service import SessionClassifierService
-from .training_stress_service import TrainingStressService
+from .load_windows import complete_sum, foster
 
 HARD_DENSITY_7D_HIGH = HARD_DAYS_7D_MAX
 
@@ -34,7 +33,6 @@ class LoadVariabilityService:
         self.db = db
         self.storage = storage
         self._ppap = ppap or PpapMetricsService(db, storage)
-        self._tss = TrainingStressService(db)
         self._classifier = SessionClassifierService(db, storage)
 
     def analyze(
@@ -44,30 +42,16 @@ class LoadVariabilityService:
         window_days: int = 7,
     ) -> Dict[str, Any]:
         day = day or date.today()
-        start = day - timedelta(days=window_days - 1)
-        daily_loads = self._daily_loads(start, day)
-        loads = list(daily_loads.values())
-
-        monotony = None
-        strain = None
-        variability = None
-        if len(loads) >= 3:
-            avg = mean(loads)
-            std = pstdev(loads) if len(loads) > 1 else 0.0
-            variability = round(std, 2)
-            if std > 0:
-                monotony = round(avg / std, 2)
-                strain = round(sum(loads) * monotony, 1)
+        series = self._ppap.daily_tss(day, 2 * window_days)
+        loads = series[window_days:]
+        monotony, strain, variability = foster(loads)
 
         hard_7 = self._hard_day_count(day, 7)
         hard_14 = self._hard_day_count(day, 14)
-        consecutive = self._max_consecutive_load_days(daily_loads)
-
-        load_7 = sum(loads)
-        prior_start = start - timedelta(days=window_days)
-        prior_loads = self._daily_loads(prior_start, start - timedelta(days=1))
-        prior_sum = sum(prior_loads.values())
-        rapid_ratio = (load_7 / prior_sum) if prior_sum > 0 else None
+        consecutive = self._max_consecutive_load_days(loads)
+        current_sum = complete_sum(loads)
+        prior_sum = complete_sum(series[:window_days])
+        rapid_ratio = current_sum / prior_sum if current_sum is not None and prior_sum else None
 
         flags: List[str] = []
         if monotony is not None and monotony >= MONOTONY_HIGH:
@@ -82,7 +66,7 @@ class LoadVariabilityService:
             flags.append("inadequate_recovery_spacing")
 
         confidence = confidence_from_sample_count(
-            sum(1 for v in loads if v > 0),
+            sum(1 for v in loads if v is not None and v > 0),
             min_samples=3,
             target_samples=7,
         )
@@ -90,6 +74,7 @@ class LoadVariabilityService:
         return {
             "date": day.isoformat(),
             "window_days": window_days,
+            "known_days": sum(v is not None for v in loads),
             "daily_load_variability": variability,
             "training_monotony": monotony,
             "training_strain": strain,
@@ -106,38 +91,6 @@ class LoadVariabilityService:
                 "note": "ACWR/monotony are descriptive risk markers — not injury predictions.",
             },
         }
-
-    def _daily_loads(self, start: date, end: date) -> Dict[date, float]:
-        activities = (
-            self.db.query(Activity)
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= end,
-                )
-            )
-            .all()
-        )
-        daily: Dict[date, float] = {}
-        current = start
-        while current <= end:
-            daily[current] = 0.0
-            current += timedelta(days=1)
-        for activity in activities:
-            if not activity.start_time:
-                continue
-            day = activity.start_time.date()
-            if day not in daily:
-                continue
-            load = activity.training_stress_score or activity.epoc
-            if load:
-                daily[day] += float(load)
-            else:
-                try:
-                    daily[day] += float(self._tss.calculate_tss_for_activity(activity) or 0.0)
-                except Exception:
-                    pass
-        return daily
 
     def _hard_day_count(self, day: date, window: int) -> int:
         start = day - timedelta(days=window - 1)
@@ -168,11 +121,11 @@ class LoadVariabilityService:
         return len(hard_days)
 
     @staticmethod
-    def _max_consecutive_load_days(daily_loads: Dict[date, float]) -> int:
+    def _max_consecutive_load_days(daily_loads: List[Optional[float]]) -> int:
         best = 0
         run = 0
-        for day in sorted(daily_loads):
-            if daily_loads[day] > 0:
+        for value in daily_loads:
+            if value is not None and value > 0:
                 run += 1
                 best = max(best, run)
             else:

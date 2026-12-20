@@ -12,6 +12,7 @@ from ..database.models import HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
+from .load_windows import load_ratio_7_28
 from .performance_metrics_service import PerformanceMetricsService
 from .training_readiness_service import TrainingReadinessService
 from .training_stress_service import TrainingStressService
@@ -68,8 +69,6 @@ SLEEP_DEBT_TARGET_SECONDS = 8 * 3600
 class PpapMetricsService:
     """PPAP-aligned metrics (CTL/ATL/TSB, rollups) shared by MCP and REST."""
 
-    CTL_TAU_DAYS = 42
-    ATL_TAU_DAYS = 7
     HRV_BASELINE_DAYS = 28
     LOAD_WARMUP_DAYS = 400
     POLARIZED_WINDOW_DAYS = 28
@@ -78,7 +77,7 @@ class PpapMetricsService:
         self.db = db
         self.storage = storage
         self._tss_service = TrainingStressService(db)
-        self._load_by_date: Optional[Dict[str, Dict[str, float]]] = None
+        self._load_by_date: Optional[Dict[str, Dict[str, Any]]] = None
         self._load_series_start: Optional[date] = None
         self._load_series_end: Optional[date] = None
         self._duration_curve_cache: Optional[Dict[str, Any]] = None
@@ -98,52 +97,9 @@ class PpapMetricsService:
         gir korrekt verdi for hvilken som helst dag i intervallet – vi trenger
         derfor ikke bygge på nytt per dag.
         """
-        daily_tss: Dict[str, float] = {}
-        activities = (
-            self.db.query(Activity)
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start_date,
-                    func.date(Activity.start_time) <= end_date,
-                )
-            )
-            .order_by(Activity.start_time)
-            .all()
-        )
-        for activity in activities:
-            try:
-                tss = float(self._tss_service.calculate_tss_for_activity(activity))
-            except Exception:
-                continue
-            if tss <= 0 or activity.start_time is None:
-                continue
-            day_key = activity.start_time.date().isoformat()
-            daily_tss[day_key] = daily_tss.get(day_key, 0.0) + tss
-
-        ctl = 0.0
-        atl = 0.0
-        initialized = False
-        series: Dict[str, Dict[str, float]] = {}
-        current = start_date
-        while current <= end_date:
-            day_key = current.isoformat()
-            tss_today = daily_tss.get(day_key, 0.0)
-            if not initialized and tss_today > 0:
-                ctl = tss_today
-                atl = tss_today
-                initialized = True
-            elif initialized:
-                ctl = ctl + (tss_today - ctl) / self.CTL_TAU_DAYS
-                atl = atl + (tss_today - atl) / self.ATL_TAU_DAYS
-            series[day_key] = {
-                "tss": round(tss_today, 1),
-                "ctl": round(ctl, 1),
-                "atl": round(atl, 1),
-                "tsb": round(ctl - atl, 1),
-            }
-            current += timedelta(days=1)
-
-        self._load_by_date = series
+        self._load_by_date = {
+            row["date"]: row for row in self._tss_service.daily_load(start_date, end_date)
+        }
         self._load_series_start = start_date
         self._load_series_end = end_date
 
@@ -181,12 +137,22 @@ class PpapMetricsService:
             return
         self._build_load_series(needed_start, end_day)
 
-    def get_load_metrics(self, day: date) -> Dict[str, Optional[float]]:
+    def get_load_metrics(self, day: date) -> Dict[str, Any]:
         self.ensure_load_series(day)
         payload = (self._load_by_date or {}).get(day.isoformat())
         if payload is None:
             return {"tss": None, "ctl": None, "atl": None, "tsb": None}
         return payload
+
+    def daily_tss(self, end: date, days: int) -> list[float | None]:
+        self.ensure_load_series(end)
+        return [
+            self.get_load_metrics(end - timedelta(days=offset))["tss"]
+            for offset in reversed(range(days))
+        ]
+
+    def get_acwr(self, day: date) -> Optional[float]:
+        return load_ratio_7_28(self.daily_tss(day, 28))
 
     def get_ctl(self, day: date) -> Optional[float]:
         return self.get_load_metrics(day).get("ctl")
@@ -373,6 +339,11 @@ class PpapMetricsService:
                 if hasattr(service, "close"):
                     service.close()
         payload = self._readiness_cache[day]
+        if payload.get("error") or (
+            field in {"total_score", "form_score"}
+            and (payload.get("details") or {}).get("form_value") is None
+        ):
+            return None
         if field == "total_score":
             value = payload.get("total_score")
         else:

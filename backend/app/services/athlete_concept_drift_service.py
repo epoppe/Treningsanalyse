@@ -10,6 +10,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..database.models.coaching_v5 import AthleteFeedback
 from ..utils.activity_filters import is_running_activity
 from .ppap_metrics_service import PpapMetricsService
@@ -122,7 +123,7 @@ class AthleteConceptDriftService:
         activities = self._running_activities(start, end)
         values: List[float] = []
         for act in activities:
-            load = act.training_stress_score or act.epoc
+            load = activity_tss(act)
             if load is None or float(load) <= 0:
                 continue
             act_day = act.start_time.date() if hasattr(act.start_time, "date") else None
@@ -151,7 +152,7 @@ class AthleteConceptDriftService:
             "values": values,
             "sample_count": len(values),
             "lag_days": 1,
-            "variables": ["training_stress_score|epoc", "hrv_delta_pct", "rhr_delta_bpm"],
+            "variables": ["training_stress_score", "hrv_delta_pct", "rhr_delta_bpm"],
         }
 
     def _rpe_load_signals(self, start: date, end: date) -> Dict[str, Any]:
@@ -168,7 +169,7 @@ class AthleteConceptDriftService:
             act_day = act.start_time.date() if hasattr(act.start_time, "date") else None
             if act_day is None or act_day < start or act_day > end:
                 continue
-            load = act.training_stress_score or act.epoc
+            load = activity_tss(act)
             if load is None or float(load) <= 0:
                 continue
             rpe = float(fb.rpe)
@@ -176,7 +177,7 @@ class AthleteConceptDriftService:
         return {
             "values": values,
             "sample_count": len(values),
-            "variables": ["athlete_feedback.rpe", "training_stress_score|epoc"],
+            "variables": ["athlete_feedback.rpe", "training_stress_score"],
             "requires": "athlete_feedback.rpe",
         }
 
