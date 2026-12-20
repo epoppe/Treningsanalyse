@@ -7,6 +7,7 @@ Dry-run er standard. Permanent lagring krever --apply. Ingen Garmin-kall.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import signal
 import sqlite3
@@ -57,8 +58,11 @@ from scripts.validate_steady_running_segments import (  # noqa: E402
     validate_output_paths,
 )
 
-CHECKPOINT_KEY = "steady_segment_rebuild"
+LEGACY_CHECKPOINT_KEY = "steady_segment_rebuild"
+CHECKPOINT_PREFIX = "steady_segment_rebuild:"
 JOB_TYPE = "steady_segment_rebuild"
+SCOPE_FULL_RANGE = "FULL_RANGE"
+SCOPE_SINGLE_ACTIVITY = "SINGLE_ACTIVITY"
 LOCK_NAME = "steady_segment_rebuild"
 LOCK_TTL_SECONDS = 3600
 DEFAULT_BATCH_SIZE = 25
@@ -137,38 +141,138 @@ def _empty_counters() -> Dict[str, Any]:
     }
 
 
-def _checkpoint_compatible(meta: Dict[str, Any], start: date, end: date, params: str) -> bool:
-    return (
-        meta.get("job_type") == JOB_TYPE
-        and meta.get("start") == start.isoformat()
-        and meta.get("end") == end.isoformat()
-        and meta.get("algorithm_version") == segment_service.ALGORITHM_VERSION
-        and meta.get("parameter_hash") == params
-    )
+def job_scope(activity_id: Optional[str]) -> str:
+    return SCOPE_SINGLE_ACTIVITY if activity_id else SCOPE_FULL_RANGE
 
 
-def load_checkpoint(db) -> Optional[Dict[str, Any]]:
-    row = db.query(SyncState).filter_by(key=CHECKPOINT_KEY).one_or_none()
+def job_identity(
+    start: date,
+    end: date,
+    activity_id: Optional[str],
+    params: str,
+) -> Dict[str, Any]:
+    """Full jobbidentitet. Batchstørrelse og max_batches hører ikke hit."""
+    return {
+        "job_type": JOB_TYPE,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "scope": job_scope(activity_id),
+        "activity_id": None if activity_id is None else str(activity_id),
+        "algorithm_version": segment_service.ALGORITHM_VERSION,
+        "parameter_hash": params,
+    }
+
+
+def checkpoint_key(start: date, end: date, activity_id: Optional[str]) -> str:
+    """Deterministisk nøkkel for én jobb. Versjon og parametre ligger i meta."""
+    scope = {
+        "job_type": JOB_TYPE,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "scope": job_scope(activity_id),
+        "activity_id": None if activity_id is None else str(activity_id),
+    }
+    digest = hashlib.sha256(
+        json.dumps(scope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return f"{CHECKPOINT_PREFIX}{digest}"
+
+
+def identity_differences(meta: Dict[str, Any], identity: Dict[str, Any]) -> List[str]:
+    differences = []
+    if meta.get("scope") not in {SCOPE_FULL_RANGE, SCOPE_SINGLE_ACTIVITY}:
+        differences.append("sjekkpunktet mangler entydig scope")
+    for field, label in (
+        ("job_type", "jobbtype"),
+        ("start", "startdato"),
+        ("end", "sluttdato"),
+        ("scope", "scope"),
+        ("activity_id", "activity_id"),
+        ("algorithm_version", "algoritmeversjon"),
+        ("parameter_hash", "parameterhash"),
+    ):
+        if meta.get(field) != identity.get(field):
+            differences.append(f"{label}: lagret {meta.get(field)!r}, gjeldende {identity.get(field)!r}")
+    return differences
+
+
+def load_checkpoint(db, key: str) -> Optional[Dict[str, Any]]:
+    row = db.query(SyncState).filter_by(key=key).one_or_none()
     if row is None or not row.meta:
         return None
     return dict(row.meta)
 
 
-def save_checkpoint(db, meta: Dict[str, Any]) -> None:
-    row = db.query(SyncState).filter_by(key=CHECKPOINT_KEY).one_or_none()
+def save_checkpoint(db, key: str, meta: Dict[str, Any]) -> None:
+    row = db.query(SyncState).filter_by(key=key).one_or_none()
     if row is None:
-        row = SyncState(key=CHECKPOINT_KEY)
+        row = SyncState(key=key)
         db.add(row)
     row.meta = meta
     row.last_synced_at = _utcnow().replace(tzinfo=None)
     db.commit()
 
 
-def reset_checkpoint(db) -> None:
-    row = db.query(SyncState).filter_by(key=CHECKPOINT_KEY).one_or_none()
+def reset_checkpoint(db, key: str) -> None:
+    row = db.query(SyncState).filter_by(key=key).one_or_none()
     if row is not None:
         db.delete(row)
         db.commit()
+
+
+def _is_rebuild_checkpoint(key: str) -> bool:
+    return key == LEGACY_CHECKPOINT_KEY or key.startswith(CHECKPOINT_PREFIX)
+
+
+def list_checkpoints(db) -> List[Dict[str, Any]]:
+    rows = db.query(SyncState).order_by(SyncState.key).all()
+    listed = []
+    current_params = parameter_hash()
+    for row in rows:
+        if not _is_rebuild_checkpoint(row.key):
+            continue
+        meta = dict(row.meta or {})
+        legacy = row.key == LEGACY_CHECKPOINT_KEY or meta.get("scope") not in {
+            SCOPE_FULL_RANGE,
+            SCOPE_SINGLE_ACTIVITY,
+        }
+        can_resume = (
+            not legacy
+            and meta.get("algorithm_version") == segment_service.ALGORITHM_VERSION
+            and meta.get("parameter_hash") == current_params
+            and meta.get("status") in {"RUNNING", "PAUSED", "INTERRUPTED", "COMPLETE"}
+        )
+        listed.append(
+            {
+                "checkpoint_key": row.key,
+                "job_identity": {
+                    "job_type": meta.get("job_type"),
+                    "start": meta.get("start"),
+                    "end": meta.get("end"),
+                    "scope": meta.get("scope"),
+                    "activity_id": meta.get("activity_id"),
+                    "algorithm_version": meta.get("algorithm_version"),
+                    "parameter_hash": meta.get("parameter_hash"),
+                },
+                "start": meta.get("start"),
+                "end": meta.get("end"),
+                "scope": meta.get("scope") or "UNKNOWN",
+                "activity_id": meta.get("activity_id"),
+                "status": meta.get("status"),
+                "algorithm_version": meta.get("algorithm_version"),
+                "processed": meta.get("processed"),
+                "outstanding_errors": len(meta.get("outstanding") or []),
+                "updated_at": meta.get("updated_at"),
+                "can_resume": can_resume,
+                "legacy": legacy,
+            }
+        )
+    return listed
+
+
+def _require_lock(db, owner: str) -> None:
+    if not heartbeat_lock(db, LOCK_NAME, owner, ttl_seconds=LOCK_TTL_SECONDS):
+        raise RebuildError("Mistet låsen for historisk segmentjobb. Stopper før videre skriving.")
 
 
 def _activity_query(db, start: date, end: date, activity_id: Optional[str]):
@@ -418,6 +522,7 @@ def _checkpoint_payload(
     *,
     start: date,
     end: date,
+    activity_id: Optional[str],
     params: str,
     cursor_time: Optional[datetime],
     cursor_id: Optional[str],
@@ -430,6 +535,8 @@ def _checkpoint_payload(
         "job_type": JOB_TYPE,
         "start": start.isoformat(),
         "end": end.isoformat(),
+        "scope": job_scope(activity_id),
+        "activity_id": None if activity_id is None else str(activity_id),
         "algorithm_version": segment_service.ALGORITHM_VERSION,
         "parameter_hash": params,
         "last_start_time": None if cursor_time is None else cursor_time.isoformat(),
@@ -487,6 +594,8 @@ def run_rebuild(
     resumed = False
     batches = 0
     status = "RUNNING"
+    identity = job_identity(start, end, activity_id, params)
+    state_key = checkpoint_key(start, end, activity_id)
     try:
         if apply and acquire_lock:
             if not try_acquire_lock(db, LOCK_NAME, owner, ttl_seconds=LOCK_TTL_SECONDS):
@@ -494,11 +603,22 @@ def run_rebuild(
             locked = True
 
         if apply and resume:
-            meta = load_checkpoint(db)
+            meta = load_checkpoint(db, state_key)
             if meta is None:
+                legacy = load_checkpoint(db, LEGACY_CHECKPOINT_KEY)
+                if legacy is not None:
+                    raise RebuildError(
+                        "Fant et eldre sjekkpunkt uten entydig jobbidentitet. "
+                        "Det slettes ikke automatisk, og gjenopptakelse avvises."
+                    )
                 raise RebuildError("Fant ikke noe sjekkpunkt å gjenoppta")
-            if not _checkpoint_compatible(meta, start, end, params):
-                raise RebuildError("Sjekkpunktet matcher ikke datointervall, algoritmeversjon eller parameterhash")
+            differences = identity_differences(meta, identity)
+            if differences:
+                detail = "; ".join(differences)
+                extra = ""
+                if meta.get("algorithm_version") != identity["algorithm_version"] or meta.get("parameter_hash") != identity["parameter_hash"]:
+                    extra = " En ny kjøring er nødvendig."
+                raise RebuildError(f"Kan ikke gjenoppta jobben: {detail}.{extra}")
             counters = dict(meta.get("counters") or _empty_counters())
             counters["errors"] = dict(counters.get("errors") or {})
             outstanding = {item["activity_id"]: item for item in meta.get("outstanding") or []}
@@ -518,6 +638,8 @@ def run_rebuild(
                     break
                 if int(failure.get("attempts") or 0) >= MAX_RETRY_ATTEMPTS:
                     continue
+                if locked:
+                    _require_lock(db, owner)
                 activity = (
                     _activity_query(db, start, end, activity_key)
                     .filter(Activity.activity_id == activity_key)
@@ -559,6 +681,8 @@ def run_rebuild(
                 if not _in_local_range(activity, start, end):
                     batch_last = cursor_candidate
                     continue
+                if apply and locked:
+                    _require_lock(db, owner)
                 before = dict(run_counters)
                 before["errors"] = dict(run_counters["errors"])
                 process_activity(
@@ -586,12 +710,14 @@ def run_rebuild(
             batches += 1
             if apply and batch_last is not None:
                 if locked:
-                    heartbeat_lock(db, LOCK_NAME, owner, ttl_seconds=LOCK_TTL_SECONDS)
+                    _require_lock(db, owner)
                 save_checkpoint(
                     db,
+                    state_key,
                     _checkpoint_payload(
                         start=start,
                         end=end,
+                        activity_id=activity_id,
                         params=params,
                         cursor_time=cursor[0],
                         cursor_id=cursor[1],
@@ -623,11 +749,15 @@ def run_rebuild(
                 status = "PAUSED"
 
         if apply and status in {"COMPLETE", "INTERRUPTED", "PAUSED"} and cursor is not None:
+            if locked:
+                _require_lock(db, owner)
             save_checkpoint(
                 db,
+                state_key,
                 _checkpoint_payload(
                     start=start,
                     end=end,
+                    activity_id=activity_id,
                     params=params,
                     cursor_time=cursor[0],
                     cursor_id=cursor[1],
@@ -638,11 +768,15 @@ def run_rebuild(
                 ),
             )
         elif apply and status == "COMPLETE" and cursor is None:
+            if locked:
+                _require_lock(db, owner)
             save_checkpoint(
                 db,
+                state_key,
                 _checkpoint_payload(
                     start=start,
                     end=end,
+                    activity_id=activity_id,
                     params=params,
                     cursor_time=None,
                     cursor_id=None,
@@ -663,6 +797,9 @@ def run_rebuild(
             "job_status": "DRY_RUN" if not apply else status,
             "dry_run": not apply,
             "resumed": resumed,
+            "checkpoint_key": state_key,
+            "scope": job_scope(activity_id),
+            "activity_id": activity_id,
             "algorithm_version": segment_service.ALGORITHM_VERSION,
             "parameter_hash": params,
             "examined_activities": examined,
@@ -710,11 +847,65 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--reset-checkpoint", action="store_true")
+    parser.add_argument("--list-checkpoints", action="store_true")
     parser.add_argument("--activity-id", default=None)
     parser.add_argument("--output-json", default=None)
     parser.add_argument("--database", default=None)
     parser.add_argument("--data-dir", default=None)
     return parser.parse_args(argv)
+
+
+def validate_cli(args: argparse.Namespace) -> Optional[str]:
+    """Valider argumenter før databasen åpnes for skriving."""
+    if args.dry_run and args.apply:
+        return "--apply og --dry-run kan ikke brukes samtidig."
+    if args.dry_run and args.resume:
+        return "--dry-run og --resume kan ikke brukes samtidig."
+    if args.dry_run and args.reset_checkpoint:
+        return "--dry-run og --reset-checkpoint kan ikke brukes samtidig."
+    if args.resume and args.reset_checkpoint:
+        return "--resume og --reset-checkpoint kan ikke brukes samtidig."
+    if args.list_checkpoints and (args.apply or args.resume or args.reset_checkpoint):
+        return "--list-checkpoints kan ikke kombineres med --apply, --resume eller --reset-checkpoint."
+    if args.reset_checkpoint and (args.apply or args.resume):
+        return "--reset-checkpoint kan ikke kombineres med --apply eller --resume."
+    if args.resume and not args.apply:
+        return "--resume krever --apply."
+    if args.list_checkpoints:
+        return None
+    if args.start is None or args.end is None:
+        if args.reset_checkpoint:
+            return "--reset-checkpoint krever --start og --end for den valgte jobben."
+        return "--start og --end er påkrevd."
+    return None
+
+
+def reset_selected_checkpoint(
+    database_path: Path,
+    start: date,
+    end: date,
+    activity_id: Optional[str],
+) -> str:
+    """Nullstill bare den valgte jobbidentiteten under den ordinære jobblåsen."""
+    db, engine = _writable_session(database_path)
+    owner = f"reset-{uuid.uuid4().hex[:12]}"
+    locked = False
+    try:
+        if not try_acquire_lock(db, LOCK_NAME, owner, ttl_seconds=LOCK_TTL_SECONDS):
+            raise RebuildError("En aktiv historisk segmentjobb har gyldig lås. Nullstilling avvises.")
+        locked = True
+        _require_lock(db, owner)
+        key = checkpoint_key(start, end, activity_id)
+        reset_checkpoint(db, key)
+        return key
+    finally:
+        if locked:
+            try:
+                release_lock(db, LOCK_NAME, owner)
+            except Exception:
+                db.rollback()
+        db.close()
+        engine.dispose()
 
 
 def _resolve_paths(args: argparse.Namespace) -> Tuple[Path, Path]:
@@ -730,28 +921,31 @@ def _resolve_paths(args: argparse.Namespace) -> Tuple[Path, Path]:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
-    if args.apply and args.dry_run:
-        print("--apply og --dry-run kan ikke brukes samtidig.", file=sys.stderr)
-        return 2
-    if args.resume and args.reset_checkpoint:
-        print("--resume og --reset-checkpoint kan ikke brukes samtidig.", file=sys.stderr)
-        return 2
-    if args.resume and not args.apply:
-        print("--resume krever --apply.", file=sys.stderr)
+    error = validate_cli(args)
+    if error:
+        print(error, file=sys.stderr)
         return 2
     database_path, data_dir = _resolve_paths(args)
-    if args.reset_checkpoint and not args.apply and not args.dry_run and args.start is None:
-        db, engine = _writable_session(database_path)
+
+    if args.list_checkpoints:
+        db, engine = _readonly_session(database_path)
         try:
-            reset_checkpoint(db)
+            listed = list_checkpoints(db)
         finally:
             db.close()
             engine.dispose()
-        print("Sjekkpunktet er nullstilt. Lagrede segmenter er beholdt.")
+        print(json.dumps(listed, ensure_ascii=False, indent=2))
         return 0
-    if args.start is None or args.end is None:
-        print("--start og --end er påkrevd.", file=sys.stderr)
-        return 2
+
+    if args.reset_checkpoint:
+        try:
+            key = reset_selected_checkpoint(database_path, args.start, args.end, args.activity_id)
+        except RebuildError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"Sjekkpunktet {key} er nullstilt. Lagrede segmenter er beholdt.")
+        return 0
+
     if args.output_json:
         try:
             validate_output_paths(
@@ -766,13 +960,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     signal.signal(signal.SIGINT, _request_stop)
     apply = bool(args.apply)
-    if args.reset_checkpoint:
-        db, engine = _writable_session(database_path)
-        try:
-            reset_checkpoint(db)
-        finally:
-            db.close()
-            engine.dispose()
     try:
         report = run_rebuild(
             database_path=database_path,
