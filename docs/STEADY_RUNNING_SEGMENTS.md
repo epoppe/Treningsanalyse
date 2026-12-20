@@ -26,7 +26,7 @@ python scripts/validate_steady_running_segments.py --days 180
 
 Scriptet bruker `load_fit_series(..., allow_raw_materialize=False)`. Det gjør ingen Garmin-kall, ingen materialisering, ingen databaseoppdatering og ingen endring av Parquet. Bare `--output-json` og `--output-csv` skriver filer. Rapportene skal ikke committes.
 
-`--reference-time` setter vinduet for `--days`, slik at en kontroll kan gjentas uavhengig av dagens dato.
+`--reference-time` setter både nedre og øvre grense for `--days`, slik at senere aktiviteter ikke fortrenger utvalget når kontrollen gjentas.
 
 Rapporten skiller legitimt manglende FIT-data fra tekniske feil. Aktivitetsstatus er `SUCCESS`, `NO_FIT_DATA`, `PARQUET_NOT_FOUND`, `PARQUET_READ_ERROR`, `INVALID_SCHEMA`, `INVALID_ACTIVITY_ID`, `INVALID_TIMESERIES` eller `ANALYSIS_ERROR`. `validation_status` er `SUCCESS`, `PARTIAL_SUCCESS`, `FAILED` eller `NO_DATA`. Manglende eller uleselig Parquet er en feil i datakilden, ikke en aktivitet uten FIT-data.
 
