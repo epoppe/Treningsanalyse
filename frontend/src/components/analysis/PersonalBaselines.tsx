@@ -2,6 +2,7 @@
 
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { usePersonalBaselines } from "@/hooks/useAnalysisWorkspace";
+import type { ComparableHrAtSpeed } from "@/types/analysis";
 
 const LABELS: Record<string, string> = {
   hrv_rmssd: "HRV (RMSSD)",
@@ -14,6 +15,63 @@ const LABELS: Record<string, string> = {
   recovery_after_hard_h: "Restitusjon etter hard økt (t)",
 };
 
+const QUALITY_LABELS: Record<ComparableHrAtSpeed["quality"], string> = {
+  GOOD: "Godt datagrunnlag",
+  MODERATE: "Moderat datagrunnlag",
+  LOW: "Begrenset datagrunnlag",
+  INSUFFICIENT_DATA: "Utilstrekkelig datagrunnlag",
+};
+
+function formatNumber(value: number, digits = 1) {
+  return new Intl.NumberFormat("nb-NO", { maximumFractionDigits: digits }).format(value);
+}
+
+function formatHrDelta(value: number) {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded} bpm`;
+  if (rounded < 0) return `−${Math.abs(rounded)} bpm`;
+  return "0 bpm";
+}
+
+function ComparableHrSection({ comparison }: { comparison: ComparableHrAtSpeed }) {
+  const delta = comparison.median_hr_delta;
+  return (
+    <section className="mt-4 rounded-lg bg-slate-50 px-3 py-3">
+      <h3 className="text-sm font-semibold text-slate-900">Puls ved sammenlignbar løpsfart</h3>
+      {delta != null && comparison.conclude ? (
+        <p className="mt-1 text-lg font-semibold text-slate-900">{formatHrDelta(delta)}</p>
+      ) : (
+        <p className="mt-1 text-sm text-slate-600">Ingen konklusjon om utvikling</p>
+      )}
+      {comparison.median_hr_previous != null && (
+        <p className="mt-2 text-sm text-slate-700">Tidligere periode: {formatNumber(comparison.median_hr_previous, 0)} bpm</p>
+      )}
+      {comparison.median_hr_recent != null && (
+        <p className="text-sm text-slate-700">Siste periode: {formatNumber(comparison.median_hr_recent, 0)} bpm</p>
+      )}
+      {comparison.median_speed_previous_kmh != null && (
+        <p className="mt-2 text-sm text-slate-700">
+          Tidligere medianfart: {formatNumber(comparison.median_speed_previous_kmh)} km/t
+        </p>
+      )}
+      {comparison.median_speed_recent_kmh != null && (
+        <p className="text-sm text-slate-700">
+          Siste medianfart: {formatNumber(comparison.median_speed_recent_kmh)} km/t
+        </p>
+      )}
+      {comparison.comparable_speed_kmh != null && comparison.comparable_pace_min_per_km && (
+        <p className="text-sm text-slate-700">
+          Sammenlignbar fart: {formatNumber(comparison.comparable_speed_kmh)} km/t
+          {` (${comparison.comparable_pace_min_per_km} min/km)`}
+        </p>
+      )}
+      <p className="mt-2 text-sm text-slate-700">{comparison.pair_count} sammenlignbare øktpar</p>
+      <p className="text-sm text-slate-700">{QUALITY_LABELS[comparison.quality]}</p>
+      {comparison.explanation && <p className="mt-2 text-xs text-slate-500">{comparison.explanation}</p>}
+    </section>
+  );
+}
+
 export default function PersonalBaselines() {
   const query = usePersonalBaselines();
   if (query.isLoading) return <AnalysisSkeleton className="h-40" />;
@@ -21,8 +79,9 @@ export default function PersonalBaselines() {
     return <AnalysisError title="Kunne ikke hente personlige normalverdier" onRetry={() => query.refetch()} />;
   }
   const metrics = query.data?.metrics || {};
+  const comparison = query.data?.comparable_hr_at_speed;
   const entries = Object.entries(LABELS);
-  const hasAny = entries.some(([key]) => metrics[key]);
+  const hasAny = entries.some(([key]) => metrics[key]) || Boolean(comparison);
   if (!hasAny) {
     return (
       <AnalysisEmpty
@@ -50,6 +109,7 @@ export default function PersonalBaselines() {
           );
         })}
       </dl>
+      {comparison && <ComparableHrSection comparison={comparison} />}
     </section>
   );
 }

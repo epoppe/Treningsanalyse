@@ -309,6 +309,23 @@ export interface PersonalBaselinesPayload {
   as_of: string;
   baseline_ends: string;
   metrics: Record<string, RobustBaseline | null>;
+  comparable_hr_at_speed?: ComparableHrAtSpeed | null;
+}
+
+export interface ComparableHrAtSpeed {
+  pair_count: number;
+  quality: "GOOD" | "MODERATE" | "LOW" | "INSUFFICIENT_DATA";
+  median_hr_previous?: number | null;
+  median_hr_recent?: number | null;
+  median_speed_previous_kmh?: number | null;
+  median_speed_recent_kmh?: number | null;
+  comparable_speed_kmh?: number | null;
+  comparable_pace_min_per_km?: string | null;
+  median_hr_delta?: number | null;
+  hr_delta_mad?: number | null;
+  share_lower_hr?: number | null;
+  conclude?: boolean;
+  explanation?: string;
 }
 
 export interface PersonalGoalDistance {
