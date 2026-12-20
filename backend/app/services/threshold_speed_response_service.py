@@ -7,16 +7,19 @@ Skriver ingenting og kaller ikke Garmin.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from typing import Any, Optional
 
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session
 
-from ..database.models.activity import Activity
-from ..database.models.lactate_threshold_history import LactateThresholdHistory
 from ..storage import DataStorage
-from ..utils.activity_filters import is_running_activity
-from .activity_time import activity_local_date, local_date_from_utc
+from .classified_session_basis import (
+    MIN_CLASSIFICATION_COVERAGE_PCT,
+    MIN_RUNNING_ACTIVITIES,
+    classify_running_activities,
+    load_period_classifications,
+    load_running_activities,
+)
 from .load_speed_response_service import (
     DEFAULT_MONTHS,
     DEFAULT_TARGET_HR_BPM,
@@ -26,10 +29,7 @@ from .load_speed_response_service import (
     load_speed_response,
     spearman_rho,
 )
-from .session_classifier_service import SessionClassifierService
 
-MIN_CLASSIFICATION_COVERAGE_PCT = 80.0
-MIN_RUNNING_ACTIVITIES = 1
 MIN_THRESHOLD_LEVELS = 3
 HIGH_LOAD_CONFOUNDING_ABS_RHO = 0.7
 LOAD_WEEKS = LOAD_DAYS / 7
@@ -61,141 +61,19 @@ LIMITATIONS = (
 )
 
 
-def _daterange_contains(day: date, start: date, end: date) -> bool:
-    return start <= day <= end
-
-
-def _load_running_activities(db: Session, start: date, end: date) -> list[Activity]:
-    window_start = start - timedelta(days=1)
-    window_end = end + timedelta(days=1)
-    rows = (
-        db.query(Activity)
-        .options(
-            joinedload(Activity.activity_type),
-            selectinload(Activity.laps),
-        )
-        .filter(
-            Activity.start_time >= datetime.combine(window_start, time.min),
-            Activity.start_time < datetime.combine(window_end + timedelta(days=1), time.min),
-        )
-        .all()
-    )
-    selected = []
-    seen: set[str] = set()
-    for activity in rows:
-        activity_id = str(activity.activity_id)
-        if activity_id in seen or not is_running_activity(activity, include_treadmill=False):
-            continue
-        local_day = activity_local_date(activity)
-        if not _daterange_contains(local_day, start, end):
-            continue
-        seen.add(activity_id)
-        selected.append(activity)
-    return selected
-
-
-def _threshold_history_rows(db: Session) -> list[LactateThresholdHistory]:
-    return (
-        db.query(LactateThresholdHistory)
-        .order_by(LactateThresholdHistory.observed_at.asc(), LactateThresholdHistory.id.asc())
-        .all()
-    )
-
-
-def _thresholds_on_local_day(
-    rows: list[LactateThresholdHistory],
-    local_day: date,
-) -> tuple[Optional[float], Optional[float]]:
-    """Siste terskel hvis lokale observasjonsdato er på eller før aktivitetsdatoen.
-
-    ``observed_at`` lagres i UTC. Sammenligning mot aktivitetens lokale dato
-    hindrer at en observasjon etter midnatt i Europe/Oslo brukes dagen før.
-    """
-    chosen = None
-    for row in rows:
-        if row.observed_at is None or row.lactate_threshold_heart_rate is None:
-            continue
-        if local_date_from_utc(row.observed_at) <= local_day:
-            chosen = row
-    if chosen is None:
-        return None, None
-    lt2 = float(chosen.lactate_threshold_heart_rate)
-    return round(lt2 * 0.85, 0), round(lt2, 0)
-
-
-def _classify_running_activities(
-    db: Session,
-    storage: Optional[DataStorage],
-    activities: list[Activity],
-) -> dict[str, dict[str, Any]]:
-    classifier = SessionClassifierService(db, storage)
-    history = _threshold_history_rows(db)
-    classified: dict[str, dict[str, Any]] = {}
-    for activity in activities:
-        activity_id = str(activity.activity_id)
-        local_day = activity_local_date(activity)
-        lt1_hr, lt2_hr = _thresholds_on_local_day(history, local_day)
-        documented = lt1_hr is not None and lt2_hr is not None
-        if not documented:
-            classified[activity_id] = {
-                "activity_id": activity_id,
-                "local_day": local_day,
-                "session_type": "unknown",
-                "classified": False,
-                "historical_thresholds_documented": False,
-                "lt1_hr": None,
-                "lt2_hr": None,
-                "threshold_session": False,
-                "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
-            }
-            continue
-        result = classifier.classify_activity(
-            activity,
-            end_date=local_day,
-            lt1_hr=lt1_hr,
-            lt2_hr=lt2_hr,
-            include_treadmill=False,
-        )
-        session_type = result["session_type"]
-        is_classified = session_type != "unknown"
-        classified[activity_id] = {
-            "activity_id": activity_id,
-            "local_day": local_day,
-            "session_type": session_type,
-            "classified": is_classified,
-            "historical_thresholds_documented": documented,
-            "lt1_hr": lt1_hr,
-            "lt2_hr": lt2_hr,
-            "threshold_session": is_classified and session_type == THRESHOLD_SESSION_TYPE,
-            "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
-        }
-    return classified
-
-
 def _block_training(
     block: dict[str, Any],
-    activities: list[Activity],
+    activities: list[Any],
     classifications: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    load_start = date.fromisoformat(block["load_start"])
-    load_end = date.fromisoformat(block["load_end"])
-    rows = []
-    seen: set[str] = set()
-    for activity in activities:
-        activity_id = str(activity.activity_id)
-        if activity_id in seen:
-            continue
-        local_day = activity_local_date(activity)
-        if not _daterange_contains(local_day, load_start, load_end):
-            continue
-        seen.add(activity_id)
-        rows.append(classifications[activity_id])
-
+    rows = load_period_classifications(block, activities, classifications)
     running_count = len(rows)
     classified_count = sum(1 for row in rows if row["classified"])
     unknown_count = running_count - classified_count
     coverage = None if running_count == 0 else 100.0 * classified_count / running_count
-    threshold_count = sum(1 for row in rows if row["threshold_session"])
+    threshold_count = sum(
+        1 for row in rows if row["classified"] and row["session_type"] == THRESHOLD_SESSION_TYPE
+    )
     duration = sum(row["duration_minutes"] or 0.0 for row in rows)
     documented = running_count > 0 and all(row["historical_thresholds_documented"] for row in rows)
     reasons: list[str] = []
@@ -270,8 +148,8 @@ def threshold_speed_response(
     base = load_speed_response(db, as_of, months, target_hr_bpm)
     start = date.fromisoformat(base["start_date"])
     end = date.fromisoformat(base["end_date"])
-    activities = _load_running_activities(db, start, end) if base["blocks"] else []
-    classifications = _classify_running_activities(db, storage, activities)
+    activities = load_running_activities(db, start, end) if base["blocks"] else []
+    classifications = classify_running_activities(db, storage, activities)
     blocks = [_block_training(block, activities, classifications) for block in base["blocks"]]
     valid_blocks = [block for block in blocks if block["threshold_valid"]]
     exclusion_counts: dict[str, int] = {}

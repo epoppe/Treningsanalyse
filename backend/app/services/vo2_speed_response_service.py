@@ -1,0 +1,254 @@
+"""Eksplorativ sammenheng mellom klassifiserte VO2-intervalløkter og fart ved samme puls.
+
+Gjenbruker analyseblokker, klassifisering og historiske terskler fra terskelanalysen.
+Skriver ingenting og kaller ikke Garmin.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from ..storage import DataStorage
+from .classified_session_basis import (
+    MIN_CLASSIFICATION_COVERAGE_PCT,
+    MIN_RUNNING_ACTIVITIES,
+    classify_running_activities,
+    load_period_classifications,
+    load_running_activities,
+)
+from .load_speed_response_service import (
+    DEFAULT_MONTHS,
+    DEFAULT_TARGET_HR_BPM,
+    LOAD_DAYS,
+    MIN_BLOCKS_FOR_CORRELATION,
+    _correlation,
+    load_speed_response,
+    spearman_rho,
+)
+
+MIN_VO2_LEVELS = 3
+HIGH_CONFOUNDING_ABS_RHO = 0.7
+LOAD_WEEKS = LOAD_DAYS / 7
+VO2_SESSION_TYPE = "vo2_intervals"
+THRESHOLD_SESSION_TYPE = "threshold"
+
+METHOD = (
+    "Analyseblokkene er de samme 70-dagersblokkene som threshold-speed-response: "
+    "21 dagers referanse, 28 dagers belastning og 21 dagers oppfølging. "
+    "Prestasjonsendringen er den samme observerte prosentvise endringen i løpsfart ved målpulsen. "
+    "I belastningsperioden telles løpeaktiviteter klassifisert som vo2_intervals av SessionClassifierService. "
+    "Terskler hentes etter lokal observasjonsdato, og senere terskelverdier brukes ikke. "
+    "En aktivitet telles høyst én gang, uavhengig av antall arbeidsdrag. "
+    "Hele øktens varighet rapporteres som løpstid, ikke som tid ved VO2max. "
+    "En blokk må allerede være godkjent av load-speed-response, ha minst én relevant løpeaktivitet, "
+    "minst 80 prosent klassifiseringsdekning og dokumenterbar historisk klassifisering. "
+    "Spearman-rangkorrelasjon krever minst 8 gyldige blokker, minst 3 ulike antall VO2-økter "
+    "og variasjon i fartsendringen."
+)
+LIMITATIONS = (
+    "Analysen er eksplorativ og beskriver historisk samvariasjon, ikke en dokumentert effekt av VO2-trening. "
+    "Klassifiseringen vo2_intervals er ikke dokumentert tid ved VO2max og ikke fysiologisk bekreftet VO2max-trening. "
+    "Eksisterende intervallheuristikk teller runder på minst 60 sekunder med puls over LT1 eller nær LT2. "
+    "Automatiske kilometerrunder, terskelintervaller og progressive løp kan derfor gi gjentatte arbeidsdrag "
+    "uten at økten er en VO2-intervalløkt. Når sluttklassifiseringen ikke er vo2_intervals, telles økten ikke. "
+    "Terskelintervaller kan likevel ende som vo2_intervals når ingen sterkere kandidat vinner. "
+    "HIGH_LOAD_CONFOUNDING_RISK og HIGH_THRESHOLD_CONFOUNDING_RISK er operative heuristikker "
+    "ved absolutt Spearman-korrelasjon på minst 0,7. De isolerer ikke en selvstendig treningseffekt. "
+    "Manglende klassifisering og manglende historiske terskler er ikke dokumentert fravær av VO2-økter. "
+    "Det gjøres ingen multivariat regresjon, ingen temperaturkorreksjon og ingen beregning av optimal øktfrekvens. "
+    "Analysen gir ingen treningsanbefaling."
+)
+
+
+def _diagnostic(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "activity_id": row["activity_id"],
+        "session_type": row["session_type"],
+        "classification_confidence": row["classification_confidence"],
+        "classification_evidence": row["classification_evidence"],
+        "detected_work_repeats": row["detected_work_repeats"],
+        "lap_data_available": row["lap_data_available"],
+        "historical_thresholds_available": row["historical_thresholds_available"],
+    }
+
+
+def _block_training(
+    block: dict[str, Any],
+    activities: list[Any],
+    classifications: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    rows = load_period_classifications(block, activities, classifications)
+    running_count = len(rows)
+    classified_count = sum(1 for row in rows if row["classified"])
+    unknown_count = running_count - classified_count
+    coverage = None if running_count == 0 else 100.0 * classified_count / running_count
+    vo2_count = sum(1 for row in rows if row["classified"] and row["session_type"] == VO2_SESSION_TYPE)
+    threshold_count = sum(
+        1 for row in rows if row["classified"] and row["session_type"] == THRESHOLD_SESSION_TYPE
+    )
+    duration = sum(row["duration_minutes"] or 0.0 for row in rows)
+    documented = running_count > 0 and all(row["historical_thresholds_documented"] for row in rows)
+    reasons: list[str] = []
+    if not block["valid"]:
+        reasons.extend(block["exclusion_reasons"] or ["LOAD_SPEED_BLOCK_EXCLUDED"])
+    if running_count < MIN_RUNNING_ACTIVITIES:
+        reasons.append("NO_RUNNING_ACTIVITIES")
+    elif not documented:
+        reasons.append("MISSING_HISTORICAL_THRESHOLDS")
+    elif classified_count == 0:
+        reasons.append("MISSING_CLASSIFICATION")
+    if running_count >= MIN_RUNNING_ACTIVITIES and (coverage is None or coverage < MIN_CLASSIFICATION_COVERAGE_PCT):
+        reasons.append("INSUFFICIENT_CLASSIFICATION_COVERAGE")
+    valid = (
+        bool(block["valid"])
+        and running_count >= MIN_RUNNING_ACTIVITIES
+        and coverage is not None
+        and coverage >= MIN_CLASSIFICATION_COVERAGE_PCT
+        and documented
+        and block["speed_change_pct"] is not None
+        and block["average_weekly_tss"] is not None
+    )
+    return {
+        **block,
+        "running_activity_count": running_count,
+        "classified_running_activity_count": classified_count,
+        "unknown_running_activity_count": unknown_count,
+        "classification_coverage_pct": coverage,
+        "vo2_session_count": vo2_count,
+        "vo2_sessions_per_week": vo2_count / LOAD_WEEKS,
+        "threshold_session_count": threshold_count,
+        "total_running_duration_minutes": duration,
+        "historical_classification_documented": documented and running_count >= MIN_RUNNING_ACTIVITIES,
+        "classification_diagnostics": [_diagnostic(row) for row in rows],
+        "vo2_valid": valid,
+        "vo2_exclusion_reasons": reasons,
+    }
+
+
+def _association(blocks: list[dict[str, Any]], exposure_key: str, outcome_key: str, flag: str) -> dict[str, Any]:
+    if len(blocks) < 2:
+        return {
+            "status": "INSUFFICIENT_DATA",
+            "spearman_rho": None,
+            "quality_reasons": ["INSUFFICIENT_BLOCKS"],
+            "confounding_risk": False,
+            "flag": flag,
+            "heuristic_threshold": HIGH_CONFOUNDING_ABS_RHO,
+        }
+    xs = [float(block[exposure_key]) for block in blocks]
+    ys = [float(block[outcome_key]) for block in blocks]
+    rho = spearman_rho(xs, ys)
+    reasons: list[str] = []
+    if rho is None:
+        if len(set(xs)) < 2:
+            reasons.append("NO_EXPOSURE_VARIATION")
+        if len(set(ys)) < 2:
+            reasons.append("NO_OUTCOME_VARIATION")
+        if not reasons:
+            reasons.append("INSUFFICIENT_DATA")
+    risk = rho is not None and abs(rho) >= HIGH_CONFOUNDING_ABS_RHO
+    return {
+        "status": "VALID" if rho is not None else "INSUFFICIENT_DATA",
+        "spearman_rho": rho,
+        "quality_reasons": reasons,
+        "confounding_risk": risk,
+        "flag": flag,
+        "heuristic_threshold": HIGH_CONFOUNDING_ABS_RHO,
+        "note": (
+            "Operativ heuristikk. Samvariasjon dokumenterer ikke en selvstendig fysiologisk treningseffekt. "
+            "Konstant eksponering eller utfall gir ingen korrelasjon, ikke null."
+        ),
+    }
+
+
+def vo2_speed_response(
+    db: Session,
+    as_of: date,
+    months: int = DEFAULT_MONTHS,
+    target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
+    storage: Optional[DataStorage] = None,
+) -> dict[str, Any]:
+    base = load_speed_response(db, as_of, months, target_hr_bpm)
+    start = date.fromisoformat(base["start_date"])
+    end = date.fromisoformat(base["end_date"])
+    activities = load_running_activities(db, start, end) if base["blocks"] else []
+    classifications = classify_running_activities(db, storage, activities)
+    blocks = [_block_training(block, activities, classifications) for block in base["blocks"]]
+    valid_blocks = [block for block in blocks if block["vo2_valid"]]
+    exclusion_counts: dict[str, int] = {}
+    for block in blocks:
+        for reason in block["vo2_exclusion_reasons"]:
+            exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
+
+    correlation = _correlation(
+        valid_blocks,
+        exposure_key="vo2_session_count",
+        min_levels=MIN_VO2_LEVELS,
+        insufficient_levels_reason="INSUFFICIENT_VO2_LEVELS",
+        minimum_levels_key="minimum_vo2_levels",
+    )
+    correlation["valid_block_count"] = len(valid_blocks)
+    correlation["excluded_block_count"] = len(blocks) - len(valid_blocks)
+    load_confounding = _association(
+        valid_blocks,
+        "vo2_session_count",
+        "average_weekly_tss",
+        "HIGH_LOAD_CONFOUNDING_RISK",
+    )
+    threshold_confounding = _association(
+        valid_blocks,
+        "vo2_session_count",
+        "threshold_session_count",
+        "HIGH_THRESHOLD_CONFOUNDING_RISK",
+    )
+    quality_reasons = list(correlation["quality_reasons"])
+    if load_confounding["confounding_risk"]:
+        quality_reasons.append("HIGH_LOAD_CONFOUNDING_RISK")
+    if threshold_confounding["confounding_risk"]:
+        quality_reasons.append("HIGH_THRESHOLD_CONFOUNDING_RISK")
+    if any("MISSING_HISTORICAL_THRESHOLDS" in block["vo2_exclusion_reasons"] for block in blocks):
+        quality_reasons.append("HISTORICAL_CLASSIFICATION_UNCERTAIN")
+
+    running_total = sum(block["running_activity_count"] for block in blocks)
+    classified_total = sum(block["classified_running_activity_count"] for block in blocks)
+    vo2_total = sum(block["vo2_session_count"] for block in blocks)
+    return {
+        "as_of_date": base["as_of_date"],
+        "target_hr_bpm": base["target_hr_bpm"],
+        "months": base["months"],
+        "start_date": base["start_date"],
+        "end_date": base["end_date"],
+        "reference_days": base["reference_days"],
+        "load_days": base["load_days"],
+        "follow_up_days": base["follow_up_days"],
+        "block_days": base["block_days"],
+        "possible_block_count": len(blocks),
+        "valid_block_count": len(valid_blocks),
+        "excluded_block_count": len(blocks) - len(valid_blocks),
+        "exclusion_counts": dict(sorted(exclusion_counts.items())),
+        "classification_coverage_pct": None if running_total == 0 else 100.0 * classified_total / running_total,
+        "running_activity_count": running_total,
+        "classified_running_activity_count": classified_total,
+        "vo2_session_count": vo2_total,
+        "quality": "VALID" if correlation["status"] == "VALID" else "INSUFFICIENT_DATA",
+        "quality_reasons": quality_reasons,
+        "status": correlation["status"],
+        "correlation": correlation,
+        "load_confounding": load_confounding,
+        "threshold_confounding": threshold_confounding,
+        "blocks": blocks,
+        "method": METHOD,
+        "limitations": LIMITATIONS,
+        "parameters": {
+            "min_classification_coverage_pct": MIN_CLASSIFICATION_COVERAGE_PCT,
+            "min_running_activities": MIN_RUNNING_ACTIVITIES,
+            "min_blocks_for_correlation": MIN_BLOCKS_FOR_CORRELATION,
+            "min_vo2_levels": MIN_VO2_LEVELS,
+            "high_confounding_abs_rho": HIGH_CONFOUNDING_ABS_RHO,
+            "vo2_session_type": VO2_SESSION_TYPE,
+            "observed_speed_only": True,
+        },
+    }

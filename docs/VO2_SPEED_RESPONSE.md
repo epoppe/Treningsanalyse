@@ -1,0 +1,50 @@
+# VO2-intervalløkter og fart ved samme puls
+
+`GET /api/analysis/personal/vo2-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom antall klassifiserte VO2-intervalløkter og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md` og `docs/THRESHOLD_SPEED_RESPONSE.md`. Felles lasting og historisk klassifisering ligger i `classified_session_basis`. Analysen skriver ingenting og kaller ikke Garmin.
+
+## Parametere
+
+Samme parametere som terskelanalysen: `target_hr_bpm` med standard 150, `months` med standard 36, og `as_of_date`.
+
+## Analyseblokker
+
+Blokkene, hastighetsobservasjonene, pulsgrensene og prestasjonsendringen er de samme som i terskelanalysen: 21 dager referanse, 28 dager belastning og 21 dager oppfølging.
+
+## VO2-økter
+
+Bare `session_type == "vo2_intervals"` telles. En aktivitet telles én gang uavhengig av antall arbeidsdrag. Threshold, tempo, anaerobic, race, mixed og long_aerobic telles ikke.
+
+LT1 og LT2 velges etter lokal observasjonsdato, på samme måte som i terskelanalysen. Fremtidige terskler brukes ikke.
+
+`total_running_duration_minutes` er samlet løpstid, ikke tid ved VO2max. Klassifiseringen er ikke dokumentert tid ved VO2max og ikke fysiologisk bekreftet VO2max-trening.
+
+## Hva klassifisereren faktisk gjør
+
+`SessionClassifierService` legger til kandidaten `vo2_intervals` når `_interval_structure` finner minst tre arbeidsdrag. Et arbeidsdrag er en runde med puls og varighet på minst 60 sekunder, der pulsen er minst 97 prosent av LT2, eller ligger over LT1 og høyst 102 prosent av LT2. Runder uten puls eller kortere enn 60 sekunder telles ikke. Analysen endrer ikke denne algoritmen.
+
+Per aktivitet returneres `classification_confidence`, `classification_evidence`, `detected_work_repeats`, `lap_data_available` og `historical_thresholds_available` når grunnlaget finnes. Manglende verdier konstrueres ikke.
+
+## Kjente forvekslinger
+
+Karakterisering mot eksisterende klassifiserer, uten å endre den:
+
+- Automatiske kilometerrunder med rolig puls under LT1 ga ingen arbeidsdrag.
+- Sammenhengende løping med puls i terskelsonen og automatiske kilometerrunder ga mange arbeidsdrag. Slutttypen ble `mixed`, ikke `vo2_intervals`, fordi terskelkandidaten også var sterk.
+- Terskelintervaller med arbeidsdrag mellom LT1 og LT2 ble klassifisert som `vo2_intervals`. Slike økter kan derfor telles som VO2-økter.
+- Sammenhengende tempoløping uten intervallrunder ble `tempo`.
+- Konkurransenavn ble `race` selv om rundene lignet intervaller.
+- Progressiv økning av puls over kilometerrunder ga arbeidsdrag, men slutttypen ble `mixed`.
+
+Klassifisereren skiller ikke automatiske kilometerrunder fra planlagte intervaller. Rundenes distanse brukes ikke. Det er en begrensning i datagrunnlaget.
+
+## Kvalitet og sammenheng
+
+En blokk må være godkjent av load-speed-response, ha minst én løpeaktivitet, minst 80 prosent klassifiseringsdekning og dokumenterbar historisk klassifisering. Ekskludering skiller mellom ingen løpeaktiviteter, manglende klassifisering, manglende historiske terskler og utilstrekkelig dekning.
+
+Spearman beregnes mellom `vo2_session_count` og `speed_change_pct` ved minst 8 gyldige blokker, minst 3 ulike VO2-antall og variasjon i fartsendringen. Leave-one-out gjenbrukes.
+
+Samme gyldige blokker brukes til korrelasjon mot gjennomsnittlig ukentlig TSS og mot antall terskeløkter. Absolutt korrelasjon på minst 0,7 gir `HIGH_LOAD_CONFOUNDING_RISK` eller `HIGH_THRESHOLD_CONFOUNDING_RISK`. Dette er operative heuristikker. Konstant antall terskeløkter gir ingen korrelasjon, ikke null. Samvariasjon isolerer ikke en selvstendig fysiologisk effekt.
+
+## Begrensninger
+
+Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke treningstyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling.
