@@ -9,6 +9,8 @@ Samme parametere som load-speed-response:
 - `target_hr_bpm`: 120, 130, 140, 150, 160 eller 170. Standard 150.
 - `months`: 3, 6, 12, 24 eller 36. Standard 36.
 - `as_of_date`: referansedag. Historikken slutter dagen før.
+- `use_fit_interval_fallback`: standard `false`. Se `docs/FIT_INTERVAL_FALLBACK.md`.
+- `use_manual_session_reviews`: standard `false`. Når den er `true`, telles effektiv økttype etter manuell vurdering. Parameteren er uavhengig av FIT-reservekilden. Se `docs/SESSION_TYPE_REVIEW.md`.
 
 ## Analyseblokker
 

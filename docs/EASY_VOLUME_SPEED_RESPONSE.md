@@ -4,7 +4,7 @@
 
 ## Parametere
 
-Samme parametere som de andre treningsresponsanalysene: `target_hr_bpm` med standard 150, `months` med standard 36, og `as_of_date`.
+Samme parametere som de andre treningsresponsanalysene: `target_hr_bpm` med standard 150, `months` med standard 36, og `as_of_date`. `use_fit_interval_fallback` og `use_manual_session_reviews` er valgfrie og `false` som standard, og de virker uavhengig av hverandre. Se `docs/SESSION_TYPE_REVIEW.md`.
 
 ## Analyseblokker
 

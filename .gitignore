@@ -176,6 +176,7 @@ test_*.py
 !backend/tests/test_prospective_evidence_correctness.py
 !backend/tests/test_coaching_evidence_feedback_api.py
 !backend/tests/test_session_type_review_api.py
+!backend/tests/test_manual_session_review_analyses.py
 !backend/tests/test_canonical_observation_scale.py
 !backend/tests/test_health_missing_dates.py
 !docs/COACHING_EVIDENCE_DASHBOARD.md

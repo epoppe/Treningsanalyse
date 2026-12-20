@@ -19,6 +19,8 @@ from .classified_session_basis import (
     classify_running_activities,
     daterange_contains,
     load_running_activities,
+    manual_review_block_diagnostics,
+    manual_review_summary,
     validated_duration_minutes,
 )
 from .load_speed_response_service import (
@@ -151,6 +153,7 @@ def _block_training(
     block: dict[str, Any],
     activities: list[Any],
     classifications: dict[str, dict[str, Any]],
+    use_manual_session_reviews: bool = False,
 ) -> dict[str, Any]:
     rows = _load_rows(block, activities, classifications)
     running_count = len(rows)
@@ -218,7 +221,7 @@ def _block_training(
     share = None
     if total_running_minutes is not None and total_running_minutes > 0:
         share = 100.0 * easy_session_minutes / total_running_minutes
-    return {
+    result = {
         **block,
         "running_activity_count": running_count,
         "classified_running_activity_count": classified_count,
@@ -251,6 +254,9 @@ def _block_training(
         "easy_volume_valid": valid,
         "easy_volume_exclusion_reasons": reasons,
     }
+    if use_manual_session_reviews:
+        result.update(manual_review_block_diagnostics(rows))
+    return result
 
 
 def easy_volume_speed_response(
@@ -260,15 +266,24 @@ def easy_volume_speed_response(
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
     storage: Optional[DataStorage] = None,
     use_fit_interval_fallback: bool = False,
+    use_manual_session_reviews: bool = False,
 ) -> dict[str, Any]:
     base = load_speed_response(db, as_of, months, target_hr_bpm)
     start = date.fromisoformat(base["start_date"])
     end = date.fromisoformat(base["end_date"])
     activities = load_running_activities(db, start, end) if base["blocks"] else []
     classifications = classify_running_activities(
-        db, storage, activities, use_fit_interval_fallback=use_fit_interval_fallback
+        db,
+        storage,
+        activities,
+        use_fit_interval_fallback=use_fit_interval_fallback,
+        use_manual_session_reviews=use_manual_session_reviews,
+        as_of_date=as_of,
     )
-    blocks = [_block_training(block, activities, classifications) for block in base["blocks"]]
+    blocks = [
+        _block_training(block, activities, classifications, use_manual_session_reviews)
+        for block in base["blocks"]
+    ]
     valid_blocks = [block for block in blocks if block["easy_volume_valid"]]
     exclusion_counts: dict[str, int] = {}
     for block in blocks:
@@ -374,4 +389,6 @@ def easy_volume_speed_response(
         from .interval_structure_resolver import summarize_interval_sources
 
         payload["interval_source_summary"] = summarize_interval_sources(list(classifications.values()))
+    if use_manual_session_reviews:
+        payload["manual_session_review_summary"] = manual_review_summary(blocks, activities, classifications)
     return payload

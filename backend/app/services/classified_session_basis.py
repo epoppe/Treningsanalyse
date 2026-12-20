@@ -8,16 +8,24 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime, time, timedelta
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database.models.activity import Activity
 from ..database.models.lactate_threshold_history import LactateThresholdHistory
+from ..database.models.session_type_review import SessionTypeReview
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .activity_time import activity_local_date, local_date_from_utc
-from .session_classifier_service import SessionClassifierService
+from .session_classifier_service import SESSION_TYPES, SessionClassifierService
+
+REVIEW_BATCH_SIZE = 400
+MANUAL_SESSION_TYPES = frozenset(item for item in SESSION_TYPES if item != "unknown")
+ORIGIN_AUTOMATIC = "AUTOMATIC"
+ORIGIN_USER_CONFIRMED = "USER_CONFIRMED"
+ORIGIN_USER_CORRECTED = "USER_CORRECTED"
+ORIGIN_UNKNOWN = "UNKNOWN"
 
 MIN_CLASSIFICATION_COVERAGE_PCT = 80.0
 MIN_RUNNING_ACTIVITIES = 1
@@ -98,11 +106,180 @@ def _lap_data_available(activity: Activity) -> bool:
     return bool(activity.laps)
 
 
+def resolve_effective_session_type(
+    automatic_session_type: Optional[str],
+    review: Optional[SessionTypeReview],
+    *,
+    as_of_date: Optional[date],
+    use_manual_session_reviews: bool,
+) -> dict[str, Any]:
+    """Velg økttype for analysen uten å endre den automatiske klassifiseringen."""
+    automatic = automatic_session_type or "unknown"
+    resolved = {
+        "automatic_session_type": automatic,
+        "manual_session_type": None,
+        "effective_session_type": automatic,
+        "classification_origin": ORIGIN_UNKNOWN if automatic == "unknown" else ORIGIN_AUTOMATIC,
+        "review_status": "UNREVIEWED",
+        "manual_review_applied": False,
+        "classification_changed": False,
+        "manual_review_invalid": False,
+    }
+    reviewed_at = None if review is None else cast(Optional[datetime], review.reviewed_at)
+    if not use_manual_session_reviews or review is None or as_of_date is None or reviewed_at is None:
+        return resolved
+    if local_date_from_utc(reviewed_at) > as_of_date:
+        return resolved
+
+    manual_session_type = cast(Optional[str], review.manual_session_type)
+    review_status = cast(str, review.review_status)
+    resolved["manual_session_type"] = manual_session_type
+    resolved["review_status"] = review_status
+    valid = review_status in {"CONFIRMED", "CORRECTED"} and manual_session_type in MANUAL_SESSION_TYPES
+    if not valid:
+        resolved["manual_review_invalid"] = True
+        return resolved
+
+    resolved["effective_session_type"] = manual_session_type
+    resolved["manual_review_applied"] = True
+    resolved["classification_changed"] = manual_session_type != automatic
+    resolved["classification_origin"] = (
+        ORIGIN_USER_CONFIRMED if review.review_status == "CONFIRMED" else ORIGIN_USER_CORRECTED
+    )
+    return resolved
+
+
+def load_session_type_reviews(db: Session, activity_ids: list[str]) -> dict[str, SessionTypeReview]:
+    """Ett filtrert oppslag per batch. Ingen spørring per aktivitet."""
+    found: dict[str, SessionTypeReview] = {}
+    unique_ids = list(dict.fromkeys(str(activity_id) for activity_id in activity_ids))
+    for start in range(0, len(unique_ids), REVIEW_BATCH_SIZE):
+        batch = unique_ids[start : start + REVIEW_BATCH_SIZE]
+        if not batch:
+            continue
+        rows = db.query(SessionTypeReview).filter(SessionTypeReview.activity_id.in_(batch)).all()
+        for row in rows:
+            found[str(row.activity_id)] = row
+    return found
+
+
+def apply_manual_session_reviews(
+    db: Session,
+    classified: dict[str, dict[str, Any]],
+    as_of_date: date,
+) -> dict[str, dict[str, Any]]:
+    reviews = load_session_type_reviews(db, list(classified))
+    applied: dict[str, dict[str, Any]] = {}
+    for activity_id, row in classified.items():
+        resolved = resolve_effective_session_type(
+            row.get("session_type"),
+            reviews.get(activity_id),
+            as_of_date=as_of_date,
+            use_manual_session_reviews=True,
+        )
+        updated = dict(row)
+        updated.update(resolved)
+        updated["automatic_classified"] = bool(row.get("classified"))
+        updated["session_type"] = resolved["effective_session_type"]
+        updated["classified"] = resolved["effective_session_type"] != "unknown"
+        updated["effective_classified"] = updated["classified"]
+        applied[activity_id] = updated
+    return applied
+
+
+def _coverage_pct(part: int, whole: int) -> Optional[float]:
+    if whole <= 0:
+        return None
+    return 100.0 * part / whole
+
+
+def manual_review_block_diagnostics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    running = len(rows)
+    automatic = sum(1 for row in rows if row.get("automatic_classified"))
+    effective = sum(1 for row in rows if row.get("effective_classified", row.get("classified")))
+    reviewed = sum(1 for row in rows if row.get("review_status") in {"CONFIRMED", "CORRECTED"})
+    confirmed = sum(1 for row in rows if row.get("manual_review_applied") and row.get("review_status") == "CONFIRMED")
+    corrected = sum(1 for row in rows if row.get("manual_review_applied") and row.get("review_status") == "CORRECTED")
+    changed = sum(1 for row in rows if row.get("classification_changed"))
+    without_thresholds = sum(
+        1
+        for row in rows
+        if row.get("manual_review_applied")
+        and row.get("effective_classified")
+        and not row.get("historical_thresholds_documented")
+    )
+    return {
+        "running_activity_count": running,
+        "automatically_classified_count": automatic,
+        "effectively_classified_count": effective,
+        "reviewed_activity_count": reviewed,
+        "confirmed_activity_count": confirmed,
+        "corrected_activity_count": corrected,
+        "classification_changed_count": changed,
+        "automatic_classification_coverage_pct": _coverage_pct(automatic, running),
+        "effective_classification_coverage_pct": _coverage_pct(effective, running),
+        "manual_review_coverage_pct": _coverage_pct(reviewed, running),
+        "manual_classified_without_thresholds_count": without_thresholds,
+    }
+
+
+def unique_analysis_rows(
+    blocks: list[dict[str, Any]],
+    activities: list[Activity],
+    classifications: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    rows = []
+    seen: set[str] = set()
+    for block in blocks:
+        for row in load_period_classifications(block, activities, classifications):
+            activity_id = str(row["activity_id"])
+            if activity_id in seen:
+                continue
+            seen.add(activity_id)
+            rows.append(row)
+    return rows
+
+
+def manual_review_summary(
+    blocks: list[dict[str, Any]],
+    activities: list[Activity],
+    classifications: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    rows = unique_analysis_rows(blocks, activities, classifications)
+    diagnostics = manual_review_block_diagnostics(rows)
+    transitions: dict[str, int] = {}
+    for row in rows:
+        automatic = row.get("automatic_session_type") or "unknown"
+        effective = row.get("effective_session_type") or automatic
+        if automatic == effective:
+            continue
+        key = f"{automatic} -> {effective}"
+        transitions[key] = transitions.get(key, 0) + 1
+    return {
+        "use_manual_session_reviews": True,
+        "reviewed_activity_count": diagnostics["reviewed_activity_count"],
+        "confirmed_activity_count": diagnostics["confirmed_activity_count"],
+        "corrected_activity_count": diagnostics["corrected_activity_count"],
+        "classification_changed_count": diagnostics["classification_changed_count"],
+        "manual_review_coverage_pct": diagnostics["manual_review_coverage_pct"],
+        "automatic_classification_coverage_pct": diagnostics["automatic_classification_coverage_pct"],
+        "effective_classification_coverage_pct": diagnostics["effective_classification_coverage_pct"],
+        "manual_classified_without_thresholds_count": diagnostics["manual_classified_without_thresholds_count"],
+        "classification_transitions": dict(sorted(transitions.items())),
+        "transition_note": (
+            "Overgangene beskriver hvordan manuelle vurderinger endrer analysegrunnlaget "
+            "mot dagens automatiske klassifisering. De er ikke et mål på algoritmens treffsikkerhet."
+        ),
+    }
+
+
 def classify_running_activities(
     db: Session,
     storage: Optional[DataStorage],
     activities: list[Activity],
     use_fit_interval_fallback: bool = False,
+    use_manual_session_reviews: bool = False,
+    as_of_date: Optional[date] = None,
 ) -> dict[str, dict[str, Any]]:
     classifier = SessionClassifierService(db, storage)
     history = threshold_history_rows(db)
@@ -188,6 +365,10 @@ def classify_running_activities(
         }
         if use_fit_interval_fallback:
             classified[activity_id].update(_source_diagnostics(interval))
+    if use_manual_session_reviews:
+        if as_of_date is None:
+            raise ValueError("as_of_date is required when manual session reviews are enabled")
+        return apply_manual_session_reviews(db, classified, as_of_date)
     return classified
 
 

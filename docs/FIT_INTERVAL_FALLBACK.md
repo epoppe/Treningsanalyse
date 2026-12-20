@@ -14,6 +14,8 @@ Query-parameteren `use_fit_interval_fallback` kan settes på:
 
 Standardverdien er `false`. Da er klassifisering, analyseblokker og beregninger de samme som før, og FIT leses ikke for intervalldeteksjon.
 
+`use_manual_session_reviews` er en egen valgfri parameter på de samme endepunktene. Den endrer ikke FIT-reservekilden. Se `docs/SESSION_TYPE_REVIEW.md`.
+
 Sammenligning:
 
 ```text
