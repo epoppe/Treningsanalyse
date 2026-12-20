@@ -2,17 +2,17 @@
 Bulk Processing Service for Treningsanalyse
 Handles batch operations for power, TSS, and other calculations
 """
-import asyncio
+from datetime import datetime
 import logging
 from typing import List, Dict, Any, Optional
-from sqlalchemy.orm import Session
-from sqlalchemy import update, and_, or_
-from datetime import datetime, timedelta
+from sqlalchemy.orm import Session, defer
+from sqlalchemy import and_
 
 from ..database.models.activity import Activity, ActivityType
 from ..storage import DataStorage
+from .activity_time import activity_local_date
 from .power_service import PowerService
-from .training_stress_service import TrainingStressService
+from .training_stress_service import TrainingStressService, persist_activity_load
 from ..cache.cache_manager import get_cache_manager
 from ..config import settings
 
@@ -51,12 +51,12 @@ class BulkProcessor:
         logger.info("🔧 Starter bulk power-beregning...")
         
         # Bygg query
-        query = self.db.query(Activity).join(ActivityType).filter(
+        query = self.db.query(Activity).options(defer(Activity.detailed_metrics)).join(ActivityType).filter(
             ActivityType.type_key == 'running'  # Kun løping
         )
         
         # Filtrer på IDs hvis spesifisert
-        if activity_ids:
+        if activity_ids is not None:
             query = query.filter(Activity.activity_id.in_(activity_ids))
         
         # Filtrer på dato hvis spesifisert
@@ -91,7 +91,7 @@ class BulkProcessor:
         # Process i batches for bedre ytelse
         batch_size = 50
         processed = 0
-        cached = 0
+        preserved = 0
         calculated = 0
         failed = 0
         
@@ -99,32 +99,25 @@ class BulkProcessor:
             batch = activities[i:i + batch_size]
             logger.info(f"⚙️ Prosesserer batch {i//batch_size + 1}/{(total_count + batch_size - 1)//batch_size}")
             
-            # Prosesser batch
+            changed_ids = []
             for activity in batch:
+                processed += 1
+                if activity.average_power is not None:
+                    # Ingen sikker kildeklassifisering av historiske wattverdier.
+                    preserved += 1
+                    continue
+                activity_id = activity.activity_id
                 try:
-                    # Sjekk cache først
-                    cached_power = self.cache.get_power(activity.activity_id)
-                    if cached_power:
-                        activity.average_power = cached_power['average_power_watts']
-                        cached += 1
+                    # Bare PowerService kjenner FIT-, profil- og algoritmeavhengighetene.
+                    result = self.power_service.calculate_activity_power(
+                        int(activity_id), self.db, commit=False
+                    )
+                    if result is not None:
+                        changed_ids.append(activity_id)
                     else:
-                        # Beregn power
-                        result = self.power_service.calculate_activity_power(
-                            int(activity.activity_id), 
-                            self.db
-                        )
-                        if result:
-                            activity.average_power = result['average_power_watts']
-                            # Cache resultatet
-                            self.cache.set_power(activity.activity_id, result)
-                            calculated += 1
-                        else:
-                            failed += 1
-                    
-                    processed += 1
-                    
+                        failed += 1
                 except Exception as e:
-                    logger.warning(f"❌ Feil ved power-beregning for {activity.activity_id}: {e}")
+                    logger.warning(f"❌ Feil ved power-beregning for {activity_id}: {e}")
                     failed += 1
             
             # Commit batch
@@ -134,11 +127,17 @@ class BulkProcessor:
             except Exception as e:
                 logger.error(f"❌ Feil ved commit av batch: {e}")
                 self.db.rollback()
+                failed += len(changed_ids)
+                continue
+            calculated += len(changed_ids)
+            for activity_id in changed_ids:
+                self.cache.invalidate_activity(activity_id, cache_types=["power"])
         
         result = {
             'total': total_count,
             'processed': processed,
-            'cached': cached,
+            'cached': 0,
+            'preserved': preserved,
             'calculated': calculated,
             'failed': failed
         }
@@ -170,10 +169,10 @@ class BulkProcessor:
         logger.info("🔧 Starter bulk TSS-beregning...")
         
         # Bygg query
-        query = self.db.query(Activity)
+        query = self.db.query(Activity).options(defer(Activity.detailed_metrics))
         
         # Filtrer på IDs hvis spesifisert
-        if activity_ids:
+        if activity_ids is not None:
             query = query.filter(Activity.activity_id.in_(activity_ids))
         
         # Filtrer på dato hvis spesifisert
@@ -205,58 +204,40 @@ class BulkProcessor:
         
         logger.info(f"📊 Fant {total_count} aktiviteter som trenger TSS-beregning")
         
-        # Opprett TrainingStressService
-        tss_service = TrainingStressService(self.db)
-        
-        # Process i batches
-        batch_size = 100
-        processed = 0
-        cached = 0
-        calculated = 0
-        failed = 0
-        
-        for i in range(0, total_count, batch_size):
-            batch = activities[i:i + batch_size]
-            logger.info(f"⚙️ Prosesserer batch {i//batch_size + 1}/{(total_count + batch_size - 1)//batch_size}")
-            
-            for activity in batch:
-                try:
-                    # Sjekk cache først
-                    cached_tss = self.cache.get_tss(activity.activity_id)
-                    if cached_tss:
-                        activity.training_stress_score = cached_tss
-                        cached += 1
-                    else:
-                        # Beregn TSS
-                        tss = tss_service.calculate_tss(activity)
-                        if tss:
-                            activity.training_stress_score = tss
-                            # Cache resultatet
-                            self.cache.set_tss(activity.activity_id, tss)
-                            calculated += 1
-                        else:
-                            failed += 1
-                    
-                    processed += 1
-                    
-                except Exception as e:
-                    logger.warning(f"❌ Feil ved TSS-beregning for {activity.activity_id}: {e}")
-                    failed += 1
-            
-            # Commit batch
-            try:
+        # Samme kildevalg, historikk og proveniens som synk. Oppdater dagskjeden
+        # én gang og i samme transaksjon, ikke én full gjennomgang per batch.
+        changed_ids = []
+        through = None
+        unavailable = 0
+        try:
+            for activity in activities:
+                if not persist_activity_load(self.db, activity):
+                    continue
+                changed_ids.append(activity.activity_id)
+                if activity.training_stress_score is None:
+                    unavailable += 1
+                if activity.start_time is not None:
+                    day = activity_local_date(activity)
+                    through = max(through, day) if through else day
+            if through:
+                TrainingStressService(self.db).refresh_daily_load(through)
+            if changed_ids:
                 self.db.commit()
-                logger.info(f"✅ Batch committed: {processed}/{total_count}")
-            except Exception as e:
-                logger.error(f"❌ Feil ved commit av batch: {e}")
-                self.db.rollback()
-        
+        except Exception:
+            self.db.rollback()
+            logger.exception("Kunne ikke lagre TSS og dagsbelastning")
+            return {"total": total_count, "processed": 0, "cached": 0, "calculated": 0, "failed": total_count}
+
+        for activity_id in changed_ids:
+            self.cache.invalidate_activity(activity_id, cache_types=["tss"])
+
         result = {
             'total': total_count,
-            'processed': processed,
-            'cached': cached,
-            'calculated': calculated,
-            'failed': failed
+            'processed': total_count,
+            'cached': total_count - len(changed_ids),
+            'calculated': len(changed_ids) - unavailable,
+            'unavailable': unavailable,
+            'failed': 0,
         }
         
         logger.info(f"✅ Bulk TSS-beregning fullført: {result}")
