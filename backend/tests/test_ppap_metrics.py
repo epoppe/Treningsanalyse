@@ -43,6 +43,7 @@ class PpapMetricsTests(unittest.TestCase):
                     distance=10000,
                     average_heart_rate=140,
                     average_speed=2.78,
+                    original_tss=tss,
                     training_stress_score=tss,
                     avg_efficiency_factor=0.02 + offset * 0.0001,
                     activity_type_id=self.running_type_id,

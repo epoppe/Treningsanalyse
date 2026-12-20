@@ -11,6 +11,7 @@ from app.database.session import SessionLocal
 from app.database.models.activity import Activity, ActivityType
 from app.database.models.summaries import DailySummary, WeeklySummary, MonthlySummary, YearlySummary, PersonalRecord
 from app.services.activity_metric_backfill import derive_average_pace_sec_per_km
+from app.services.training_stress_service import activity_tss
 from app.utils.speed_pace import aggregate_speed_pace_from_totals
 import calendar
 import json
@@ -374,7 +375,9 @@ class SummaryService:
         total_distance = sum(a.distance or 0 for a in activities)
         total_duration = sum(a.duration or 0 for a in activities)
         total_calories = sum(a.calories or 0 for a in activities)
-        total_tss = sum(a.training_stress_score or 0 for a in activities)
+        scored = [activity_tss(a) for a in activities]
+        # Manglende sammenlignbar TSS er ikke null belastning.
+        total_tss = None if any(score is None for score in scored) else sum(scored)
         total_ascent = sum(a.total_ascent or 0 for a in activities)
         total_descent = sum(a.total_descent or 0 for a in activities)
         
