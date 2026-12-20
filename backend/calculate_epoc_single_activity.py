@@ -126,19 +126,7 @@ def calculate_epoc_for_single_activity():
         
         print(f"✅ Beregnet EPOC: {new_epoc}")
         
-        # Oppdater aktiviteten
-        activity.epoc = new_epoc
-        
-        # Lagre til database
-        db.commit()
-        print(f"💾 EPOC lagret i database")
-        
-        # Verifiser at EPOC ble lagret
-        updated_activity = db.query(Activity).filter(Activity.activity_id == activity_id).first()
-        if updated_activity and updated_activity.epoc:
-            print(f"✅ Verifisert: EPOC = {updated_activity.epoc}")
-        else:
-            print(f"❌ EPOC ble ikke lagret")
+        print("Kun forhåndsvisning. Estimater skal ikke lagres som Garmin EPOC.")
         
     except Exception as e:
         print(f"❌ Feil: {e}")

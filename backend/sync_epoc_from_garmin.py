@@ -50,8 +50,8 @@ class EPOCSyncService:
             # Hent Training Effect data fra Garmin Connect (som inkluderer EPOC)
             training_effect_data = await self.garmin_client.get_activity_training_effect(activity_id)
             
-            if training_effect_data and 'training_load' in training_effect_data:
-                epoc_value = training_effect_data['training_load']
+            if training_effect_data and "epoc" in training_effect_data:
+                epoc_value = training_effect_data["epoc"]
                 if epoc_value and epoc_value > 0:
                     logger.info(f"EPOC hentet fra Garmin for aktivitet {activity_id}: {epoc_value}")
                     return epoc_value
@@ -79,7 +79,8 @@ class EPOCSyncService:
             activities = db.query(Activity).filter(
                 and_(
                     Activity.start_time >= start_date,
-                    Activity.start_time <= end_date
+                    Activity.start_time <= end_date,
+                    Activity.epoc.is_(None),
                 )
             ).order_by(Activity.start_time.desc()).all()
             

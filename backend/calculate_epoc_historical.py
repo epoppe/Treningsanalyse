@@ -6,7 +6,7 @@ Script for å beregne EPOC for historiske aktiviteter fra 1. juni 2025 og tidlig
 import os
 import sys
 from datetime import datetime, date
-from sqlalchemy import and_, func
+from sqlalchemy import and_
 
 # Legg til app-mappen i Python-stien
 sys.path.append(os.path.join(os.path.dirname(__file__), 'app'))
@@ -140,7 +140,7 @@ def calculate_historical_epoc():
             print(f"   {year}: {len(activities_by_year[year])} aktiviteter")
         
         # Beregn EPOC for hver aktivitet
-        updated_count = 0
+        estimates = []
         failed_count = 0
         
         for year in sorted(activities_by_year.keys(), reverse=True):
@@ -152,66 +152,25 @@ def calculate_historical_epoc():
                     # Beregn EPOC
                     new_epoc = calculate_epoc_for_activity(activity)
                     
-                    # Oppdater aktiviteten
-                    activity.epoc = new_epoc
+                    estimates.append(new_epoc)
                     
                     # Vis fremdrift hver 10. aktivitet
                     if i % 10 == 0 or i == len(year_activities):
                         print(f"   {i:3d}/{len(year_activities)}: {activity.activity_name[:30]}... - EPOC: {new_epoc}")
-                    
-                    updated_count += 1
                     
                 except Exception as e:
                     logger.error(f"Feil ved prosessering av aktivitet {activity.activity_id}: {e}")
                     failed_count += 1
                     continue
         
-        # Lagre endringene til databasen
-        print(f"\n💾 Lagrer endringer til database...")
-        db.commit()
-        
-        print(f"\n✅ Fullført!")
-        print(f"   Oppdatert: {updated_count} aktiviteter")
+        print("Kun forhåndsvisning. Estimater skal ikke lagres som Garmin EPOC.")
+        print(f"   Beregnet: {len(estimates)} aktiviteter")
         print(f"   Feilet: {failed_count} aktiviteter")
         print(f"   Total prosessert: {len(activities)} aktiviteter")
-        
-        # Vis sammendrag av EPOC-verdier
-        print(f"\n📊 SAMMENDRAG AV BEREGNETE EPOC-VERDIER:")
-        
-        # Hent noen eksempler på beregnede EPOC-verdier
-        sample_activities = db.query(Activity).filter(
-            and_(
-                Activity.start_time >= start_date,
-                Activity.start_time < end_date,
-                Activity.epoc.isnot(None),
-                Activity.epoc > 0
-            )
-        ).order_by(Activity.start_time.desc()).limit(10).all()
-        
-        for activity in sample_activities:
-            print(f"  {activity.start_time.strftime('%Y-%m-%d')}: {activity.activity_name[:40]}... - EPOC: {activity.epoc}")
-        
-        # Vis statistikk
-        epoc_stats = db.query(
-            func.avg(Activity.epoc).label('avg_epoc'),
-            func.min(Activity.epoc).label('min_epoc'),
-            func.max(Activity.epoc).label('max_epoc'),
-            func.count(Activity.epoc).label('count_epoc')
-        ).filter(
-            and_(
-                Activity.start_time >= start_date,
-                Activity.start_time < end_date,
-                Activity.epoc.isnot(None),
-                Activity.epoc > 0
-            )
-        ).first()
-        
-        if epoc_stats and epoc_stats.count_epoc > 0:
-            print(f"\n📈 EPOC-STATISTIKK:")
-            print(f"   Gjennomsnitt: {epoc_stats.avg_epoc:.1f}")
-            print(f"   Minimum: {epoc_stats.min_epoc:.1f}")
-            print(f"   Maksimum: {epoc_stats.max_epoc:.1f}")
-            print(f"   Antall aktiviteter med EPOC: {epoc_stats.count_epoc}")
+        if estimates:
+            print(f"   Gjennomsnitt: {sum(estimates) / len(estimates):.1f}")
+            print(f"   Minimum: {min(estimates):.1f}")
+            print(f"   Maksimum: {max(estimates):.1f}")
         
     except Exception as e:
         print(f"❌ Feil under EPOC-beregning: {e}")

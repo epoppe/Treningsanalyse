@@ -50,9 +50,8 @@ async def update_epoc_data():
                 # Hent EPOC-data fra Garmin
                 epoc_data = await garmin_client.get_activity_epoc_data(activity_id)
                 
-                if epoc_data and epoc_data.get('activity_training_load') is not None:
-                    # Oppdater databasen
-                    activity.epoc = epoc_data['activity_training_load']
+                if epoc_data and epoc_data.get("epoc") is not None:
+                    activity.epoc = epoc_data["epoc"]
                     
                     print(f"    ✅ Oppdatert: EPOC={activity.epoc}")
                     
