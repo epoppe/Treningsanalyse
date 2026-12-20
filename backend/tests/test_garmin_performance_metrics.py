@@ -374,7 +374,8 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 5, 28, tzinfo=timezone.utc),
         )
         activity = self.db.query(Activity).filter_by(activity_id="23032886496").one()
-        self.assertEqual(activity.epoc, 180.0)
+        self.assertEqual(activity.garmin_training_load, 180.0)
+        self.assertEqual(activity.epoc, 74.0)
         self.assertEqual(refreshed["tss_refreshed"], 1)
         self.assertEqual(activity.training_stress_score, 55.0)
         self.assertEqual(activity.original_tss, 55.0)
