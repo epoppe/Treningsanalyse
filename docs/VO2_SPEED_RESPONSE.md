@@ -32,10 +32,11 @@ Karakterisering mot eksisterende klassifiserer, uten å endre den:
 - Sammenhengende løping med puls i terskelsonen og automatiske kilometerrunder ga mange arbeidsdrag. Slutttypen ble `mixed`, ikke `vo2_intervals`, fordi terskelkandidaten også var sterk.
 - Terskelintervaller med arbeidsdrag mellom LT1 og LT2 ble klassifisert som `vo2_intervals`. Slike økter kan derfor telles som VO2-økter.
 - Sammenhengende tempoløping uten intervallrunder ble `tempo`.
-- Konkurransenavn ble `race` selv om rundene lignet intervaller.
+- Navn som matcher konkurransemønsteret, for eksempel `10k race`, ble `race` selv om rundene lignet intervaller.
+- Navnet `Oslo Maraton` matcher ikke mønsteret, fordi mønsteret leter etter `marathon`. Med intervallignende runder ble den karakteriserte økten `mixed`, ikke `vo2_intervals`.
 - Progressiv økning av puls over kilometerrunder ga arbeidsdrag, men slutttypen ble `mixed`.
 
-Klassifisereren skiller ikke automatiske kilometerrunder fra planlagte intervaller. Rundenes distanse brukes ikke. Det er en begrensning i datagrunnlaget.
+Klassifisereren skiller ikke automatiske kilometerrunder fra planlagte intervaller. Rundenes distanse brukes ikke. Det er en begrensning i datagrunnlaget. En økt som ender som `mixed` eller `race` telles ikke, men arbeidsdrag alene er ikke bevis på VO2-trening.
 
 ## Kvalitet og sammenheng
 

@@ -370,10 +370,27 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.assertEqual(payload["correlation"]["status"], "VALID")
         self.assertFalse(payload["correlation"]["direction_stable"])
 
+    def _add_low_hr_interval_laps(self, activity_id, day):
+        self.add_run(activity_id, day, tss=0.0, hr=128.0, duration=1800, te=3.2)
+        laps = [(1, 130, 180), (2, 120, 120), (3, 131, 180), (4, 119, 120), (5, 132, 180), (6, 118, 120)]
+        for lap_number, lap_hr, lap_duration in laps:
+            self.db.add(
+                ActivityLap(
+                    activity_id=str(activity_id),
+                    lap_number=lap_number,
+                    duration=lap_duration,
+                    average_heart_rate=lap_hr,
+                )
+            )
+        samples = []
+        for second in range(0, 1801, 10):
+            samples.append((second, 131 if (second // 180) % 2 == 0 and second < 1080 else 118))
+        self._save_details(activity_id, day, samples)
+
     def test_future_threshold_after_local_midnight_is_ignored(self):
         chosen = self.seed_blocks([1.0])
-        day = chosen[0]["load_start"]
-        self.add_vo2_session(day + timedelta(days=2))
+        day = chosen[0]["load_start"] + timedelta(days=2)
+        self._add_low_hr_interval_laps("9201", day)
         self.db.add(
             LactateThresholdHistory(
                 observed_at=datetime(day.year, day.month, day.day, 23, 30, tzinfo=timezone.utc),
@@ -382,8 +399,47 @@ class Vo2SpeedResponseTests(unittest.TestCase):
             )
         )
         self.db.commit()
+        under_old = SessionClassifierService(self.db, self.storage).classify_activity(
+            self.db.query(Activity).filter(Activity.activity_id == "9201").one(),
+            end_date=day,
+            lt1_hr=144.0,
+            lt2_hr=170.0,
+        )
+        under_future = SessionClassifierService(self.db, self.storage).classify_activity(
+            self.db.query(Activity).filter(Activity.activity_id == "9201").one(),
+            end_date=day,
+            lt1_hr=128.0,
+            lt2_hr=150.0,
+        )
+        self.assertNotEqual(under_old["session_type"], "vo2_intervals")
+        self.assertEqual(under_future["session_type"], "vo2_intervals")
         block = self.matched(self.payload(), chosen[0])
-        self.assertEqual(block["vo2_session_count"], 1)
+        diagnostic = next(row for row in block["classification_diagnostics"] if row["activity_id"] == "9201")
+        self.assertEqual(diagnostic["detected_work_repeats"], 0)
+        self.assertNotEqual(diagnostic["session_type"], "vo2_intervals")
+        self.assertEqual(block["vo2_session_count"], 0)
+
+    def test_threshold_observed_after_local_midnight_is_missing_the_same_day(self):
+        chosen = self.seed_blocks([1.0])
+        self.db.query(LactateThresholdHistory).delete()
+        day = chosen[0]["load_start"]
+        self.add_vo2_session(day)
+        self.db.add(
+            LactateThresholdHistory(
+                observed_at=datetime(day.year, day.month, day.day, 23, 30, tzinfo=timezone.utc),
+                source="garmin",
+                lactate_threshold_heart_rate=170.0,
+            )
+        )
+        self.db.commit()
+        payload = self.payload()
+        block = self.matched(payload, chosen[0])
+        self.assertEqual(block["vo2_session_count"], 0)
+        self.assertIn("MISSING_HISTORICAL_THRESHOLDS", block["vo2_exclusion_reasons"])
+        diagnostic = next(row for row in block["classification_diagnostics"] if row["activity_id"] == "30000")
+        self.assertFalse(diagnostic["historical_thresholds_available"])
+        self.assertIsNone(diagnostic["classification_confidence"])
+        self.assertIsNone(diagnostic["detected_work_repeats"])
 
     def test_blocks_and_speed_change_match_threshold_analysis(self):
         chosen = self.seed_blocks([0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0])
@@ -508,6 +564,73 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         result, structure = self._classify_fixture("4103", day)
         self.assertEqual(structure["work_repeats"], 3)
         self.assertEqual(result["session_type"], "vo2_intervals")
+
+    def test_matching_race_name_is_not_classified_as_vo2(self):
+        day = date(2026, 6, 1)
+        self.add_run("4104", day, hr=170.0, duration=1800, name="10k race", te=4.5)
+        laps = [(1, 176, 180), (2, 125, 120), (3, 177, 180), (4, 124, 120), (5, 178, 180), (6, 123, 120)]
+        for lap_number, lap_hr, lap_duration in laps:
+            self.db.add(
+                ActivityLap(
+                    activity_id="4104",
+                    lap_number=lap_number,
+                    duration=lap_duration,
+                    average_heart_rate=lap_hr,
+                )
+            )
+        samples = []
+        for second in range(0, 1801, 10):
+            samples.append((second, 178 if (second // 180) % 2 == 0 and second < 1080 else 125))
+        self._save_details("4104", day, samples)
+        self.db.commit()
+        result, structure = self._classify_fixture("4104", day)
+        self.assertEqual(structure["work_repeats"], 3)
+        self.assertEqual(result["session_type"], "race")
+
+    def test_norwegian_marathon_name_with_interval_laps_is_not_vo2(self):
+        day = date(2026, 6, 1)
+        self.add_run("4105", day, hr=170.0, duration=1800, name="Oslo Maraton", te=4.5)
+        laps = [(1, 176, 180), (2, 125, 120), (3, 177, 180), (4, 124, 120), (5, 178, 180), (6, 123, 120)]
+        for lap_number, lap_hr, lap_duration in laps:
+            self.db.add(
+                ActivityLap(
+                    activity_id="4105",
+                    lap_number=lap_number,
+                    duration=lap_duration,
+                    average_heart_rate=lap_hr,
+                )
+            )
+        samples = []
+        for second in range(0, 1801, 10):
+            samples.append((second, 178 if (second // 180) % 2 == 0 and second < 1080 else 125))
+        self._save_details("4105", day, samples)
+        self.db.commit()
+        result, structure = self._classify_fixture("4105", day)
+        self.assertEqual(structure["work_repeats"], 3)
+        self.assertEqual(result["session_type"], "mixed")
+
+    def test_progressive_kilometre_laps_are_not_classified_as_vo2(self):
+        day = date(2026, 6, 1)
+        self.add_run("4106", day, hr=150.0, duration=3000, te=3.4)
+        heart_rates = [140, 145, 150, 155, 160, 165, 168, 170, 172, 174]
+        for lap_number, lap_hr in enumerate(heart_rates, start=1):
+            self.db.add(
+                ActivityLap(
+                    activity_id="4106",
+                    lap_number=lap_number,
+                    duration=300,
+                    distance=1000,
+                    average_heart_rate=lap_hr,
+                )
+            )
+        samples = []
+        for second in range(0, 3001, 10):
+            samples.append((second, heart_rates[min(9, second // 300)]))
+        self._save_details("4106", day, samples)
+        self.db.commit()
+        result, structure = self._classify_fixture("4106", day)
+        self.assertGreaterEqual(structure["work_repeats"], 3)
+        self.assertEqual(result["session_type"], "mixed")
 
     def test_api_defaults(self):
         self.seed_blocks([1.0])
