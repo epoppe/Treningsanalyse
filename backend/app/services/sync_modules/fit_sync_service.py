@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 import asyncio
 import logging
@@ -9,7 +9,6 @@ import zipfile
 import io
 import xml.etree.ElementTree as ET
 
-from dateutil import parser as date_parser
 from fitparse import FitFile
 from sqlalchemy import case, func
 
@@ -19,6 +18,7 @@ from ...services.activity_data_validation import (
     max_hr_from_fit_records,
     validate_and_repair_activity,
 )
+from ...services.fit_record_normalizer import normalize_fit_records
 from ...utils.activity_filters import is_indoor_type_key
 from ..activity_time import activity_local_date
 from ..phase_timing import measure_phase
@@ -192,33 +192,7 @@ class FitSyncService:
             return None
 
     def _to_parquet_records(self, activity_id: int, details_json: dict) -> list[dict]:
-        parquet_records = []
-        for record in details_json.get("records", []):
-            timestamp = record.get("timestamp")
-            if timestamp:
-                if isinstance(timestamp, str):
-                    timestamp = date_parser.parse(timestamp)
-                    if timestamp.tzinfo is None:
-                        timestamp = timestamp.replace(tzinfo=timezone.utc)
-                elif hasattr(timestamp, "tzinfo") and timestamp.tzinfo is None:
-                    timestamp = timestamp.replace(tzinfo=timezone.utc)
-                elif not hasattr(timestamp, "tzinfo"):
-                    timestamp = datetime.fromisoformat(str(timestamp)).replace(tzinfo=timezone.utc)
-
-            parquet_record = {
-                "activity_id": int(activity_id),
-                "timestamp": timestamp,
-                "latitude": self.extract_numeric_value(record.get("position_lat")),
-                "longitude": self.extract_numeric_value(record.get("position_long")),
-                "distance": self.extract_numeric_value(record.get("distance")),
-                "speed": self.extract_numeric_value(record.get("enhanced_speed") or record.get("speed")),
-                "heart_rate": self.extract_numeric_value(record.get("heart_rate")),
-                "cadence": self.extract_numeric_value(record.get("cadence")),
-                "temperature": self.extract_numeric_value(record.get("temperature")),
-                "altitude": self.extract_numeric_value(record.get("enhanced_altitude") or record.get("altitude")),
-            }
-            if parquet_record["timestamp"] is not None:
-                parquet_records.append(parquet_record)
+        parquet_records, _diagnostics = normalize_fit_records(activity_id, details_json)
         return parquet_records
 
     @staticmethod
