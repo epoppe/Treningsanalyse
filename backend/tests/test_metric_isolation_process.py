@@ -1,5 +1,6 @@
 """Reelle spawn-barn; unngå å laste resten av applikasjonen i testarbeiderne."""
 
+import asyncio
 import multiprocessing
 import os
 import struct
@@ -8,7 +9,12 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.services.sync_modules.metric_isolation import IsolatedMetricCalculator
+from app.services.sync_modules.metric_isolation import (
+    IsolatedMetricCalculator,
+    aggregate_confidence,
+    run_metric_batch,
+    run_metric_batch_async,
+)
 
 
 def _worker(task, conn):
@@ -94,3 +100,64 @@ class ProcessLifecycleTests(unittest.TestCase):
         with patch("threading.Thread.start", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.calc.calculate("hang_after_send")
+
+
+class AsyncLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_loop_progresses_and_only_process_work_leaves_session_thread(self):
+        owner = threading.get_ident()
+        db_threads = []
+        proc_threads = []
+        db = MagicMock()
+        db.commit.side_effect = lambda: db_threads.append(threading.get_ident())
+        calc = IsolatedMetricCalculator(db)
+        started = threading.Event()
+        release = threading.Event()
+
+        def run(target, args, timeout):
+            proc_threads.append(threading.get_ident())
+            started.set()
+            release.wait(2)
+            return args[0] if args else {"ok": True}
+
+        with patch.object(calc, "_run", side_effect=run), \
+             patch.object(calc, "_persist_activity_result", side_effect=lambda _: db_threads.append(threading.get_ident())), \
+             patch("app.services.sync_modules.metric_isolation.update_derived_metrics_state",
+                   side_effect=lambda *a, **kw: db_threads.append(threading.get_ident())):
+            task = asyncio.create_task(run_metric_batch_async(db, ["1", "2"], calculator=calc))
+            while not started.is_set() and not task.done():
+                await asyncio.sleep(0.01)
+            self.assertFalse(task.done())
+            release.set()
+            batch = await task
+        self.assertEqual(batch["summary"]["total_activities"], 2)
+        self.assertEqual(len(proc_threads), 3)
+        self.assertNotIn(owner, proc_threads)
+        self.assertEqual(db_threads, [owner] * 6)
+        self.assertFalse(calc._cancel.is_set())
+
+    async def test_cancel_waits_for_kill_and_reap(self):
+        calc = IsolatedMetricCalculator(None, activity_target=_worker)
+        task = asyncio.create_task(calc.calculate_async("hang_after_send"))
+        async with asyncio.timeout(4):
+            while calc._proc is None or calc._proc.pid is None:
+                await asyncio.sleep(0.01)
+            pid = calc._proc.pid
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertIsNone(calc._proc)
+        self.assertNotIn(pid, [p.pid for p in multiprocessing.active_children()])
+
+    async def test_identical_batch_results_and_lowest_factor_wins(self):
+        calc = IsolatedMetricCalculator(None)
+        with patch.object(calc, "_run", side_effect=lambda _, args, timeout: args[0] if args else None):
+            for ids in ([], ["1", "2"]):
+                self.assertEqual(
+                    await run_metric_batch_async(None, ids, calculator=calc),
+                    run_metric_batch(None, ids, calculator=calc),
+                )
+        self.assertEqual(
+            aggregate_confidence(None, "reduced", {"confidence_factor": 0}, "normal"),
+            {"metrics_confidence": "reduced", "confidence_factor": 0},
+        )
+        self.assertEqual(aggregate_confidence({"snapshot_timed_out": True}, "normal")["metrics_confidence"], "reduced")

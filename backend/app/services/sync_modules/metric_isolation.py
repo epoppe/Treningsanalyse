@@ -7,6 +7,7 @@ sammendrag/råd fortsetter på grunndata med tydelig lavere confidence.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -14,7 +15,7 @@ import multiprocessing
 import os
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, nullcontext
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -341,6 +342,29 @@ def confidence_payload(db, *, activity_id: Optional[str] = None) -> dict:
     }
 
 
+def aggregate_confidence(*values) -> dict:
+    """Behold laveste faktor; «normal» fra et senere steg kan ikke skjule feil."""
+    factor = 1.0
+    for value in values:
+        if isinstance(value, str):
+            value = {"metrics_confidence": value}
+        if not isinstance(value, dict):
+            continue
+        if (value.get("metrics_confidence") == "reduced" or value.get("snapshot_timed_out")
+                or value.get("timed_out") or value.get("isolated_failure")):
+            factor = min(factor, DERIVED_METRICS_INCOMPLETE_FACTOR)
+        try:
+            candidate = float(value.get("confidence_factor", 1.0))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= candidate <= 1:
+            factor = min(factor, candidate)
+    return {
+        "metrics_confidence": "reduced" if factor < 1 else "normal",
+        "confidence_factor": factor,
+    }
+
+
 def summarize_metric_results(results: list[dict]) -> dict:
     def _count(flag: str) -> int:
         return sum(1 for row in results if row.get(flag))
@@ -348,10 +372,9 @@ def summarize_metric_results(results: list[dict]) -> dict:
     skipped = [
         str(row.get("activity_id"))
         for row in results
-        if row.get("timed_out") or row.get("isolated_failure")
+        if row.get("timed_out") or row.get("isolated_failure") or row.get("skipped")
     ]
     timed_out = [str(row.get("activity_id")) for row in results if row.get("timed_out")]
-    incomplete = bool(skipped)
     return {
         "tss": _count("tss_calculated"),
         "power": _count("power_calculated"),
@@ -363,8 +386,7 @@ def summarize_metric_results(results: list[dict]) -> dict:
         "skipped_activities": len(skipped),
         "skipped_activity_ids": skipped,
         "timed_out_activity_ids": timed_out,
-        "metrics_confidence": "reduced" if incomplete else "normal",
-        "confidence_factor": DERIVED_METRICS_INCOMPLETE_FACTOR if incomplete else 1.0,
+        **aggregate_confidence(*results, "reduced" if skipped else "normal"),
     }
 
 
@@ -472,7 +494,7 @@ class IsolatedMetricCalculator:
                 self.db.expire_all()
             except Exception:
                 logger.debug("Kunne ikke expire parent-session etter metrikk", exc_info=True)
-            incomplete = bool(result.get("timed_out") or result.get("isolated_failure"))
+            incomplete = bool(result.get("skipped"))
             if incomplete:
                 quality = "timeout" if result.get("timed_out") else "isolated_error"
                 _mark_provenance(self.db, activity_id, quality)
@@ -495,10 +517,29 @@ class IsolatedMetricCalculator:
             except Exception:
                 pass
 
+    async def _run_async(self, target, args: tuple, timeout: float) -> Optional[dict]:
+        # Kun prosesstyring/IPC flyttes; SQLAlchemy-sesjonen forblir på eiertråden.
+        task = asyncio.create_task(asyncio.to_thread(self._run, target, args, timeout))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self._cancel.set()
+            await task  # vent på kill/join før synklåsen slippes
+            raise
+
+    async def calculate_async(self, activity_id: str) -> dict:
+        activity_id = str(activity_id)
+        self._release_parent_transaction()
+        payload = await self._run_async(self._activity_target, ({"activity_id": activity_id},), self.timeout)
+        return self._finish_activity(activity_id, payload)
+
     def calculate(self, activity_id: str) -> dict:
         activity_id = str(activity_id)
         self._release_parent_transaction()
         payload = self._run(self._activity_target, ({"activity_id": activity_id},), self.timeout)
+        return self._finish_activity(activity_id, payload)
+
+    def _finish_activity(self, activity_id: str, payload: Optional[dict]) -> dict:
         if payload is None:
             result = failure_result(
                 activity_id,
@@ -541,9 +582,17 @@ class IsolatedMetricCalculator:
         _invalidate_parent_cache(result)
         return result
 
+    async def recalculate_snapshots_async(self) -> dict:
+        self._release_parent_transaction()
+        payload = await self._run_async(self._snapshot_target, (), self.snapshot_timeout)
+        return self._finish_snapshot(payload)
+
     def recalculate_snapshots(self) -> dict:
         self._release_parent_transaction()
         payload = self._run(self._snapshot_target, (), self.snapshot_timeout)
+        return self._finish_snapshot(payload)
+
+    def _finish_snapshot(self, payload: Optional[dict]) -> dict:
         if payload is None:
             result = {
                 "ok": False,
@@ -580,35 +629,31 @@ class IsolatedMetricCalculator:
         return result
 
 
+def _batch_result(results: list[dict], snapshot: Optional[dict]) -> dict:
+    summary = summarize_metric_results(results)
+    if snapshot is None:
+        snapshot = {"ok": True, "skipped": True}
+    elif not snapshot.get("ok"):
+        summary["snapshot_timed_out"] = True
+        summary.update(aggregate_confidence(summary, "reduced"))
+    return {"results": results, "summary": summary, "snapshot": snapshot}
+
+
+def _calculator_context(db, calculator):
+    return nullcontext(calculator) if calculator is not None else closing(IsolatedMetricCalculator(db))
+
+
 def run_metric_batch(db, activity_ids: list[str], *, calculator: Optional[IsolatedMetricCalculator] = None) -> dict:
-    """Beregn metrikker for hver aktivitet. En hang hopper over den aktiviteten og fortsetter."""
-    own = calculator is None
-    calc = calculator if calculator is not None else IsolatedMetricCalculator(db)
-    results: list[dict] = []
-    snapshot: dict[str, Any] = {"ok": True, "skipped": True}
-    try:
-        if not activity_ids:
-            summary = summarize_metric_results(results)
-            return {"results": results, "summary": summary, "snapshot": snapshot}
-        for activity_id in activity_ids:
-            results.append(calc.calculate(str(activity_id)))
-        snapshot = calc.recalculate_snapshots()
-        summary = summarize_metric_results(results)
-        if not snapshot.get("ok"):
-            summary["snapshot_timed_out"] = True
-            summary["metrics_confidence"] = "reduced"
-            summary["confidence_factor"] = DERIVED_METRICS_INCOMPLETE_FACTOR
-            logger.error(
-                "Performance-snapshot ble ikke ferdig. Grunnsynken beholdes "
-                "og sammendrag/råd bruker lavere confidence."
-            )
-        elif summary["metrics_confidence"] == "reduced":
-            logger.error(
-                "Hoppet over metrikk for %s aktivitet(er): %s. Synken fortsetter med grunndata.",
-                len(summary["skipped_activity_ids"]),
-                ", ".join(summary["skipped_activity_ids"][:12]),
-            )
-        return {"results": results, "summary": summary, "snapshot": snapshot}
-    finally:
-        if own:
-            calc.close()
+    """Sekvensiell kjøring med én snapshot-oppdatering per ikke-tomme batch."""
+    with _calculator_context(db, calculator) as calc:
+        results = [calc.calculate(str(key)) for key in activity_ids]
+        snapshot = calc.recalculate_snapshots() if results else None
+        return _batch_result(results, snapshot)
+
+
+async def run_metric_batch_async(db, activity_ids: list[str], *, calculator=None) -> dict:
+    """Som run_metric_batch, uten å blokkere event-loopen mens barn jobber."""
+    with _calculator_context(db, calculator) as calc:
+        results = [await calc.calculate_async(str(key)) for key in activity_ids]
+        snapshot = await calc.recalculate_snapshots_async() if results else None
+        return _batch_result(results, snapshot)
