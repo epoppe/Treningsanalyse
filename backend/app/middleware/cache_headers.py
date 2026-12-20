@@ -6,6 +6,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from typing import Callable
 import logging
+from ..services.phase_timing import measure_phase
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,11 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
         Prosesser request og legg til cache headers på response
         """
         # Kjør request
-        response = await call_next(request)
+        if request.url.path.startswith("/api/dashboard/"):
+            with measure_phase("dashboard"):
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
         
         # Kun cache GET requests
         if request.method != 'GET':
@@ -103,7 +108,8 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
         # Feedback og evidens endres av brukerhandlinger. ETag her er bare path-hash,
         # så en cachet GET ville skjule at prompten skal vekk etter lagret feedback.
         if (
-            path.endswith("/feedback")
+            path.startswith(("/api/dashboard/", "/api/sync/", "/api/training-stress/", "/api/activities"))
+            or path.endswith("/feedback")
             or path.endswith("/feedback-prompt")
             or path.rstrip("/").endswith("/coaching-evidence")
         ):
