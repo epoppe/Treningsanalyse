@@ -2,7 +2,7 @@
 
 `analyze_fit_interval_structure` i `backend/app/services/fit_interval_structure_service.py` finner arbeidsdrag og restitusjonsperioder i en allerede normalisert tidsserie. Den leser ikke database, fil eller Garmin, og den skriver ingenting. `SessionClassifierService` bruker den ikke. Rundebasert struktur fra `docs/INTERVAL_STRUCTURE.md` er uendret.
 
-Versjonen er `fit-work-recovery-v1`. Kilden er `FIT_TIMESERIES`.
+Versjonen er `fit-work-recovery-v2`. Kilden er `FIT_TIMESERIES`.
 
 ## Datagrunnlag
 

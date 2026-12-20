@@ -27,7 +27,7 @@ from .interval_structure import (
     TIME_GAP_SECONDS,
 )
 
-FIT_INTERVAL_STRUCTURE_VERSION = "fit-work-recovery-v1"
+FIT_INTERVAL_STRUCTURE_VERSION = "fit-work-recovery-v2"
 FIT_INTERVAL_STRUCTURE_SOURCE = "FIT_TIMESERIES"
 
 SPEED_MEDIAN_SECONDS = 5.0
