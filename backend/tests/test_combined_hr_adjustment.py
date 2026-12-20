@@ -506,6 +506,51 @@ class CombinedHrAdjustmentTests(unittest.TestCase):
             self.assertEqual(point["observed_median_hr"], point["median_hr"])
             self.assertGreaterEqual(point["adjusted_segment_count"], point["adjusted_activity_count"])
 
+    def test_grade_model_window_does_not_follow_history_length(self):
+        self.seed_combined(months=18, uphill_coefficient=5.0, downhill_coefficient=5.0)
+        start = date(2023, 8, 1)
+        for month_index in range(8):
+            month_start = date(
+                start.year + (start.month - 1 + month_index) // 12,
+                (start.month - 1 + month_index) % 12 + 1,
+                2,
+            )
+            for offset in range(4):
+                day = month_start + timedelta(days=offset * 4)
+                temperature = 4.0 if (month_index + offset) % 2 == 0 else 16.0
+                uphill = offset % 2 == 0
+                temp_hr = 0.4 * (temperature - 10.0)
+                if uphill:
+                    low_grade, high_grade = 0.0, 0.6
+                    coefficient = 2.0
+                else:
+                    low_grade, high_grade = -0.6, 0.0
+                    coefficient = 2.0
+                self.add_run(
+                    f"old-{month_index}-{offset}",
+                    day,
+                    temperature=temperature,
+                    low_grade=low_grade,
+                    high_grade=high_grade,
+                    low_hr=150 + temp_hr + coefficient * low_grade,
+                    high_hr=150 + temp_hr + coefficient * high_grade,
+                    high_first=offset % 2 == 0,
+                )
+        self.db.commit()
+
+        twelve = self.speed(self.history("combined", 12))["combined_adjustment"]
+        thirty_six = self.speed(self.history("combined", 36))["combined_adjustment"]
+        self.assertEqual(twelve["grade_model_pair_count"], thirty_six["grade_model_pair_count"])
+        self.assertAlmostEqual(
+            twelve["grade_coefficient_bpm_per_grade_pct"],
+            thirty_six["grade_coefficient_bpm_per_grade_pct"],
+        )
+        self.assertAlmostEqual(twelve["grade_coefficient_bpm_per_grade_pct"], 5.0, places=1)
+        self.assertEqual(
+            self.history("combined", 12)["combined_adjustment"]["start_date"],
+            self.history("combined", 36)["combined_adjustment"]["start_date"],
+        )
+
     def test_temperature_grade_correlation_still_uses_same_observations(self):
         self.seed_combined(months=18)
         payload = self.history("combined", 12)

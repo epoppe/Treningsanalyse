@@ -593,9 +593,15 @@ def grade_hr_model_from_loaded(loaded: dict[str, Any], day: date, months: int = 
         raise ValueError("months må være 12, 24 eller 36")
     bounds = model_bounds(day, months)
     qualified = qualify_segments(loaded)
+    # Modellvinduet er bindende selv om innlastede segmenter dekker et lengre historikkvindu.
+    windowed = [
+        row
+        for row in qualified["qualified"]
+        if bounds["start"] <= row["local_day"] <= bounds["end"]
+    ]
     speeds = []
     for target in TARGET_SPEEDS_KMH:
-        rows = [row for row in qualified["qualified"] if row["target_speed_kmh"] == target]
+        rows = [row for row in windowed if row["target_speed_kmh"] == target]
         speed_payload = {
             "target_speed_kmh": target,
             "relevant_activity_count": len({row["activity_id"] for row in rows}),
@@ -632,9 +638,9 @@ def grade_hr_model_from_loaded(loaded: dict[str, Any], day: date, months: int = 
     status = "VALID"
     if not loaded["any_state"] and loaded["relevant_count"] == 0:
         status = "NO_HISTORICAL_SEGMENTS"
-    elif loaded["stale_ids"] and not qualified["qualified"]:
+    elif loaded["stale_ids"] and not windowed:
         status = "STALE_SEGMENT_RESULTS"
-    elif not qualified["qualified"]:
+    elif not windowed:
         status = "NO_QUALIFIED_SEGMENTS"
 
     return {

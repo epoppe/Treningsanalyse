@@ -30,6 +30,8 @@ Temperaturmodellen bruker de eksisterende kravene i `qualify_model()` og `valida
 
 Stigningsmodellen må ha kvalitet `MODERATE` eller `GOOD`, minst 10 aktivitetspar, bootstrap-intervall som ikke inneholder null, stabil retning, bestått kronologisk validering, tilstrekkelig stigningsspenn og ingen vesentlig ustabilitet fra segmentrekkefølge eller sensitivitetsanalyse. Segmentets stigning og 0 % må ligge innenfor modellens parede område, og avstanden til 0 % må dekkes av den største parede stigningsforskjellen.
 
+Både temperaturmodellen og stigningsmodellen estimeres bare på det oppgitte modellvinduet, som standard 24 måneder frem til dagen før referansedagen. Valgt historikklengde kan laste flere segmenter for grafen, men eldre segmenter utenfor modellvinduet inngår ikke i stigningskoeffisienten eller i kvalifiseringen av stigningsmodellen.
+
 Positiv stigning bruker kvalifisert motbakkemodell når den finnes. Negativ stigning bruker kvalifisert utforbakkemodell når den finnes. Samlet modell kan brukes som reserve bare når den selv er kvalifisert, dekker retningen, og analysen ikke viser vesentlig asymmetri. Vesentlig asymmetri er minst 2,0 slag per prosentpoeng mellom motbakke- og utforbakkekoeffisienten. Segmenter innenfor ±0,2 prosentpoeng regnes som praktisk talt flate, og stigningseffekten settes da til 0.
 
 ## Sikkerhetsgrenser
