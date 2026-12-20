@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, defer, joinedload
 from ..database.models import Activity
 from ..database.session import get_db
 from ..services.activity_time import activity_local_date
-from ..services.training_stress_service import TrainingStressService, activity_load
+from ..services.training_stress_service import Smoothing, TrainingStressService, activity_load
 
 router = APIRouter(prefix="/training-stress", tags=["Training Stress Score"])
 MAX_DAYS = 36600
@@ -21,8 +21,9 @@ def test_training_stress():
 def get_training_stress_summary(
     days: int = Query(30, ge=1, le=MAX_DAYS),
     db: Session = Depends(get_db),
+    smoothing: Smoothing = "tau-v1",
 ):
-    return TrainingStressService(db).get_training_load_summary(days)
+    return TrainingStressService(db, smoothing=smoothing).get_training_load_summary(days)
 
 
 @router.get("/metrics")
@@ -30,10 +31,11 @@ def get_training_stress_metrics(
     start_date: date,
     end_date: date,
     db: Session = Depends(get_db),
+    smoothing: Smoothing = "tau-v1",
 ):
     if not 0 <= (end_date - start_date).days < MAX_DAYS:
         raise HTTPException(422, f"Velg mellom 1 og {MAX_DAYS} kalenderdager")
-    return TrainingStressService(db).calculate_training_load_metrics(start_date, end_date)
+    return TrainingStressService(db, smoothing=smoothing).calculate_training_load_metrics(start_date, end_date)
 
 
 def _details(activity: Activity) -> dict:

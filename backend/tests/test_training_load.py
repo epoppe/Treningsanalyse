@@ -160,6 +160,22 @@ class TrainingLoadTests(unittest.TestCase):
         self.db.commit()
         self.assertIsNone(self.service.daily_load(END, END)[0]["ctl"])
 
+    def test_legacy_span_is_read_only_and_uses_only_tss(self):
+        self.activity(1, START, original_tss=70, epoc=190)
+        record_coverage(self.db, START, END)
+        self.service.refresh_daily_load(END)
+        self.db.commit()
+        legacy = TrainingStressService(self.db, smoothing="legacy-span-v1")
+        comparison = legacy.daily_load(START, END)
+        self.assertEqual(comparison[0]["ctl"], 70)
+        self.assertEqual(comparison[1]["atl"], 52.5)
+        self.assertEqual(comparison[-1], legacy.daily_load(END, END)[0])
+        with self.assertRaises(ValueError):
+            legacy.refresh_daily_load(END)
+        current = self.service.daily_load(START, END)
+        self.assertNotEqual(comparison[0]["algorithm_version"], current[0]["algorithm_version"])
+        self.assertEqual(current[0]["atl"], 10)
+
     def test_rebuild_resumes_from_committed_batch_after_failure(self):
         for i in range(3):
             self.activity(i, START + i * DAY, duration=3600, intensity_factor=1)
@@ -190,6 +206,7 @@ class TrainingLoadTests(unittest.TestCase):
             self.assertEqual(len(payload["daily_data"]), 30)
             self.assertIsNone(payload["summary"]["current_ctl"])
             self.assertEqual(client.get("summary", params={"days": 0}).status_code, 422)
+            self.assertEqual(client.get("summary", params={"smoothing": "bad"}).status_code, 422)
             params = {"start_date": str(END), "end_date": str(START)}
             self.assertEqual(client.get("metrics", params=params).status_code, 422)
             detail = client.get("activity/1").json()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from math import isfinite
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
@@ -23,6 +23,8 @@ from .metric_provenance_service import (
 
 TSS_VERSION = ALGORITHM_VERSIONS["training_stress_score"]
 LOAD_VERSION = f"ema-42-7-v1:{TSS_VERSION}"
+LEGACY_LOAD_VERSION = f"legacy-span-42-7-v1:{TSS_VERSION}"
+Smoothing = Literal["tau-v1", "legacy-span-v1"]
 TSS_INPUTS = sorted(METRIC_DEPENDENCIES["training_stress_score"])
 DAY = timedelta(days=1)
 CONFIDENCE = {"original_tss": 1.0, "intensity_factor": 0.8, "heart_rate_ratio": 0.5, "unavailable": 0.0}
@@ -163,7 +165,7 @@ def _day_inputs(activities: list, covered: bool) -> tuple[float | None, str]:
     return sum(scores), "activity"
 
 
-def _daily_row(day: date, tss: float | None, status: str, ctl: float, atl: float) -> dict:
+def _daily_row(day: date, tss: float | None, status: str, ctl: float, atl: float, version: str) -> dict:
     form = round(ctl - atl, 1) if tss is not None else None
     return {
         "date": day.isoformat(),
@@ -173,13 +175,18 @@ def _daily_row(day: date, tss: float | None, status: str, ctl: float, atl: float
         "atl": round(atl, 1) if tss is not None else None,
         "form": form,
         "tsb": form,
-        "algorithm_version": LOAD_VERSION,
+        "algorithm_version": version,
     }
 
 
 class TrainingStressService:
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, smoothing: Smoothing = "tau-v1"):
         self.db = db
+        self.legacy = smoothing == "legacy-span-v1"
+        self.version = LEGACY_LOAD_VERSION if self.legacy else LOAD_VERSION
+        # Discrete time constant: alpha = 1/tau. EMA span instead uses
+        # 2/(span+1), a faster decay retained only for comparison.
+        self.alpha_ctl, self.alpha_atl = (2 / 43, 2 / 8) if self.legacy else (1 / 42, 1 / 7)
 
     calculate_tss_for_activity = staticmethod(activity_tss)
 
@@ -189,6 +196,8 @@ class TrainingStressService:
 
     def refresh_daily_load(self, end_date: date) -> int:
         """Stage only the changed suffix, including already stored subsequent days."""
+        if self.legacy:
+            raise ValueError("Historisk utjevning er kun for sammenligning")
         self.db.flush()
         last_saved = self.db.query(func.max(DailyTrainingLoad.day)).scalar()
         through = max(end_date, last_saved or end_date)
@@ -229,7 +238,7 @@ class TrainingStressService:
             if previous is None and not activities:
                 tss, status = _day_inputs([], day in covered)
                 if day >= start:
-                    result.append(_daily_row(day, tss, status, ctl, atl))
+                    result.append(_daily_row(day, tss, status, ctl, atl, self.version))
                 if persist and day in saved:
                     self.db.delete(saved[day])
                     changed += 1
@@ -240,15 +249,18 @@ class TrainingStressService:
             })
             previous = digest
             point = saved.get(day)
-            if point and point.algorithm_version == LOAD_VERSION and point.source_hash == digest:
+            if point and point.algorithm_version == self.version and point.source_hash == digest:
                 ctl, atl = point.ctl_state, point.atl_state
                 tss, status = point.tss, point.coverage_status
             else:
                 tss, status = _day_inputs(activities, day in covered)
                 # Unknown days do not supply evidence for detraining or recovery.
                 if tss is not None:
-                    ctl += (tss - ctl) / 42
-                    atl += (tss - atl) / 7
+                    if self.legacy and ctl == 0:
+                        ctl = atl = tss
+                    else:
+                        ctl += self.alpha_ctl * (tss - ctl)
+                        atl += self.alpha_atl * (tss - atl)
                 if persist:
                     if point is None:
                         point = DailyTrainingLoad(day=day)
@@ -260,7 +272,7 @@ class TrainingStressService:
                     point.calculated_at = now
                     changed += 1
             if day >= start:
-                result.append(_daily_row(day, tss, status, ctl, atl))
+                result.append(_daily_row(day, tss, status, ctl, atl, self.version))
         return result, changed
 
     def calculate_training_load_metrics(self, start_date: date, end_date: date) -> dict:
@@ -288,7 +300,9 @@ class TrainingStressService:
             "unknown_days": sum(r["coverage_status"] == "unknown" for r in daily),
             "incomplete_days": sum(r["coverage_status"] == "incomplete" for r in daily),
             "coverage_ratio": len(observed) / len(daily),
-            "algorithm_version": LOAD_VERSION,
+            "algorithm_version": self.version,
+            "ctl_alpha": self.alpha_ctl,
+            "atl_alpha": self.alpha_atl,
         }
         activities = (
             self.db.query(Activity).options(defer(Activity.detailed_metrics))
