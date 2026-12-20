@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -15,6 +16,7 @@ from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
 from .coaching_request_cache import cached_get, cached_set, get_cache
+from .fit_interval_structure_service import FIT_INTERVAL_STRUCTURE_VERSION, analyze_fit_interval_structure
 from .interval_intensity import INTERVAL_INTENSITY_VERSION, assess_interval_intensity
 from .interval_structure import (
     INTERVAL_MIN_WORK_REPEATS,
@@ -23,6 +25,13 @@ from .interval_structure import (
     analyze_interval_structure,
     contributes_interval_candidate,
 )
+from .interval_structure_resolver import (
+    INTERVAL_SOURCE_RESOLVER_VERSION,
+    lap_structure_needs_fit,
+    resolve_interval_structure,
+)
+
+logger = logging.getLogger(__name__)
 
 SESSION_TYPES = (
     "recovery_run",
@@ -88,6 +97,10 @@ class SessionClassifierService:
         self._threshold_cache: Dict[Tuple[date, bool], Tuple[Optional[float], Optional[float]]] = {}
         self._classification_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
         self._interval_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+        self._fit_interval_cache: Dict[str, Dict[str, Any]] = {}
+        self._fit_records: Dict[str, Any] = {}
+        self._fit_load_status: Dict[str, str] = {}
+        self._fit_details_loaded = False
 
     def classify_activity(
         self,
@@ -97,6 +110,7 @@ class SessionClassifierService:
         lt1_hr: Optional[float] = None,
         lt2_hr: Optional[float] = None,
         include_treadmill: bool = False,
+        use_fit_interval_fallback: bool = False,
     ) -> Dict[str, Any]:
         if not is_running_activity(activity, include_treadmill=include_treadmill):
             return self._result("unknown", 0.2, ["non_running_activity"], "activity_type")
@@ -107,14 +121,16 @@ class SessionClassifierService:
             lt1_hr = lt1_hr if lt1_hr is not None else resolved_lt1
             lt2_hr = lt2_hr if lt2_hr is not None else resolved_lt2
 
-        cache_key = self._classification_key(activity, lt1_hr, lt2_hr, include_treadmill)
+        cache_key = self._classification_key(
+            activity, lt1_hr, lt2_hr, include_treadmill, use_fit_interval_fallback
+        )
         cached = self._classification_cache.get(cache_key)
         if cached is None and get_cache() is not None:
             cached = cached_get("session_class", self._request_class_key(cache_key))
         if cached is not None:
             return cached
 
-        result = self._score_activity(activity, lt1_hr, lt2_hr)
+        result = self._score_activity(activity, lt1_hr, lt2_hr, use_fit_interval_fallback)
         self._classification_cache[cache_key] = result
         if get_cache() is not None:
             cached_set("session_class", self._request_class_key(cache_key), result)
@@ -142,6 +158,7 @@ class SessionClassifierService:
         lt1_hr: Optional[float],
         lt2_hr: Optional[float],
         include_treadmill: bool,
+        use_fit_interval_fallback: bool = False,
     ) -> Tuple[Any, ...]:
         identity = str(activity.activity_id) if activity.activity_id is not None else id(activity)
         return (
@@ -151,6 +168,9 @@ class SessionClassifierService:
             bool(include_treadmill),
             INTERVAL_STRUCTURE_VERSION,
             INTERVAL_INTENSITY_VERSION,
+            bool(use_fit_interval_fallback),
+            FIT_INTERVAL_STRUCTURE_VERSION,
+            INTERVAL_SOURCE_RESOLVER_VERSION,
         )
 
     @staticmethod
@@ -162,6 +182,7 @@ class SessionClassifierService:
         activity: Activity,
         lt1_hr: Optional[float],
         lt2_hr: Optional[float],
+        use_fit_interval_fallback: bool = False,
     ) -> Dict[str, Any]:
         buckets, method = self._coaching.get_activity_intensity_buckets(activity, lt1_hr, lt2_hr)
         profile = _ZoneProfile(
@@ -178,7 +199,7 @@ class SessionClassifierService:
             if activity.total_anaerobic_training_effect
             else None
         )
-        interval_evidence = self._interval_structure(activity, lt1_hr, lt2_hr)
+        interval_evidence = self._interval_structure(activity, lt1_hr, lt2_hr, use_fit_interval_fallback)
         intensity = interval_evidence.get("interval_intensity") or assess_interval_intensity(
             interval_evidence, lt1_hr, lt2_hr
         )
@@ -415,6 +436,7 @@ class SessionClassifierService:
         activity: Activity,
         lt1_hr: Optional[float],
         lt2_hr: Optional[float],
+        use_fit_interval_fallback: bool = False,
     ) -> Dict[str, Any]:
         cache_key = (
             str(activity.activity_id) if activity.activity_id is not None else id(activity),
@@ -422,11 +444,45 @@ class SessionClassifierService:
             None if lt2_hr is None else float(lt2_hr),
             INTERVAL_STRUCTURE_VERSION,
             INTERVAL_INTENSITY_VERSION,
+            bool(use_fit_interval_fallback),
+            FIT_INTERVAL_STRUCTURE_VERSION,
+            INTERVAL_SOURCE_RESOLVER_VERSION,
         )
         cached = self._interval_cache.get(cache_key)
         if cached is not None:
             return cached
 
+        laps = self._activity_laps(activity)
+        lap_result = analyze_interval_structure(laps, lt1_hr, lt2_hr)
+        if not use_fit_interval_fallback:
+            lap_result["interval_intensity"] = assess_interval_intensity(lap_result, lt1_hr, lt2_hr)
+            self._interval_cache[cache_key] = lap_result
+            return lap_result
+
+        fit_records = None
+        fit_status = None
+        fit_analysis = None
+        if lap_structure_needs_fit(lap_result, bool(laps)):
+            fit_records, fit_status, fit_analysis = self._fit_interval_analysis(activity)
+        result = resolve_interval_structure(
+            lap_result,
+            lap_data_available=bool(laps),
+            use_fit_interval_fallback=True,
+            fit_records=fit_records,
+            fit_load_status=fit_status,
+            lt1_hr=lt1_hr,
+            lt2_hr=lt2_hr,
+            fit_analysis=fit_analysis,
+        )
+        self._interval_cache[cache_key] = result
+        return result
+
+    def preload_fit_details(self, records: Dict[str, Any], status: Dict[str, str]) -> None:
+        self._fit_records = dict(records)
+        self._fit_load_status = dict(status)
+        self._fit_details_loaded = True
+
+    def _activity_laps(self, activity: Activity) -> List[ActivityLap]:
         laps_loaded = "laps" not in attributes.instance_state(activity).unloaded
         laps: List[ActivityLap] = list(activity.laps or []) if laps_loaded else []
         if not laps_loaded and activity.activity_id:
@@ -436,7 +492,43 @@ class SessionClassifierService:
                 .order_by(ActivityLap.lap_number)
                 .all()
             )
-        result = analyze_interval_structure(laps, lt1_hr, lt2_hr)
-        result["interval_intensity"] = assess_interval_intensity(result, lt1_hr, lt2_hr)
-        self._interval_cache[cache_key] = result
-        return result
+        return laps
+
+    def _fit_interval_analysis(
+        self,
+        activity: Activity,
+    ) -> Tuple[Any, Optional[str], Optional[Dict[str, Any]]]:
+        activity_id = str(activity.activity_id) if activity.activity_id is not None else None
+        if activity_id is None:
+            return None, "unavailable", None
+        cached = self._fit_interval_cache.get(activity_id)
+        if cached is not None:
+            return cached.get("records"), cached.get("status"), cached.get("analysis")
+
+        records = self._fit_records.get(activity_id)
+        status = self._fit_load_status.get(activity_id)
+        if records is None and status is None and not self._fit_details_loaded and self.storage is not None:
+            found, load_status = self.storage.get_activity_details_map([activity.activity_id])
+            records = found.get(activity_id)
+            status = load_status.get(activity_id)
+        if status == "processing_error":
+            return None, "processing_error", None
+        if records is None:
+            return None, "unavailable", None
+        if getattr(records, "empty", False):
+            return None, "unavailable", None
+        try:
+            analysis = analyze_fit_interval_structure(records)
+        except Exception as exc:
+            logger.warning(
+                "FIT-intervallanalyse feilet for aktivitet %s: %s",
+                activity_id,
+                type(exc).__name__,
+            )
+            return None, "processing_error", None
+        self._fit_interval_cache[activity_id] = {
+            "records": records,
+            "status": None,
+            "analysis": analysis,
+        }
+        return records, None, analysis

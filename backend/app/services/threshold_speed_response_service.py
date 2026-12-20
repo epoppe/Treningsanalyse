@@ -144,12 +144,15 @@ def threshold_speed_response(
     months: int = DEFAULT_MONTHS,
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
     storage: Optional[DataStorage] = None,
+    use_fit_interval_fallback: bool = False,
 ) -> dict[str, Any]:
     base = load_speed_response(db, as_of, months, target_hr_bpm)
     start = date.fromisoformat(base["start_date"])
     end = date.fromisoformat(base["end_date"])
     activities = load_running_activities(db, start, end) if base["blocks"] else []
-    classifications = classify_running_activities(db, storage, activities)
+    classifications = classify_running_activities(
+        db, storage, activities, use_fit_interval_fallback=use_fit_interval_fallback
+    )
     blocks = [_block_training(block, activities, classifications) for block in base["blocks"]]
     valid_blocks = [block for block in blocks if block["threshold_valid"]]
     exclusion_counts: dict[str, int] = {}
@@ -176,7 +179,7 @@ def threshold_speed_response(
     running_total = sum(block["running_activity_count"] for block in blocks)
     classified_total = sum(block["classified_running_activity_count"] for block in blocks)
     threshold_total = sum(block["threshold_session_count"] for block in blocks)
-    return {
+    payload = {
         "as_of_date": base["as_of_date"],
         "target_hr_bpm": base["target_hr_bpm"],
         "months": base["months"],
@@ -212,3 +215,8 @@ def threshold_speed_response(
             "observed_speed_only": True,
         },
     }
+    if use_fit_interval_fallback:
+        from .interval_structure_resolver import summarize_interval_sources
+
+        payload["interval_source_summary"] = summarize_interval_sources(list(classifications.values()))
+    return payload
