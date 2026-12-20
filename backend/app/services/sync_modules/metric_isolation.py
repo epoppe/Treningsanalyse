@@ -19,6 +19,8 @@ from contextlib import ExitStack, closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from ..phase_timing import measure_phase
+
 logger = logging.getLogger(__name__)
 
 STATE_KEY = "activity_derived_metrics"
@@ -521,7 +523,7 @@ class IsolatedMetricCalculator:
                 proc.join(5)
 
         try:
-            with ExitStack() as cleanup:
+            with measure_phase("metrics" if args else "snapshot"), ExitStack() as cleanup:
                 parent_conn, child_conn = self._ctx.Pipe(duplex=False)
                 cleanup.callback(parent_conn.close)
                 cleanup.callback(child_conn.close)
@@ -532,7 +534,8 @@ class IsolatedMetricCalculator:
                 # Drep barnet først, slik at EOF frigjør leseren ved delvis send.
                 cleanup.callback(lambda: reader.join(1) if reader.ident is not None else None)
                 cleanup.callback(reap)
-                proc.start()
+                with measure_phase("process_start"):
+                    proc.start()
                 child_conn.close()
                 reader.start()
                 while proc.is_alive():

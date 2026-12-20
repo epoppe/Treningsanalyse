@@ -1,6 +1,7 @@
 """SQLite-kontrakt for retry, proveniens og relevansvindu."""
 
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -20,7 +21,9 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        engine = create_engine(f"sqlite:///{Path(temp.name) / 'retry.db'}")
+        self.root = temp.name
+        self.url = f"sqlite:///{Path(temp.name) / 'retry.db'}"
+        engine = create_engine(self.url)
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
         self.session = sessionmaker(bind=engine)
@@ -40,6 +43,22 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
     def _quality(self):
         with self.session() as db:
             return db.query(MetricProvenance).filter_by(metric_key="derived_metrics").one().quality_status
+
+    async def test_spawn_reads_committed_base_and_writes_to_separate_session(self):
+        self.db.add(Activity(activity_id="22", start_time=self.now, epoc=32.5))
+        self.db.commit()
+        with patch.dict(os.environ, {
+            "DATABASE_URL": self.url,
+            "TRAININGSANALYSE_DATA_DIR": self.root,
+            "SKIP_GARMIN_INIT": "true",
+        }):
+            batch = await isolation.run_metric_batch_async(self.db, ["404", "22"])
+        self.assertEqual(batch["summary"]["skipped_activity_ids"], ["404"])
+        self.assertEqual(batch["summary"]["tss"], 1)
+        self.assertTrue(batch["snapshot"]["ok"], batch["snapshot"])
+        with self.session() as db:
+            self.assertEqual(db.get(Activity, "22").training_stress_score, 32.5)
+            self.assertEqual(self._stored()["skipped_activity_ids"], ["404"])
 
     async def test_timeout_backoff_quarantine_and_targeted_manual_recovery(self):
         with patch.object(self.calc, "_run", return_value=None):

@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+from app.services.phase_timing import measure_phase
 from app.services.sync_modules.metric_isolation import (
     IsolatedMetricCalculator,
     aggregate_confidence,
@@ -58,10 +59,15 @@ class ProcessLifecycleTests(unittest.TestCase):
         self.assertFalse(any(t.name == "metric-recv" for t in threading.enumerate()))
 
     def test_large_messages_are_drained_before_exit(self):
-        result = self.calc.calculate("large")
+        with patch("app.services.sync_modules.metric_isolation.measure_phase", wraps=measure_phase) as timer:
+            result = self.calc.calculate("large")
+            self.assertTrue(self.calc.recalculate_snapshots()["ok"])
         self.assertEqual(result["method"], "spawn")
         self.assertEqual(len(result["data"]), 5 * 1024 * 1024)
-        self.assertTrue(self.calc.recalculate_snapshots()["ok"])
+        self.assertEqual(
+            [call.args[0] for call in timer.call_args_list],
+            ["metrics", "process_start", "snapshot", "process_start"],
+        )
 
     @unittest.skipUnless(os.name == "posix", "Rått pipe-prefiks er POSIX-spesifikt")
     def test_partial_message_cannot_block_recv_past_deadline(self):
