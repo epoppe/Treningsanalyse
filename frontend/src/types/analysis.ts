@@ -561,6 +561,109 @@ export interface SegmentSpeedAtHrSeries {
   comparison?: SegmentSpeedAtHrComparison | null;
 }
 
+export type SegmentSpeedAdjustmentMode = "observed" | "temperature" | "combined";
+
+export interface SegmentSpeedStandardizedPoint {
+  month: string;
+  target_hr_bpm: number;
+  observed_median_speed_kmh?: number | null;
+  eligible_observed_median_speed_kmh?: number | null;
+  standardized_median_speed_kmh?: number | null;
+  standardized_pace_seconds_per_km?: number | null;
+  standardized_pace_min_per_km?: string | null;
+  standardized_speed_mad?: number | null;
+  standardized_speed_p25?: number | null;
+  standardized_speed_p75?: number | null;
+  observed_median_hr?: number | null;
+  standardized_median_hr?: number | null;
+  observed_activity_count: number;
+  eligible_activity_count: number;
+  standardized_activity_count: number;
+  eligible_segment_count: number;
+  standardized_segment_count: number;
+  adjustment_coverage_pct?: number | null;
+  segment_coverage_pct?: number | null;
+  relevant_activity_count?: number;
+  relevant_segment_count?: number;
+  segments_entering_hr_bucket: number;
+  segments_leaving_hr_bucket: number;
+  activities_entering_hr_bucket?: number;
+  activities_leaving_hr_bucket?: number;
+  adjustment_status: string;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+}
+
+export interface SegmentSpeedStandardizedComparison {
+  previous_standardized_speed_kmh?: number | null;
+  recent_standardized_speed_kmh?: number | null;
+  delta_speed_kmh?: number | null;
+  delta_speed_pct?: number | null;
+  pace_improvement_seconds_per_km?: number | null;
+  previous_activity_count: number;
+  recent_activity_count: number;
+  previous_standardized_hr?: number | null;
+  recent_standardized_hr?: number | null;
+  previous_coverage_pct?: number | null;
+  recent_coverage_pct?: number | null;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+  comparable: boolean;
+  summary?: string | null;
+}
+
+export interface SegmentSpeedStandardizedSeries {
+  target_hr_bpm: number;
+  hr_min_bpm: number;
+  hr_max_bpm: number;
+  points: SegmentSpeedStandardizedPoint[];
+  usable_month_count: number;
+  standardized_comparison?: SegmentSpeedStandardizedComparison | null;
+}
+
+export interface SegmentSpeedStandardization {
+  enabled: boolean;
+  retrospective: boolean;
+  adjustment_mode: SegmentSpeedAdjustmentMode;
+  reference_temperature_c: number;
+  reference_grade_pct?: number | null;
+  model_months: number;
+  start_date: string;
+  end_date: string;
+  temperature_model_version?: string | null;
+  grade_model_version?: string | null;
+  coverage: {
+    relevant_activity_count: number;
+    relevant_segment_count: number;
+    eligible_activity_count: number;
+    eligible_segment_count: number;
+    activity_coverage_pct?: number | null;
+    segment_coverage_pct?: number | null;
+  };
+  selection: {
+    relevant_median_speed_kmh?: number | null;
+    eligible_median_speed_kmh?: number | null;
+    median_speed_difference_kmh?: number | null;
+    selection_bias: boolean;
+    threshold_kmh: number;
+  };
+  exclusion_counts: Record<string, number>;
+  standardized_segment_count: number;
+  relevant_segment_count: number;
+  speed_models: Array<{
+    target_speed_kmh: number;
+    qualified: boolean;
+    status: string;
+    temperature_coefficient_bpm_per_c?: number | null;
+    temperature_pair_count?: number | null;
+    temperature_quality?: string | null;
+    grade_coefficient_bpm_per_grade_pct?: number | null;
+    grade_pair_count?: number | null;
+  }>;
+  method: string;
+  limitations: string;
+}
+
 export interface SegmentSpeedAtHrPayload {
   reference_day: string;
   months: number;
@@ -579,6 +682,9 @@ export interface SegmentSpeedAtHrPayload {
   series: SegmentSpeedAtHrSeries[];
   method: string;
   limitations: string;
+  adjustment_mode?: SegmentSpeedAdjustmentMode;
+  standardized_series?: SegmentSpeedStandardizedSeries[];
+  standardization?: SegmentSpeedStandardization;
 }
 
 export interface SegmentHrTrendPayload {
