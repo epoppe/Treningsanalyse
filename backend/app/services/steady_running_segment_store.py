@@ -254,12 +254,14 @@ def needs_recalculation(
     fit_series: Optional[pd.DataFrame],
     *,
     activity_type_key: str = "running",
+    source_hash: Optional[str] = None,
+    params_hash: Optional[str] = None,
 ) -> bool:
     state = db.get(SteadyRunningSegmentState, str(activity_id))
     if state is None:
         return True
-    source_hash = compute_steady_running_source_hash(fit_series, activity_type_key)
-    return not _hashes_match(state, source_hash, parameter_hash())
+    digest = source_hash or compute_steady_running_source_hash(fit_series, activity_type_key)
+    return not _hashes_match(state, digest, params_hash or parameter_hash())
 
 
 def _record_from_segment(activity_id: str, segment: Dict[str, Any], grade_unknown: bool) -> SteadyRunningSegmentRecord:
@@ -400,6 +402,8 @@ def calculate_and_store_segments(
     activity_type_key: str = "running",
     *,
     force: bool = False,
+    source_hash: Optional[str] = None,
+    params_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Beregn ved behov og lagre segmenter for én aktivitet."""
     activity_key = str(activity_id)
@@ -410,6 +414,8 @@ def calculate_and_store_segments(
             fit_series,
             activity_type_key,
             force=force,
+            source_hash=source_hash,
+            params_hash=params_hash,
         )
 
 
@@ -420,10 +426,12 @@ def _calculate_and_store_locked(
     activity_type_key: str,
     *,
     force: bool,
+    source_hash: Optional[str] = None,
+    params_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = _utcnow()
-    params_hash = parameter_hash()
-    source_hash = compute_steady_running_source_hash(fit_series, activity_type_key)
+    params_hash = params_hash or parameter_hash()
+    source_hash = source_hash or compute_steady_running_source_hash(fit_series, activity_type_key)
     state = db.get(SteadyRunningSegmentState, activity_id)
 
     if not force and state is not None and _hashes_match(state, source_hash, params_hash):
