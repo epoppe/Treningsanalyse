@@ -51,7 +51,7 @@ Tidsserien sorteres, ugyldige tidsstempler fjernes, og duplikater beholder siste
 
 Korte signalutfall på høyst 5 sekunder interpoleres lineært. Lengre gap og pauser interpoleres ikke.
 
-GPS-spikes dempes når en måling både er minst 6,5 m/s og minst 2,0 m/s over lokal median. Hastighet glattes med rullerende median over omtrent 7 sekunder. Høyde glattes over omtrent 11 sekunder. Glattingen fyller ikke hull som står igjen etter interpolasjonen. Stopp er glattet hastighet under 1,0 m/s, eller manglende hastighet. Etter stopp kreves 20 sekunders stabilisering før et nytt segment kan starte.
+GPS-spikes dempes når en måling både er minst 6,5 m/s og minst 2,0 m/s over lokal median. Hastighet glattes med rullerende median over omtrent 7 sekunder. Høyde glattes over omtrent 11 sekunder. Glattingen fyller ikke hull som står igjen etter interpolasjonen. Stopp er glattet hastighet under 1,0 m/s. Manglende hastighet regnes ikke som stopp, og avvises som `MISSING_SPEED` når dekningen er under 95 %. Etter stopp kreves 20 sekunders stabilisering før et nytt segment kan starte.
 
 Distanse og tidsstempler beregnes på segmentets start- og sluttid. Når grensen ligger mellom to målinger med høyst 5 sekunders avstand, interpoleres kumulativ distanse.
 
@@ -96,7 +96,7 @@ Mangler høyde, returneres ellers gyldige segmenter separat i `grade_unknown_seg
 
 ## Resultat og diagnostikk
 
-Hvert segment har blant annet varighet, distanse, hastighet, tempo, pulsstatistikk, stigning, dekning, kvalitetsflagg og `algorithm_version` `steady-run-v2`.
+Hvert segment har blant annet varighet, distanse, hastighet, tempo, pulsstatistikk, stigning, dekning, kvalitetsflagg og `algorithm_version` `steady-run-v3`.
 
 Diagnostikken skiller vurderte kandidatvinduer fra ferdige segmenter og teller avvisninger per årsak, blant annet `WARMUP`, `TOO_SHORT`, `SPEED_UNSTABLE`, `EXCESSIVE_GRADE`, `VARIABLE_TERRAIN`, `MISSING_HEART_RATE`, `MISSING_SPEED`, `INSUFFICIENT_ALTITUDE`, `DATA_GAP` og `STOP_DETECTED`.
 

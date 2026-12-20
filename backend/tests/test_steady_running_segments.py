@@ -303,11 +303,8 @@ class SteadyRunningSegmentTests(unittest.TestCase):
         self.assertEqual(result["segments"], [])
         self.assertLess(result["diagnostics"]["speed_coverage_pct"], 95.0)
         self.assertLess(result["diagnostics"]["altitude_coverage_pct"], 90.0)
-        self.assertGreater(
-            result["diagnostics"]["rejections"]["MISSING_SPEED"]
-            + result["diagnostics"]["rejections"]["STOP_DETECTED"],
-            0,
-        )
+        self.assertGreater(result["diagnostics"]["rejections"]["MISSING_SPEED"], 0)
+        self.assertEqual(result["diagnostics"]["rejections"]["STOP_DETECTED"], 0)
 
     def test_segment_boundaries_include_distance_and_end_time(self):
         result = identify(series(40 * 60, dt=5.0))
