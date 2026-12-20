@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.cache.cache_manager import CacheManager
 from app.database.models import Activity, ActivityType, Base
+from app.metrics.dependency_graph import METRIC_DEPENDENCIES, invalidate_plan_for_changed_inputs
 from app.services.metric_provenance_service import ALGORITHM_VERSIONS
 from app.services.power_service import PowerService
 
@@ -62,6 +63,25 @@ class PowerCacheTests(unittest.TestCase):
                 current = self.calculate()
                 self.assertNotEqual(previous["average_power_watts"], current["average_power_watts"])
                 previous = current
+
+    def test_graph_controls_fingerprint_and_targeted_invalidation(self):
+        for name in ("mass_kg", "activity_type_key", "fit_series"):
+            plan = invalidate_plan_for_changed_inputs([name])
+            self.assertEqual(plan["cache_types_to_invalidate"], ["power"])
+            self.assertIn("avg_efficiency_factor", plan["metrics_to_recompute"])
+        plan = invalidate_plan_for_changed_inputs(["lactate_threshold_heart_rate"])
+        self.assertEqual(plan["cache_types_to_invalidate"], ["tss"])
+        self.calculate()
+        self.activity.lactate_threshold_heart_rate = 160
+        self.calculate()
+        self.assertEqual(self.service.running_power.call_count, 12)
+        deps = METRIC_DEPENDENCIES["average_power"] | {"lactate_threshold_heart_rate"}
+        with patch.dict(METRIC_DEPENDENCIES, average_power=deps):
+            self.calculate()
+            self.assertEqual(self.service.running_power.call_count, 24)
+            self.activity.lactate_threshold_heart_rate = 180
+            self.calculate()
+            self.assertEqual(self.service.running_power.call_count, 36)
 
     def test_missing_fit_or_changed_sport_never_returns_previous_result(self):
         self.assertIsNotNone(self.calculate())

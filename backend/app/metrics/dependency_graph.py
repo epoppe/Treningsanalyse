@@ -23,6 +23,8 @@ INPUT_NODES: FrozenSet[str] = frozenset(
         "average_speed",
         "average_heart_rate",
         "fit_series",
+        "mass_kg",
+        "activity_type_key",
         "vo2_max",
     }
 )
@@ -34,7 +36,7 @@ METRIC_DEPENDENCIES: Dict[str, FrozenSet[str]] = {
          "lactate_threshold_heart_rate"}
     ),
     "average_power": frozenset(
-        {"distance", "duration", "average_speed", "fit_series"}
+        {"distance", "duration", "average_speed", "fit_series", "mass_kg", "activity_type_key"}
     ),
     "running_economy": frozenset({"average_speed", "average_heart_rate"}),
     "negative_split_percent": frozenset({"fit_series"}),

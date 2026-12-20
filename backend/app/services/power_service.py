@@ -3,9 +3,10 @@ import math
 import polars as pl
 import logging
 from typing import Optional, Dict, Any, List
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 from ..storage import DataStorage
 from ..database.models.activity import Activity
+from ..metrics.dependency_graph import METRIC_DEPENDENCIES
 from ..utils.activity_filters import is_running_activity
 from ..cache.cache_manager import get_cache_manager
 from .metric_provenance_service import ALGORITHM_VERSIONS
@@ -94,6 +95,16 @@ class PowerService:
         # Garmin lar verdien falle lavere på nedoverbakker
         return max(total_power, 60.0)  # Redusert minimum fra 80W til 60W
 
+    def _power_fingerprint(self, activity: Activity, fit: pl.DataFrame, mass_kg: float) -> str:
+        inputs = {
+            "fit_series": hashlib.sha256(fit.serialize(format="binary")).hexdigest(),
+            "mass_kg": mass_kg,
+            "activity_type_key": activity.activity_type.type_key,
+        }
+        for name in METRIC_DEPENDENCIES["average_power"] - inputs.keys():
+            inputs[name] = getattr(activity, name)
+        return self.cache.get_cache_key("power", version=ALGORITHM_VERSIONS["average_power"], inputs=inputs)
+
     @staticmethod
     def _fill_missing_power(activity: Activity, result: Dict[str, Any], db: Session, commit: bool) -> None:
         """Fyll hull, men ikke erstatt målt effekt eller andre historiske verdier."""
@@ -129,7 +140,7 @@ class PowerService:
             # Hent aktivitet fra database
             activity = (
                 db.query(Activity)
-                .options(selectinload(Activity.activity_type))
+                .options(selectinload(Activity.activity_type), defer(Activity.detailed_metrics))
                 .filter(Activity.activity_id == str(activity_id))
                 .first()
             )
@@ -178,16 +189,7 @@ class PowerService:
             
             # Sorter etter timestamp
             valid_data = valid_data.sort("timestamp", maintain_order=True)
-            fingerprint = self.cache.get_cache_key(
-                "power",
-                version=ALGORITHM_VERSIONS["average_power"],
-                fit_sha256=hashlib.sha256(valid_data.serialize(format="binary")).hexdigest(),
-                mass_kg=mass_kg,
-                activity_type=activity.activity_type.type_key,
-                distance=activity.distance,
-                duration=activity.duration,
-                average_speed=activity.average_speed,
-            )
+            fingerprint = self._power_fingerprint(activity, valid_data, mass_kg)
             cached_power = self.cache.get_power(str(activity_id), fingerprint=fingerprint)
             if cached_power is not None:
                 if use_profile:
