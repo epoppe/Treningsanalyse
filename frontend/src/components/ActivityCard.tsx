@@ -86,10 +86,9 @@ const formatAnaerobicEffect = (anaerobicEffect?: number) => {
   return anaerobicEffect.toFixed(1);
 };
 
-const formatTSS = (tss?: number, epoc?: number) => {
-  const value = tss ?? epoc;
-  if (!value || value <= 0) return 'N/A';
-  return Math.round(value).toString();
+const formatTSS = (tss?: number | null) => {
+  if (tss == null || Number.isNaN(tss)) return 'N/A';
+  return Math.round(tss).toString();
 };
 
 const formatPower = (powerWatts?: number) => {
@@ -308,8 +307,8 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
     {
       key: 'tss',
       label: 'TSS',
-      value: formatTSS(activity.trainingStressScore, activity.epoc),
-      rawValue: activity.trainingStressScore ?? activity.epoc
+      value: formatTSS(activity.trainingStressScore),
+      rawValue: activity.trainingStressScore ?? null
     },
     {
       key: 'hrv',

@@ -48,9 +48,9 @@ class DashboardDataQualityTests(unittest.TestCase):
 
     def test_window_counts_valid_distinct_days_and_sessions_separately(self):
         self.db.add_all([
-            Activity(activity_id="a", start_time=datetime(2026, 8, 1), epoc=0),
-            Activity(activity_id="b", start_time=datetime(2026, 8, 1, 12), has_detailed_data=True),
-            Activity(activity_id="c", start_time=datetime(2026, 8, 28, 23, 59), average_heart_rate=120),
+            Activity(activity_id="a", start_time=datetime(2026, 8, 1, 10), epoc=0),
+            Activity(activity_id="b", start_time=datetime(2026, 8, 1, 12), has_detailed_data=True, original_tss=55),
+            Activity(activity_id="c", start_time=datetime(2026, 8, 28, 12), average_heart_rate=120),
             Activity(activity_id="future", start_time=datetime(2026, 8, 29)),
             Activity(activity_id="old", start_time=datetime(2026, 7, 31)),
             HRV(measurement_date=self.day, rmssd=30),
@@ -168,3 +168,40 @@ class DashboardDataQualityTests(unittest.TestCase):
             "missing_data": 1, "snapshot_status": "failed", "snapshot_next_retry_at": None,
         })
         self.assertNotIn("privat", str(result))
+
+    def test_watch_local_midnight_and_tss_are_not_utc_or_epoc(self):
+        self.db.add_all([
+            Activity(
+                activity_id="midnight",
+                start_time=datetime(2026, 8, 27, 22, 30),
+                local_start_date=date(2026, 8, 28),
+                original_tss=40,
+                epoc=90,
+            ),
+            Activity(
+                activity_id="next-local-day",
+                start_time=datetime(2026, 8, 28, 22, 30),
+                local_start_date=date(2026, 8, 29),
+                original_tss=70,
+            ),
+            Activity(activity_id="epoc-only", start_time=datetime(2026, 8, 28, 10), epoc=120),
+        ])
+        self.db.commit()
+        activity = dashboard_data_quality(self.db, self.day)["activity"]
+        self.assertEqual(activity["count"], 2)
+        self.assertEqual(activity["latest"], "2026-08-28")
+        self.assertEqual(activity["active_days"], 1)
+        self.assertEqual(activity["with_load"], 1)
+
+    def test_estimated_tss_provenance_counts_as_success(self):
+        self.db.add(MetricProvenance(
+            entity_id="1", metric_key="training_stress_score", algorithm_version="tss",
+            quality_status="estimated", calculated_at=datetime(2026, 8, 28, 8),
+        ))
+        self.db.commit()
+        row = next(
+            item for item in dashboard_data_quality(self.db, self.day)["calculations"]
+            if item["key"] == "training_stress_score"
+        )
+        self.assertEqual(row["status"], "ok")
+        self.assertEqual(row["last_success_at"], "2026-08-28T08:00:00+00:00")

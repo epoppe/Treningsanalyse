@@ -1,6 +1,6 @@
 """Lesestatus for cockpiten. Ingen ny poengsum eller endring av treningsmodellen."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pyarrow.parquet as pq
 from sqlalchemy import case, func, or_
@@ -13,8 +13,10 @@ from ..database.models import (
 )
 from ..utils.activity_filters import is_indoor_type_key
 from .activity_coverage import covered_dates
+from .activity_time import activity_local_date
 from .freshness_policy import FreshnessPolicy
 from .sync_modules.metric_isolation import STATE_KEY, derived_metrics_freshness
+from .training_stress_service import TSS_INPUTS, activity_date_bounds, activity_tss
 
 WINDOWS = (7, 28, 90)
 ACTIVITY_JOBS = ("activities_sync", "full_sync", "new_activities_sync")
@@ -61,7 +63,11 @@ def _latest_activity_sync(db: Session) -> dict | None:
 
 
 def _sync_times(db: Session) -> dict:
-    times = dict(db.query(SyncState.key, SyncState.last_synced_at).all())
+    times = dict(
+        db.query(SyncState.key, SyncState.last_synced_at)
+        .filter(~SyncState.key.startswith("activity_source:"))
+        .all()
+    )
     # Sjekkpunktet for aktiviteter kan være flyttet midt i en avbrutt import.
     completed = db.query(func.max(SyncJob.end_time)).filter(SyncJob.status == "completed")
     times["activities"] = completed.filter(
@@ -119,7 +125,11 @@ def _retry_status(db: Session) -> dict:
 
 def _calculations(db: Session, day: date) -> list[dict]:
     rows = []
-    successful = case((MetricProvenance.quality_status == "ok", MetricProvenance.calculated_at))
+    # TSS lagrer original/estimated, ikke ok. missing er et ferdig, men tomt resultat.
+    successful = case((
+        MetricProvenance.quality_status.in_(("ok", "original", "estimated")),
+        MetricProvenance.calculated_at,
+    ))
     metrics = (
         db.query(MetricProvenance.metric_key, func.max(successful), func.max(MetricProvenance.calculated_at))
         .filter(MetricProvenance.entity_type == "activity", MetricProvenance.metric_key.in_(METRICS))
@@ -156,15 +166,16 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
     covered = covered_dates(db, start, day)
     sessions = (
         db.query(
-            Activity.activity_id, Activity.start_time, ActivityType.type_key, Activity.average_heart_rate,
-            Activity.training_stress_score, Activity.epoc, Activity.total_training_effect,
-            Activity.total_anaerobic_training_effect,
+            Activity.activity_id, Activity.start_time, Activity.local_start_date, ActivityType.type_key,
+            Activity.total_training_effect, Activity.total_anaerobic_training_effect,
+            *(getattr(Activity, name) for name in TSS_INPUTS),
         )
         .outerjoin(Activity.activity_type)
-        .filter(Activity.start_time.between(datetime.combine(start, time.min), datetime.combine(day, time.max)))
+        .filter(activity_date_bounds(start, day))
         .all()
     )
-    active = {row.start_time.date() for row in sessions}
+    sessions = [row for row in sessions if start <= activity_local_date(row) <= day]
+    active = {activity_local_date(row) for row in sessions}
     fit_sessions = [row for row in sessions if not is_indoor_type_key(row.type_key)]
     ids = _fit_ids(fit_sessions)
     times = _sync_times(db)
@@ -186,12 +197,12 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
 
     source("activities", "Aktiviteter", "imported", active | covered)
     source("fit", "FIT", "imported",
-           [r.start_time.date() for r in fit_sessions if ids and r.activity_id in ids],
-           expected=[r.start_time.date() for r in fit_sessions], failed=ids is None)
+           [activity_local_date(r) for r in fit_sessions if ids and r.activity_id in ids],
+           expected=[activity_local_date(r) for r in fit_sessions], failed=ids is None)
     source("training_effect", "Training Effect", "imported", [
-        r.start_time.date() for r in sessions
+        activity_local_date(r) for r in sessions
         if (r.total_training_effect or 0) > 0 and (r.total_anaerobic_training_effect or 0) > 0
-    ], expected=[r.start_time.date() for r in sessions])
+    ], expected=[activity_local_date(r) for r in sessions])
     for key, label, column, available in (
         ("sleep", "Søvn", Sleep.sleep_date, Sleep.total_sleep_time.isnot(None)),
         ("hrv", "HRV", HRV.measurement_date, HRV.rmssd.isnot(None)),
@@ -207,7 +218,7 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
 
     days = {day - timedelta(days=i) for i in range(28)}
     missing = days - active - covered
-    sessions = [s for s in sessions if s.start_time.date() in days]
+    sessions = [s for s in sessions if activity_local_date(s) in days]
     derived = derived_metrics_freshness(db)
     return {
         "start": starts[28].isoformat(),
@@ -220,7 +231,7 @@ def dashboard_data_quality(db: Session, day: date) -> dict:
             "confirmed_empty_days": len((covered - active) & days),
             "unverified_dates": sorted(d.isoformat() for d in missing),
             "with_hr": sum(row.average_heart_rate is not None for row in sessions),
-            "with_load": sum(row.training_stress_score is not None or row.epoc is not None for row in sessions),
+            "with_load": sum(activity_tss(row) is not None for row in sessions),
         },
         "sources": sources,
         "calculations": _calculations(db, date.today()),

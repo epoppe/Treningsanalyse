@@ -278,7 +278,8 @@ def get_activities(
                     "trainingReadinessScore": act.training_readiness_score,
                     "totalTrainingEffect": act.total_training_effect,
                     "totalAnaerobicTrainingEffect": act.total_anaerobic_training_effect,
-                    "epoc": act.epoc,  # Exercise Post Oxygen Consumption (også brukt som TSS)
+                    "epoc": act.epoc,  # Exercise Post Oxygen Consumption
+                    "trainingStressScore": activity_tss(act),
                     "averagePowerWatts": average_power_watts,  # Power i watt
                     "lactateThresholdSpeed": act.lactate_threshold_speed,  # Lactate threshold speed
                     "temperature": act.temperature,
@@ -382,6 +383,7 @@ def get_new_activities(
                 "totalTrainingEffect": act.total_training_effect,
                 "totalAnaerobicTrainingEffect": act.total_anaerobic_training_effect,
                 "epoc": act.epoc,
+                "trainingStressScore": activity_tss(act),
                 "averagePowerWatts": average_power_watts,
                 "lactateThresholdSpeed": act.lactate_threshold_speed,
                 "temperature": act.temperature,
