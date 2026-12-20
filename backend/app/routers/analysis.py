@@ -17,6 +17,11 @@ from ..services.comparable_session_service import personal_baselines
 from ..services.segment_hr_history_service import DEFAULT_HISTORY_MONTHS, segment_hr_history
 from ..services.segment_hr_trend_service import DEFAULT_WINDOW_DAYS, segment_hr_trend
 from ..services.segment_speed_standardization_service import segment_speed_at_hr_with_mode
+from ..services.load_speed_response_service import (
+    DEFAULT_MONTHS as LOAD_SPEED_DEFAULT_MONTHS,
+    DEFAULT_TARGET_HR_BPM,
+    load_speed_response,
+)
 from ..services.grade_hr_model_service import grade_hr_model
 from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
@@ -463,6 +468,22 @@ def get_segment_speed_at_hr(
 ) -> dict:
     try:
         return segment_speed_at_hr_with_mode(db, day or date.today(), months, adjustment_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/load-speed-response")
+def get_load_speed_response(
+    target_hr_bpm: float = Query(DEFAULT_TARGET_HR_BPM),
+    months: int = Query(LOAD_SPEED_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return load_speed_response(db, as_of_date or day or date.today(), months, target_hr_bpm)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
