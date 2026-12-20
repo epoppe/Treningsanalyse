@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -312,89 +315,270 @@ class SteadyRunningSegmentTests(unittest.TestCase):
         self.assertTrue(segment["end_timestamp"].startswith("2026-06-01T08:20:00"))
 
 
-class ValidateSteadyRunningSegmentsScriptTests(unittest.TestCase):
-    def test_script_is_read_only_and_reports_temporary_data(self):
-        import hashlib
-        import sqlite3
-        import tempfile
-        from pathlib import Path
+REFERENCE_TIME = datetime(2026, 12, 20, 12, 0, 0)
 
+
+def file_digest(path: Path) -> tuple[str, int]:
+    data = path.read_bytes()
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def strip_timings(report: dict) -> dict:
+    cleaned = json.loads(json.dumps(report))
+    cleaned.pop("elapsed_seconds", None)
+    for row in cleaned.get("activities", []):
+        row.pop("elapsed_seconds", None)
+    return cleaned
+
+
+class ValidateSteadyRunningSegmentsScriptTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.database = self.root / "treningsanalyse.db"
+        self.parquet = self.root / "activity_details.parquet"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write_database(self, activities):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
         from app.database.models.activity import Activity, ActivityType
+
+        engine = create_engine(f"sqlite:///{self.database}")
+        ActivityType.__table__.create(engine)
+        Activity.__table__.create(engine)
+        session = sessionmaker(bind=engine)()
+        session.add(ActivityType(id=1, type_key="running", type_name="Running"))
+        for activity_id, start_time in activities:
+            session.add(
+                Activity(
+                    activity_id=str(activity_id),
+                    activity_name="Temp run",
+                    start_time=start_time,
+                    duration=2400,
+                    activity_type_id=1,
+                )
+            )
+        session.commit()
+        session.close()
+        engine.dispose()
+
+    def write_parquet(self, frames):
+        pd.concat(frames, ignore_index=True).to_parquet(self.parquet, index=False)
+
+    def run_validation(self, *extra, reference_time=REFERENCE_TIME):
         from scripts.validate_steady_running_segments import main
 
-        production_db = Path(__file__).resolve().parents[1] / "data" / "treningsanalyse.db"
-        production_parquet = Path(__file__).resolve().parents[1] / "data" / "activity_details.parquet"
-        before_db = hashlib.sha256(production_db.read_bytes()).hexdigest() if production_db.exists() else None
-        before_parquet = production_parquet.exists()
+        output_json = self.root / "report.json"
+        args = [
+            "--days",
+            "180",
+            "--limit",
+            "10",
+            "--database",
+            str(self.database),
+            "--data-dir",
+            str(self.root),
+            "--output-json",
+            str(output_json),
+            *extra,
+        ]
+        code = main(args, reference_time=reference_time)
+        report = json.loads(output_json.read_text(encoding="utf-8")) if output_json.exists() else None
+        return code, report
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            database = root / "treningsanalyse.db"
-            engine = create_engine(f"sqlite:///{database}")
-            ActivityType.__table__.create(engine)
-            Activity.__table__.create(engine)
-            session = sessionmaker(bind=engine)()
-            session.add(ActivityType(id=1, type_key="running", type_name="Running"))
-            session.add(
-                Activity(
-                    activity_id="101",
-                    activity_name="Temp run",
-                    start_time=datetime(2026, 12, 1, 8, 0, 0),
-                    duration=2400,
-                    activity_type_id=1,
-                )
-            )
-            session.add(
-                Activity(
-                    activity_id="not-numeric",
-                    activity_name="Broken id",
-                    start_time=datetime(2026, 12, 2, 8, 0, 0),
-                    duration=2400,
-                    activity_type_id=1,
-                )
-            )
-            session.commit()
-            session.close()
-            engine.dispose()
+    def test_valid_sources_are_read_only_and_consistent(self):
+        self.write_database([("101", datetime(2026, 12, 1, 8, 0, 0))])
+        frame = series(40 * 60)
+        frame.insert(0, "activity_id", 101)
+        self.write_parquet([frame])
+        before_db = file_digest(self.database)
+        before_parquet = file_digest(self.parquet)
+        before_names = set(os_listdir(self.root))
 
-            frame = series(40 * 60)
-            frame.insert(0, "activity_id", 101)
-            frame.to_parquet(root / "activity_details.parquet", index=False)
-            output_json = root / "report.json"
-            output_csv = root / "report.csv"
-            exit_code = main(
+        code, report = self.run_validation("--output-csv", str(self.root / "report.csv"))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["validation_status"], "SUCCESS")
+        self.assertEqual(report["data_source_status"], "SUCCESS")
+        self.assertEqual(report["examined_activities"], 1)
+        self.assertEqual(report["successfully_analyzed_activities"], 1)
+        self.assertEqual(report["missing_fit_activities"], 0)
+        self.assertEqual(report["failed_activities"], 0)
+        self.assertEqual(
+            report["examined_activities"],
+            report["successfully_analyzed_activities"]
+            + report["missing_fit_activities"]
+            + report["failed_activities"],
+        )
+        self.assertEqual(
+            report["successfully_analyzed_activities"],
+            report["activities_with_approved_segments"] + report["activities_without_approved_segments"],
+        )
+        self.assertEqual(report["consistency_errors"], [])
+        self.assertGreater(report["approved_segment_seconds"], 0)
+        for key in ("share_of_activity", "share_after_warmup", "share_of_analyzable"):
+            self.assertIsNotNone(report[key])
+            self.assertGreaterEqual(report[key], 0)
+            self.assertLessEqual(report[key], 1)
+        self.assertEqual(before_db, file_digest(self.database))
+        self.assertEqual(before_parquet, file_digest(self.parquet))
+        created = set(os_listdir(self.root)) - before_names
+        self.assertEqual(created, {"report.json", "report.csv"})
+
+        code_again, report_again = self.run_validation("--output-csv", str(self.root / "report.csv"))
+        self.assertEqual(code_again, 0)
+        self.assertEqual(strip_timings(report), strip_timings(report_again))
+
+    def test_missing_corrupt_and_invalid_schema_are_not_missing_fit(self):
+        self.write_database([("101", datetime(2026, 12, 1, 8, 0, 0))])
+        code, report = self.run_validation()
+        self.assertEqual(report["data_source_status"], "PARQUET_NOT_FOUND")
+        self.assertEqual(report["validation_status"], "FAILED")
+        self.assertEqual(report["missing_fit_activities"], 0)
+        self.assertEqual(report["failed_activities"], 1)
+        self.assertEqual(report["activities_without_fit"], 0)
+
+        self.parquet.write_bytes(b"not a parquet file")
+        _code, corrupt = self.run_validation()
+        self.assertEqual(corrupt["data_source_status"], "PARQUET_READ_ERROR")
+        self.assertEqual(corrupt["missing_fit_activities"], 0)
+        self.assertEqual(corrupt["failed_activities"], 1)
+
+        pd.DataFrame({"activity_id": [101], "speed": [3.0]}).to_parquet(self.parquet, index=False)
+        _code, schema = self.run_validation()
+        self.assertEqual(schema["data_source_status"], "INVALID_SCHEMA")
+        self.assertEqual(schema["error_counts_by_type"]["INVALID_SCHEMA"], 1)
+        self.assertEqual(schema["missing_fit_activities"], 0)
+
+    def test_activity_level_missing_invalid_and_partial_success(self):
+        self.write_database(
+            [
+                ("101", datetime(2026, 12, 1, 8, 0, 0)),
+                ("102", datetime(2026, 12, 2, 8, 0, 0)),
+                ("not-numeric", datetime(2026, 12, 3, 8, 0, 0)),
+                ("103", datetime(2026, 12, 4, 8, 0, 0)),
+            ]
+        )
+        valid = series(40 * 60)
+        valid.insert(0, "activity_id", 101)
+        valid["timestamp"] = valid["timestamp"].astype(str)
+        broken = series(40 * 60)
+        broken.insert(0, "activity_id", 103)
+        broken["timestamp"] = "ugyldig"
+        self.write_parquet([valid, broken])
+
+        code, report = self.run_validation()
+        self.assertEqual(code, 0)
+        self.assertEqual(report["validation_status"], "PARTIAL_SUCCESS")
+        self.assertEqual(report["successfully_analyzed_activities"], 1)
+        self.assertEqual(report["missing_fit_activities"], 1)
+        self.assertEqual(report["failed_activities"], 2)
+        statuses = {row["activity_id"]: row["status"] for row in report["activities"]}
+        self.assertEqual(statuses["101"], "SUCCESS")
+        self.assertEqual(statuses["102"], "NO_FIT_DATA")
+        self.assertEqual(statuses["not-numeric"], "INVALID_ACTIVITY_ID")
+        self.assertEqual(statuses["103"], "INVALID_TIMESERIES")
+        self.assertEqual(report["consistency_errors"], [])
+
+    def test_empty_period_and_protected_output_paths(self):
+        self.write_database([("101", datetime(2026, 1, 1, 8, 0, 0))])
+        frame = series(40 * 60)
+        frame.insert(0, "activity_id", 101)
+        self.write_parquet([frame])
+        code, report = self.run_validation()
+        self.assertEqual(code, 0)
+        self.assertEqual(report["validation_status"], "NO_DATA")
+        self.assertEqual(report["examined_activities"], 0)
+
+        from scripts.validate_steady_running_segments import main
+
+        before_db = file_digest(self.database)
+        before_parquet = file_digest(self.parquet)
+        self.assertEqual(
+            main(
                 [
-                    "--days",
-                    "180",
-                    "--limit",
-                    "10",
                     "--database",
-                    str(database),
+                    str(self.database),
                     "--data-dir",
-                    str(root),
+                    str(self.root),
                     "--output-json",
-                    str(output_json),
+                    str(self.database),
+                ],
+                reference_time=REFERENCE_TIME,
+            ),
+            2,
+        )
+        self.assertEqual(
+            main(
+                [
+                    "--database",
+                    str(self.database),
+                    "--data-dir",
+                    str(self.root),
                     "--output-csv",
-                    str(output_csv),
-                ]
-            )
-            self.assertEqual(exit_code, 0)
-            report = json.loads(output_json.read_text(encoding="utf-8"))
-            self.assertEqual(report["examined_activities"], 2)
-            self.assertEqual(report["activities_with_fit"], 1)
-            self.assertGreaterEqual(report["total_segments"], 1)
-            self.assertTrue(output_csv.exists())
-            self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), hashlib.sha256(database.read_bytes()).hexdigest())
+                    str(self.parquet),
+                ],
+                reference_time=REFERENCE_TIME,
+            ),
+            2,
+        )
+        same = self.root / "same-report.out"
+        self.assertEqual(
+            main(
+                [
+                    "--database",
+                    str(self.database),
+                    "--data-dir",
+                    str(self.root),
+                    "--output-json",
+                    str(same),
+                    "--output-csv",
+                    str(same),
+                ],
+                reference_time=REFERENCE_TIME,
+            ),
+            2,
+        )
+        hardlink = self.root / "report-hardlink.json"
+        os_link = getattr(__import__("os"), "link")
+        os_link(self.parquet, hardlink)
+        self.assertEqual(
+            main(
+                [
+                    "--database",
+                    str(self.database),
+                    "--data-dir",
+                    str(self.root),
+                    "--output-json",
+                    str(hardlink),
+                ],
+                reference_time=REFERENCE_TIME,
+            ),
+            2,
+        )
+        link = self.root / "report-link.json"
+        link.symlink_to(self.parquet)
+        self.assertEqual(
+            main(
+                [
+                    "--database",
+                    str(self.database),
+                    "--data-dir",
+                    str(self.root),
+                    "--output-json",
+                    str(link),
+                ],
+                reference_time=REFERENCE_TIME,
+            ),
+            2,
+        )
+        self.assertEqual(before_db, file_digest(self.database))
+        self.assertEqual(before_parquet, file_digest(self.parquet))
+        self.assertFalse(same.exists())
 
-            # Skrivebeskyttet åpning skal ikke endre den midlertidige databasen.
-            readonly = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
-            count = readonly.execute("select count(*) from activities").fetchone()[0]
-            readonly.close()
-            self.assertEqual(count, 2)
 
-        after_db = hashlib.sha256(production_db.read_bytes()).hexdigest() if production_db.exists() else None
-        self.assertEqual(before_db, after_db)
-        self.assertEqual(before_parquet, production_parquet.exists())
+def os_listdir(path: Path):
+    return [item.name for item in path.iterdir()]
