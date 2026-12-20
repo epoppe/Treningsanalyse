@@ -121,6 +121,7 @@ class Activity(Base):
     
     # Værforhold
     weather_condition = Column(String(100), nullable=True)
+    weather_source = Column(String(32), nullable=True)  # met_frost eller met_locationforecast
     temperature = Column(Float, nullable=True)  # celsius
     humidity = Column(Float, nullable=True)  # prosent
     wind_speed = Column(Float, nullable=True)  # m/s

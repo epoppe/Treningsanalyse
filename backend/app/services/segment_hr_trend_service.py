@@ -203,10 +203,11 @@ def _activity_observation(
     *,
     activity_temperature: Any = None,
     weather_condition: Optional[str] = None,
+    weather_source: Optional[str] = None,
 ) -> dict[str, Any]:
     temps = [value for value in (finite_temperature(item.mean_temperature) for item in rows) if value is not None]
     fit_temperature = float(median(temps)) if temps else None
-    assessment = assess_temperature(fit_temperature, activity_temperature, weather_condition)
+    assessment = assess_temperature(fit_temperature, activity_temperature, weather_condition, weather_source)
     return {
         "hr": float(median([float(item.mean_heart_rate) for item in rows])),
         "speed_kmh": float(median([speed_kmh(float(item.mean_speed_mps)) for item in rows])),
@@ -235,6 +236,7 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
             Activity.local_start_date,
             Activity.temperature,
             Activity.weather_condition,
+            Activity.weather_source,
             SteadyRunningSegmentState.status,
             SteadyRunningSegmentState.algorithm_version,
             SteadyRunningSegmentState.parameter_hash,
@@ -254,6 +256,7 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
     local_day_by_activity: dict[str, date] = {}
     activity_temperature_by_id: dict[str, Any] = {}
     weather_condition_by_id: dict[str, Optional[str]] = {}
+    weather_source_by_id: dict[str, Optional[str]] = {}
     for row in activity_rows:
         local_day = row.local_start_date or local_date_from_utc(row.start_time)
         if local_day >= day or local_day < start or local_day > end:
@@ -263,6 +266,7 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
         local_day_by_activity[activity_id] = local_day
         activity_temperature_by_id[activity_id] = row.temperature
         weather_condition_by_id[activity_id] = row.weather_condition
+        weather_source_by_id[activity_id] = row.weather_source
         current = (
             row.status == STATUS_CALCULATED
             and row.algorithm_version == ALGORITHM_VERSION
@@ -336,6 +340,7 @@ def load_segment_observations(db: Session, day: date, start: date, end: date) ->
             rows,
             activity_temperature=activity_temperature_by_id.get(activity_id),
             weather_condition=weather_condition_by_id.get(activity_id),
+            weather_source=weather_source_by_id.get(activity_id),
         )
         observation["activity_id"] = activity_id
         observation["target_speed_kmh"] = target

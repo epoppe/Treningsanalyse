@@ -42,6 +42,7 @@ FLAG_SOURCE_MISMATCH = "TEMPERATURE_SOURCE_MISMATCH"
 FLAG_PERIOD_DIFFERENCE = "TEMPERATURE_DIFFERENCE"
 
 GARMIN_LIST_MARKER = "garmin_list"
+VERIFIED_WEATHER_SOURCES = frozenset({"met_frost", "met_locationforecast"})
 
 
 def finite_temperature(value: Any) -> Optional[float]:
@@ -75,14 +76,16 @@ def _invalid_reason(value: Any) -> Optional[str]:
     return None
 
 
-def activity_temperature_source(weather_condition: Optional[str], activity_temperature_c: Optional[float]) -> str:
-    """Klassifiser Activity.temperature bare når lagret kildeinformasjon finnes.
-
-    `weather_source` fra Frost eller MET lagres ikke. Derfor blir verdien aldri
-    klassifisert som EXTERNAL_WEATHER ut fra dagens kolonner.
-    """
+def activity_temperature_source(
+    weather_condition: Optional[str],
+    activity_temperature_c: Optional[float],
+    weather_source: Optional[str] = None,
+) -> str:
+    """Klassifiser Activity.temperature bare når lagret kildeinformasjon finnes."""
     if activity_temperature_c is None:
         return SOURCE_MISSING
+    if weather_source in VERIFIED_WEATHER_SOURCES:
+        return SOURCE_EXTERNAL_WEATHER
     if weather_condition == GARMIN_LIST_MARKER:
         return SOURCE_ACTIVITY_REPORTED
     return SOURCE_UNKNOWN
@@ -92,8 +95,9 @@ def assess_temperature(
     fit_temperature: Any = None,
     activity_temperature: Any = None,
     weather_condition: Optional[str] = None,
+    weather_source: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Vurder FIT-temperatur og aktivitetstemperatur uten å endre lagrede verdier."""
+    """Vurder temperaturgrunnlaget. Frost/MET brukes når kilden er lagret."""
     fit_c = finite_temperature(fit_temperature)
     activity_c = finite_temperature(activity_temperature)
     flags: list[str] = []
@@ -102,8 +106,7 @@ def assess_temperature(
         if reason and reason not in flags:
             flags.append(reason)
 
-    fit_source = SOURCE_FIT_RECORDED if fit_c is not None else SOURCE_MISSING
-    activity_source = activity_temperature_source(weather_condition, activity_c)
+    activity_source = activity_temperature_source(weather_condition, activity_c, weather_source)
     difference = None
     if fit_c is not None and activity_c is not None:
         difference = abs(fit_c - activity_c)
@@ -112,24 +115,22 @@ def assess_temperature(
         elif difference >= SOURCE_DIFF_MODERATE_C:
             flags.append(FLAG_MODERATE_SOURCE_DIFFERENCE)
 
-    # Pulsanalysen bruker lagret segmenttemperatur fra FIT-serien. Aktivitetsfeltet
-    # brukes bare til kildekontroll og blandes ikke inn i medianen.
-    if fit_c is not None:
+    # Dokumentert Frost/MET-temperatur er lufttemperatur og går foran FIT.
+    # FIT brukes bare når slik værtemperatur mangler, og kildene midles ikke.
+    if activity_source == SOURCE_EXTERNAL_WEATHER:
+        temperature_c = activity_c
+        source = SOURCE_EXTERNAL_WEATHER
+    elif fit_c is not None:
         temperature_c = fit_c
-        source = fit_source
-    elif activity_c is not None:
-        temperature_c = None
-        source = SOURCE_MISSING
+        source = SOURCE_FIT_RECORDED
     else:
         temperature_c = None
         source = SOURCE_MISSING
 
-    if source in {SOURCE_FIT_RECORDED, SOURCE_UNKNOWN, SOURCE_ACTIVITY_REPORTED} or activity_source in {
-        SOURCE_UNKNOWN,
-        SOURCE_ACTIVITY_REPORTED,
-    }:
-        if FLAG_SOURCE_UNCERTAIN not in flags and (fit_c is not None or activity_c is not None):
-            flags.append(FLAG_SOURCE_UNCERTAIN)
+    if source == SOURCE_FIT_RECORDED or (
+        source == SOURCE_MISSING and activity_source in {SOURCE_UNKNOWN, SOURCE_ACTIVITY_REPORTED}
+    ):
+        flags.append(FLAG_SOURCE_UNCERTAIN)
 
     quality = QUALITY_MISSING if temperature_c is None else QUALITY_LOW
     if temperature_c is not None and FLAG_LARGE_SOURCE_DIFFERENCE in flags:
@@ -143,6 +144,7 @@ def assess_temperature(
         "fit_temperature_c": fit_c,
         "activity_temperature_c": activity_c,
         "activity_temperature_source": activity_source,
+        "weather_source": weather_source if activity_source == SOURCE_EXTERNAL_WEATHER else None,
         "source_difference_c": difference,
     }
 
@@ -155,9 +157,12 @@ def _mad(values: list[float]) -> Optional[float]:
 
 
 def _downgrade_temperature(quality: str) -> str:
-    order = [QUALITY_GOOD, QUALITY_MODERATE, QUALITY_LOW, QUALITY_MISSING]
-    index = order.index(quality)
-    return order[min(index + 1, len(order) - 1)]
+    """Nedgrader temperaturkvalitet, men behold LOW når gyldige målinger finnes."""
+    if quality == QUALITY_GOOD:
+        return QUALITY_MODERATE
+    if quality == QUALITY_MODERATE:
+        return QUALITY_LOW
+    return quality
 
 
 def temperature_quality_from_coverage(activity_count: int, temperature_activity_count: int) -> str:
