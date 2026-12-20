@@ -44,6 +44,30 @@ Terskler som er operative heuristikker:
 
 Pulsdrift og plassering i økten registreres som mulig forklaring. Segmenter ekskluderes ikke bare fordi pulsdriften er ugunstig, og farten korrigeres ikke matematisk for pulsdrift.
 
-## Avgrensning
+## Valgfri standardisering
 
-Første versjon bruker observerte verdier. Det er ingen temperaturjustering, ingen stigningsjustering, ingen regresjonsmodell og ingen estimering av manglende måneder.
+`adjustment_mode` kan være `observed`, `temperature` eller `combined`. Standard er `observed`, og da er svaret det samme som den observerte analysen.
+
+I `temperature` og `combined` standardiseres pulsen først med de eksisterende individuelle modellene. Deretter grupperes segmentets opprinnelige målte hastighet etter standardisert puls. Pulsforskjellen konverteres ikke til fart, og det brukes ingen generell sammenheng mellom slag og km/t.
+
+Referansen er 10 °C. Kombinert modus bruker i tillegg 0 % stigning. Temperaturmodus bruker ikke stigningsmodellen.
+
+Et segment standardiseres bare når farten ligger innenfor en eksisterende hastighetsmodell, `SPEED_TOLERANCE_KMH = 0.2`. Fart mellom modellene, for eksempel 11,4 km/t, merkes `SPEED_OUTSIDE_MODEL_SUPPORT`. Fart utenfor 9–16 km/t merkes `NO_SPEED_MODEL`. Koeffisienter interpoleres ikke, og nærmeste heltallshastighet brukes ikke utenfor toleransen.
+
+Øvrige årsaker til at et segment ikke standardiseres er `TEMPERATURE_MODEL_UNAVAILABLE`, `GRADE_MODEL_UNAVAILABLE`, `INSUFFICIENT_MODEL_QUALITY`, `MISSING_TEMPERATURE` og `CORRECTION_OUT_OF_RANGE`. Segmenter utenfor modellens 24-månedersvindu merkes `OUTSIDE_MODEL_PERIOD`.
+
+Tre serier beregnes:
+
+- observert fart ved målt puls, på hele det opprinnelige grunnlaget
+- observert fart ved målt puls, begrenset til segmenter som kan standardiseres
+- observert fart gruppert etter standardisert puls
+
+De to siste seriene bruker samme kvalifiserte grunnlag før pulsgrupperingen. Segmenter kan flytte seg mellom pulsintervall etter standardisering. Antall segmenter og aktiviteter som går inn og ut av hvert intervall rapporteres.
+
+Modellene trenes på det samme 24-månedersvinduet som slutter dagen før referansedagen. Valgt grafperiode endrer ikke modellgrunnlaget. Ved 36 måneders historikk vises ingen standardiserte estimater for måneder utenfor vinduet.
+
+Et standardisert månedspunkt krever minst tre aktiviteter, minst 60 prosent aktivitetsdekning og minst 60 prosent segmentdekning. Nevneren er månedens opprinnelige brukbare segmentgrunnlag, ikke bare de segmentene som ble justert. Hvis medianfarten blant kvalifiserte segmenter avviker med minst 0,5 km/t fra medianen i det samlede grunnlaget, skjules de standardiserte estimatene.
+
+Sammenligningen av første og siste tremånedersperiode bruker standardisert fart. Den krever minst 60 prosent aktivitetsdekning og minst 60 prosent segmentdekning i begge periodene. Nevneren er periodens opprinnelige brukbare grunnlag. Er dekningen for lav, skjules de standardiserte estimatene og sammenligningen regnes ikke som sammenlignbar. Den regnes heller ikke som sammenlignbar hvis standardisert medianpuls avviker med mer enn 1,5 slag, eller hvis aktivitetsdekningen avviker med mer enn 20 prosentpoeng.
+
+Analysen er retrospektiv og modellbasert. Standardisert fart er ikke en direkte måling av fysisk kapasitet.

@@ -147,6 +147,8 @@ test_*.py
 !backend/tests/test_sync_steady_running_segments.py
 !backend/tests/test_segment_hr_trend.py
 !backend/tests/test_segment_hr_history.py
+!backend/tests/test_segment_speed_at_hr.py
+!backend/tests/test_segment_speed_standardization.py
 !backend/tests/test_temperature_quality.py
 !backend/tests/test_temperature_hr_model.py
 !backend/tests/test_temperature_adjusted_history.py

@@ -200,10 +200,14 @@ export function useSegmentHrTrend(windowDays: number) {
   });
 }
 
-export function useSegmentSpeedAtHr(months: number, day?: string) {
+export function useSegmentSpeedAtHr(
+  months: number,
+  adjustmentMode: "observed" | "temperature" | "combined" = "observed",
+  day?: string,
+) {
   return useQuery({
-    queryKey: ["analysis", "segment-speed-at-hr", months, day ?? null],
-    queryFn: () => analysisApi.segmentSpeedAtHr(months, day),
+    queryKey: ["analysis", "segment-speed-at-hr", months, adjustmentMode, day ?? null],
+    queryFn: () => analysisApi.segmentSpeedAtHr(months, day, adjustmentMode),
     staleTime: 60_000,
     retry: 1,
   });

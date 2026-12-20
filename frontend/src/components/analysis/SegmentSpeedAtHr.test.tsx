@@ -1,6 +1,11 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { SegmentSpeedAtHrPayload, SegmentSpeedAtHrPoint } from "@/types/analysis";
+import type {
+  SegmentSpeedAdjustmentMode,
+  SegmentSpeedAtHrPayload,
+  SegmentSpeedAtHrPoint,
+  SegmentSpeedStandardizedPoint,
+} from "@/types/analysis";
 import SegmentSpeedAtHr, {
   SegmentSpeedAtHrTooltip,
   formatPace,
@@ -124,17 +129,123 @@ function payload(overrides: Partial<SegmentSpeedAtHrPayload> = {}): SegmentSpeed
   };
 }
 
-const historyCalls: number[] = [];
+function standardizedPoint(month: string, overrides: Partial<SegmentSpeedStandardizedPoint> = {}): SegmentSpeedStandardizedPoint {
+  return {
+    month,
+    target_hr_bpm: 150,
+    observed_median_speed_kmh: 11.8,
+    eligible_observed_median_speed_kmh: 11.8,
+    standardized_median_speed_kmh: 12.1,
+    standardized_pace_seconds_per_km: 297.5,
+    standardized_pace_min_per_km: "4:58",
+    standardized_speed_mad: 0.2,
+    standardized_speed_p25: 11.9,
+    standardized_speed_p75: 12.3,
+    observed_median_hr: 154,
+    standardized_median_hr: 150,
+    observed_activity_count: 8,
+    eligible_activity_count: 8,
+    standardized_activity_count: 9,
+    eligible_segment_count: 20,
+    standardized_segment_count: 23,
+    adjustment_coverage_pct: 82,
+    segment_coverage_pct: 80,
+    segments_entering_hr_bucket: 2,
+    segments_leaving_hr_bucket: 1,
+    adjustment_status: "ADJUSTED",
+    quality: "GOOD",
+    quality_reasons: [],
+    ...overrides,
+  };
+}
+
+function standardizedPayload(): SegmentSpeedAtHrPayload {
+  const base = payload();
+  return {
+    ...base,
+    adjustment_mode: "combined",
+    standardized_series: [120, 130, 140, 150, 160, 170].map((hr) => ({
+      target_hr_bpm: hr,
+      hr_min_bpm: hr - 2,
+      hr_max_bpm: hr + 2,
+      usable_month_count: hr === 150 ? 2 : 0,
+      standardized_comparison:
+        hr === 150
+          ? {
+              previous_standardized_speed_kmh: 11.6,
+              recent_standardized_speed_kmh: 12.1,
+              delta_speed_kmh: 0.5,
+              delta_speed_pct: 4.3,
+              pace_improvement_seconds_per_km: 13,
+              previous_activity_count: 12,
+              recent_activity_count: 12,
+              previous_standardized_hr: 150.1,
+              recent_standardized_hr: 149.9,
+              previous_coverage_pct: 80,
+              recent_coverage_pct: 82,
+              quality: "GOOD" as const,
+              quality_reasons: [],
+              comparable: true,
+              summary: "Ved standardisert puls omtrent 150 er den målte løpsfarten nå 0,5 km/t høyere enn i starten av perioden.",
+            }
+          : null,
+      points: ["2026-01", "2026-02", "2026-03"].map((month, index) =>
+        standardizedPoint(month, {
+          target_hr_bpm: hr,
+          standardized_median_speed_kmh: hr === 150 && index !== 1 ? 12.1 : null,
+          eligible_observed_median_speed_kmh: hr === 150 && index !== 1 ? 11.8 : null,
+          quality: hr === 150 && index !== 1 ? "GOOD" : "INSUFFICIENT_DATA",
+          adjustment_status: hr === 150 && index !== 1 ? "ADJUSTED" : "INSUFFICIENT_STANDARDIZED_COVERAGE",
+        }),
+      ),
+    })),
+    standardization: {
+      enabled: true,
+      retrospective: true,
+      adjustment_mode: "combined",
+      reference_temperature_c: 10,
+      reference_grade_pct: 0,
+      model_months: 24,
+      start_date: "2024-06-20",
+      end_date: "2026-06-19",
+      temperature_model_version: "temp-v1",
+      grade_model_version: "grade-v1",
+      coverage: {
+        relevant_activity_count: 20,
+        relevant_segment_count: 40,
+        eligible_activity_count: 16,
+        eligible_segment_count: 32,
+        activity_coverage_pct: 80,
+        segment_coverage_pct: 80,
+      },
+      selection: {
+        relevant_median_speed_kmh: 12,
+        eligible_median_speed_kmh: 12,
+        median_speed_difference_kmh: 0,
+        selection_bias: false,
+        threshold_kmh: 0.5,
+      },
+      exclusion_counts: {},
+      standardized_segment_count: 32,
+      relevant_segment_count: 40,
+      speed_models: [],
+      method: "Standardiser puls først.",
+      limitations: "Standardisert fart er en retrospektiv modellbasert analyse, ikke en direkte måling av fysisk kapasitet.",
+    },
+  };
+}
+
+const historyCalls: Array<{ months: number; mode: SegmentSpeedAdjustmentMode }> = [];
 const speedQuery = {
   isLoading: false,
   isError: false,
   refetch: jest.fn(),
-  data: payload(),
+  data: payload() as SegmentSpeedAtHrPayload,
 };
 
 jest.mock("@/hooks/useAnalysisWorkspace", () => ({
-  useSegmentSpeedAtHr: (months: number) => {
-    historyCalls.push(months);
+  useSegmentSpeedAtHr: (months: number, mode: SegmentSpeedAdjustmentMode = "observed") => {
+    historyCalls.push({ months, mode });
     return speedQuery;
   },
 }));
@@ -154,16 +265,17 @@ it("viser standard 12 måneder og 150 bpm", () => {
   expect(screen.getByRole("button", { name: "150 bpm" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/0,6 km\/t raskere/)).toBeInTheDocument();
   expect(screen.queryByText(/VO2max målt/)).not.toBeInTheDocument();
-  expect(historyCalls[0]).toBe(12);
+  expect(historyCalls[0]).toEqual({ months: 12, mode: "observed" });
+  expect(screen.getByRole("button", { name: "Observert" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("bytter pulsnivå uten nytt API-kall", () => {
   render(<SegmentSpeedAtHr />);
   fireEvent.click(screen.getByRole("button", { name: /140 bpm/ }));
   expect(screen.getByRole("button", { name: /140 bpm/ })).toHaveAttribute("aria-pressed", "true");
-  expect(historyCalls.every((months) => months === 12)).toBe(true);
+  expect(historyCalls.every((call) => call.months === 12)).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "6 mnd" }));
-  expect(historyCalls[historyCalls.length - 1]).toBe(6);
+  expect(historyCalls[historyCalls.length - 1]).toEqual({ months: 6, mode: "observed" });
 });
 
 it("viser tooltip med fart, tempo og datagrunnlag", () => {
@@ -224,4 +336,71 @@ it("viser manglende sammenligning uten å bruke null som fart", () => {
 it("lar isolerte månedspunkter stå uten interpolasjon", () => {
   const { container } = render(<SegmentSpeedAtHr />);
   expect(container.querySelectorAll("circle").length).toBeGreaterThan(0);
+});
+
+it("ber om kombinert standardisering og viser forklaring", () => {
+  speedQuery.data = standardizedPayload();
+  render(<SegmentSpeedAtHr />);
+  fireEvent.click(screen.getByRole("button", { name: "Temperatur- og stigningsjustert" }));
+  expect(historyCalls[historyCalls.length - 1]).toEqual({ months: 12, mode: "combined" });
+  expect(screen.getByText(/Viser målt løpsfart ved puls standardisert til 10 °C og 0 % stigning/)).toBeInTheDocument();
+  expect(screen.getAllByText(/retrospektiv modellbasert analyse/).length).toBeGreaterThan(0);
+  expect(screen.getByText("Observert fart, modellkvalifisert grunnlag")).toBeInTheDocument();
+  expect(screen.getByText("Standardisert fart")).toBeInTheDocument();
+  expect(screen.getByText(/0,5 km\/t høyere/)).toBeInTheDocument();
+});
+
+it("viser standardisert tooltip med dekning og referanse", () => {
+  render(
+    <SegmentSpeedAtHrTooltip
+      active
+      label="2026-06"
+      adjustmentMode="combined"
+      series={[]}
+      standardizedSeries={[
+        {
+          target_hr_bpm: 150,
+          hr_min_bpm: 148,
+          hr_max_bpm: 152,
+          usable_month_count: 1,
+          points: [standardizedPoint("2026-06")],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("juni 2026")).toBeInTheDocument();
+  expect(screen.getByText("Observert fart: 11,8 km/t")).toBeInTheDocument();
+  expect(screen.getByText("Standardisert fart: 12,1 km/t")).toBeInTheDocument();
+  expect(screen.getByText("Standardisert tempo: 4:58 min/km")).toBeInTheDocument();
+  expect(screen.getByText("Faktisk medianpuls: 154,0 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Standardisert medianpuls: 150,0 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Modelldekning: 82 %")).toBeInTheDocument();
+  expect(screen.getByText("Referanse: 10 °C og 0 % stigning")).toBeInTheDocument();
+  expect(screen.getByText("Observert serie er begrenset til modellkvalifiserte segmenter.")).toBeInTheDocument();
+});
+
+it("lar standardisert modus beholde snudd tempoakse", () => {
+  speedQuery.data = standardizedPayload();
+  const { container } = render(<SegmentSpeedAtHr />);
+  fireEvent.click(screen.getByRole("button", { name: "Temperaturjustert" }));
+  fireEvent.click(screen.getByRole("button", { name: "min/km" }));
+  expect(screen.getByText(/raskere løping vises høyere/)).toBeInTheDocument();
+  const ticks = Array.from(container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value")).map(
+    (node) => node.textContent || "",
+  );
+  const paceTicks = ticks.filter((tick) => tick.includes(":"));
+  expect(paceTicks.length).toBeGreaterThan(1);
+  const seconds = paceTicks.map((tick) => {
+    const [minutes, rest] = tick.split(":");
+    return Number(minutes) * 60 + Number(rest);
+  });
+  expect(seconds[0]).toBeLessThan(seconds[seconds.length - 1]);
+});
+
+it("standardiserer ikke når flere pulsnivåer er valgt", () => {
+  render(<SegmentSpeedAtHr />);
+  fireEvent.click(screen.getByRole("button", { name: /140 bpm/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Temperaturjustert" }));
+  expect(screen.getByText("Standardisering vises når ett pulsnivå er valgt.")).toBeInTheDocument();
+  expect(historyCalls[historyCalls.length - 1].mode).toBe("observed");
 });
