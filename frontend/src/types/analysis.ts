@@ -339,6 +339,65 @@ export interface SegmentHrTrendSpeed {
   interpretation?: string | null;
 }
 
+export interface SegmentHrHistoryPoint {
+  month: string;
+  target_speed_kmh: number;
+  actual_median_speed_kmh?: number | null;
+  median_hr?: number | null;
+  hr_mad?: number | null;
+  hr_p25?: number | null;
+  hr_p75?: number | null;
+  activity_count: number;
+  segment_count: number;
+  total_duration_seconds: number;
+  median_grade_pct?: number | null;
+  median_temperature?: number | null;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+}
+
+export interface SegmentHrHistorySummary {
+  early_months: string[];
+  late_months: string[];
+  early_activity_count: number;
+  late_activity_count: number;
+  early_median_hr?: number | null;
+  late_median_hr?: number | null;
+  delta_hr_bpm?: number | null;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+  comparable: boolean;
+  summary?: string | null;
+  caveats: string[];
+}
+
+export interface SegmentHrHistorySeries {
+  target_speed_kmh: number;
+  pace_min_per_km?: string | null;
+  points: SegmentHrHistoryPoint[];
+  usable_month_count: number;
+  summary?: SegmentHrHistorySummary | null;
+}
+
+export interface SegmentHrHistoryPayload {
+  reference_day: string;
+  months: number;
+  start_date: string;
+  end_date: string;
+  algorithm_version: string;
+  parameter_hash: string;
+  available_speeds: number[];
+  suggested_speed_kmh?: number | null;
+  relevant_activity_count: number;
+  activities_with_usable_segments: number;
+  activities_with_stale_results: number;
+  activities_without_calculated_segments: number;
+  status: string;
+  series: SegmentHrHistorySeries[];
+  method: string;
+  limitations: string;
+}
+
 export interface SegmentHrTrendPayload {
   reference_day: string;
   window_days: number;

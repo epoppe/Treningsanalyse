@@ -19,6 +19,7 @@ import type {
   PersonalAdvicePayload,
   PersonalBaselinesPayload,
   PersonalGoalsPayload,
+  SegmentHrHistoryPayload,
   SegmentHrTrendPayload,
 } from "@/types/analysis";
 
@@ -125,6 +126,11 @@ export const analysisApi = {
     const params = new URLSearchParams({ window_days: String(windowDays) });
     if (day) params.set("day", day);
     return getJson<SegmentHrTrendPayload>(`/api/analysis/personal/segment-hr-trend?${params.toString()}`);
+  },
+  segmentHrHistory: (months = 12, day?: string) => {
+    const params = new URLSearchParams({ months: String(months) });
+    if (day) params.set("day", day);
+    return getJson<SegmentHrHistoryPayload>(`/api/analysis/personal/segment-hr-history?${params.toString()}`);
   },
   personalGoals: () => getJson<PersonalGoalsPayload>(`/api/analysis/personal/goals`),
   personalAdvice: () => getJson<PersonalAdvicePayload>(`/api/analysis/personal/advice`),
