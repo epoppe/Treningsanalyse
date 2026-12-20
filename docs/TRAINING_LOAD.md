@@ -56,6 +56,30 @@ senere økter inn i en tidligere dags tilstand.
   skrivebeskyttet metodesammenligning på dagens TSS-grunnlag; tidligere
   sammenblanding av enheter eller nullfylling av hull gjenskapes ikke.
 
+## Kvalitet på CTL, ATL og Form
+
+CTL- og ATL-tilstanden fryses fortsatt på dager med `unknown` eller `incomplete`.
+Kvalitetsfeltene endrer ikke TSS, CTL, ATL eller Form. De beskriver bare hvor
+godt historikken frem til den aktuelle dagen dekker belastningen.
+
+`activity` og `rest` er kjent belastning. `unknown` og `incomplete` er ukjent.
+Vinduene er de siste 7 og 42 kalenderdagene, uavhengig av valgt visningsperiode,
+og bruker aldri senere dager. Historikken starter ved første dag med aktivitet,
+ufullstendig økt eller bekreftet hvile, også når hvilen ligger før første økt
+og før valgt visningsperiode. Tidligere ukjente dager telles ikke som hull. Når historikken er kortere enn vinduet, er dekningsandelen basert på de
+dagene som finnes.
+
+- ATL: `GOOD` ved 7 av 7 kjente dager, `MODERATE` ved 5–6, ellers `LOW`.
+- CTL: `GOOD` ved minst 95 % dekning siste 42 dager, `MODERATE` ved minst 80 %,
+  ellers `LOW`. Et sammenhengende hull på minst 7 dager i vinduet senker CTL
+  ett nivå.
+- Form bruker den laveste kvaliteten av CTL og ATL.
+- `INSUFFICIENT_HISTORY` brukes når historikken er kortere enn vinduet, slik at
+  oppstart skilles fra hull i etablert historikk.
+
+Grensene er operative heuristikker, ikke vitenskapelig kalibrerte
+sannsynligheter. De kan justeres i `training_stress_service.py`.
+
 `daily_training_load` er gjenoppbyggbare sjekkpunkter, ikke rådata.
 Motoren leser relevante skalarer for hele historikken frem til sluttdato,
 uten FIT/JSON. Den kontrollerer dato, dekningsstatus og innganger i en kjede av

@@ -32,7 +32,21 @@ interface Summary {
   unknown_days: number;
   incomplete_days: number;
   data_coverage_pct: number;
+  atl_quality?: LoadQuality;
+  ctl_quality?: LoadQuality;
+  form_quality?: LoadQuality;
+  missing_days_last_7_days?: number;
+  quality_reasons?: string[];
 }
+
+type LoadQuality = 'GOOD' | 'MODERATE' | 'LOW' | 'INSUFFICIENT_HISTORY';
+
+const QUALITY_LABELS: Record<LoadQuality, string> = {
+  GOOD: 'Godt datagrunnlag',
+  MODERATE: 'Noe usikkert datagrunnlag',
+  LOW: 'Svakt datagrunnlag',
+  INSUFFICIENT_HISTORY: 'For kort historikk',
+};
 
 interface Activity {
   activity_id: string;
@@ -111,6 +125,7 @@ const Metrics = styled.dl`
   > div { padding: 0.75rem; border-radius: 0.5rem; background: #f8fafc; }
   dt { color: #475569; }
   dd { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  small { display: block; margin-top: 0.25rem; color: #64748b; font-size: 0.75rem; font-weight: 500; }
   @media (max-width: 36rem) {
     grid-template-columns: 1fr;
     gap: 0.375rem;
@@ -176,6 +191,18 @@ function metric(value: number | null) {
   return value == null ? '—' : formatChartNumber(value, 2);
 }
 
+function qualityLabel(quality?: LoadQuality) {
+  return quality ? QUALITY_LABELS[quality] : null;
+}
+
+function qualityExplanation(summary: Summary) {
+  if (!summary.form_quality || summary.form_quality === 'GOOD') return null;
+  if ((summary.missing_days_last_7_days ?? 0) > 0 && summary.atl_quality !== 'INSUFFICIENT_HISTORY') {
+    return `Treningsformen er usikker fordi ${summary.missing_days_last_7_days} av de siste 7 dagene mangler belastningsdata.`;
+  }
+  return summary.quality_reasons?.[0] ?? null;
+}
+
 function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
   return (
     <Panel aria-label="Belastning og datadekning">
@@ -183,17 +210,27 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
       <Metrics>
         <div>
           <dt>Langsiktig (CTL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.ctl }}>{metric(summary.current_ctl)}</dd>
+          <dd style={{ color: LEGACY_SERIES_COLORS.ctl }}>
+            {metric(summary.current_ctl)}
+            {qualityLabel(summary.ctl_quality) && <small>{qualityLabel(summary.ctl_quality)}</small>}
+          </dd>
         </div>
         <div>
           <dt>Kortsiktig (ATL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.atl }}>{metric(summary.current_atl)}</dd>
+          <dd style={{ color: LEGACY_SERIES_COLORS.atl }}>
+            {metric(summary.current_atl)}
+            {qualityLabel(summary.atl_quality) && <small>{qualityLabel(summary.atl_quality)}</small>}
+          </dd>
         </div>
         <div>
           <dt>Balanse (CTL − ATL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.form }}>{metric(summary.current_form)}</dd>
+          <dd style={{ color: LEGACY_SERIES_COLORS.form }}>
+            {metric(summary.current_form)}
+            {qualityLabel(summary.form_quality) && <small>{qualityLabel(summary.form_quality)}</small>}
+          </dd>
         </div>
       </Metrics>
+      {qualityExplanation(summary) && <p>{qualityExplanation(summary)}</p>}
       {summary.current_ctl == null && <p>Det mangler data for den siste dagen i perioden.</p>}
       <h2>Hele perioden i TSS</h2>
       <Metrics>
