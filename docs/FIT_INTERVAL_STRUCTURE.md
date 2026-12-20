@@ -2,7 +2,7 @@
 
 `analyze_fit_interval_structure` i `backend/app/services/fit_interval_structure_service.py` finner arbeidsdrag og restitusjonsperioder i en allerede normalisert tidsserie. Den leser ikke database, fil eller Garmin, og den skriver ingenting. `SessionClassifierService` bruker den ikke. Rundebasert struktur fra `docs/INTERVAL_STRUCTURE.md` er uendret.
 
-Versjonen er `fit-work-recovery-v1`. Kilden er `FIT_TIMESERIES`.
+Versjonen er `fit-work-recovery-v2`. Kilden er `FIT_TIMESERIES`.
 
 ## Datagrunnlag
 
@@ -33,7 +33,7 @@ Hastigheten glattes med tidsbasert rullerende median over 5 sekunder. Hvis den k
 
 Referansen er 90-persentilen av glattet fart ved minst 1,0 m/s. Arbeid starter når farten er minst 90 prosent av referansen. Restitusjon starter når farten er høyst 80 prosent av referansen, altså minst 20 prosent reduksjon. Mellom disse grensene beholdes forrige tilstand.
 
-Minimum arbeidsdrag er 60 sekunder. Minimum pause er 20 sekunder. Kortere avvik slås sammen med forrige tilstand. Oppvarming før første arbeidsdrag og nedjogging etter siste arbeidsdrag telles ikke som mellomliggende pause.
+Minimum arbeidsdrag er 60 sekunder. Minimum pause er 20 sekunder. Varigheten måles fram til neste grense, slik at siste måleintervall er med når det ikke er et datagap. Kortere avvik slås sammen med forrige tilstand. Oppvarming før første arbeidsdrag og nedjogging etter siste arbeidsdrag telles ikke som mellomliggende pause.
 
 Minst tre arbeidsdrag og to pauser kreves for tydelig struktur. Arbeidsdrag trenger ikke ha lik fart eller lik varighet.
 

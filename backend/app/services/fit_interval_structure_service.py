@@ -27,7 +27,7 @@ from .interval_structure import (
     TIME_GAP_SECONDS,
 )
 
-FIT_INTERVAL_STRUCTURE_VERSION = "fit-work-recovery-v1"
+FIT_INTERVAL_STRUCTURE_VERSION = "fit-work-recovery-v2"
 FIT_INTERVAL_STRUCTURE_SOURCE = "FIT_TIMESERIES"
 
 SPEED_MEDIAN_SECONDS = 5.0
@@ -280,16 +280,16 @@ def _label_segments(prepared: dict[str, Any]) -> list[dict[str, Any]]:
         end = index - 1
         segments.append({"kind": labels[start], "start": start, "end": end, "block_end": bool(gap_after[end])})
         start = index
-    return _stabilize(segments, times)
+    return _stabilize(segments, times, gap_after)
 
 
-def _stabilize(segments: list[dict[str, Any]], times: np.ndarray) -> list[dict[str, Any]]:
+def _stabilize(segments: list[dict[str, Any]], times: np.ndarray, gap_after: np.ndarray) -> list[dict[str, Any]]:
     if not segments:
         return []
     merged = [dict(segments[0])]
     for segment in segments[1:]:
         previous = merged[-1]
-        duration = _segment_duration(times, segment)
+        duration = _segment_duration(times, gap_after, segment)
         if segment["kind"] == previous["kind"] and not previous.get("block_end"):
             previous["end"] = segment["end"]
             previous["block_end"] = segment.get("block_end")
@@ -302,17 +302,31 @@ def _stabilize(segments: list[dict[str, Any]], times: np.ndarray) -> list[dict[s
     return merged
 
 
-def _segment_duration(times: np.ndarray, segment: dict[str, Any]) -> float:
-    return float(times[segment["end"]] - times[segment["start"]])
+def _segment_duration(times: np.ndarray, gap_after: np.ndarray, segment: dict[str, Any]) -> float:
+    """Varighet fram til neste grense. Siste måleintervall er med når det ikke er et gap."""
+    return _span_seconds(times, gap_after, segment["start"], segment["end"])
+
+
+def _span_seconds(times: np.ndarray, gap_after: np.ndarray, start: int, end: int) -> float:
+    if start < 0 or end < start or end >= len(times):
+        return 0.0
+    if end + 1 < len(times) and not bool(gap_after[end]):
+        return float(times[end + 1] - times[start])
+    span = float(times[end] - times[start])
+    # Siste punkt i serien har ingen neste grense. Bruk forrige observerte intervall.
+    if end > start and not bool(gap_after[end]):
+        span += float(times[end] - times[end - 1])
+    return span
 
 
 def _collect_bouts(prepared: dict[str, Any], segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     times = prepared["times"]
+    gap_after = prepared["gap_after"]
     work_segments = []
     for segment in segments:
         if segment["kind"] != "work":
             continue
-        if _segment_duration(times, segment) < INTERVAL_WORK_MIN_SECONDS:
+        if _segment_duration(times, gap_after, segment) < INTERVAL_WORK_MIN_SECONDS:
             continue
         work_segments.append(segment)
     if not work_segments:
@@ -353,7 +367,7 @@ def _gap_between(prepared: dict[str, Any], left_end: int, right_start: int) -> b
 def _work_bout(prepared: dict[str, Any], segment: dict[str, Any]) -> dict[str, Any]:
     start = segment["start"]
     end = segment["end"]
-    duration = float(prepared["times"][end] - prepared["times"][start])
+    duration = _span_seconds(prepared["times"], prepared["gap_after"], start, end)
     weights = _window_weights(prepared, start, end)
     speed = prepared["speed"][start : end + 1]
     smooth = prepared["smooth"][start : end + 1]
@@ -381,7 +395,9 @@ def _recovery_between(prepared: dict[str, Any], left: dict[str, Any], right: dic
     end = right["start"] - 1
     if start > end:
         return None
-    duration = float(prepared["times"][right["start"]] - prepared["times"][left["end"]])
+    duration = _span_seconds(prepared["times"], prepared["gap_after"], start, right["start"] - 1)
+    if right["start"] < len(prepared["times"]) and not prepared["gap_after"][right["start"] - 1]:
+        duration = float(prepared["times"][right["start"]] - prepared["times"][start])
     if duration < RECOVERY_MIN_SECONDS:
         return None
     weights = _window_weights(prepared, start, end)
