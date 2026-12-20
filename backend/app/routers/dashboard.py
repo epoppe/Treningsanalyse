@@ -14,6 +14,7 @@ from ..database.models.coaching_v5 import RecommendationRecord
 from ..database.models.activity import Activity
 from ..services.coaching_orchestrator import CoachingOrchestrator
 from ..services.comparable_session_service import ComparableSessionService
+from ..services.dashboard_advice import explain_advice
 from ..services.dashboard_data_quality import dashboard_data_quality
 from ..services.decision_historical_support_service import DecisionHistoricalSupportService
 from ..services.goal_context_service import GoalContextService
@@ -202,7 +203,13 @@ def get_today_dashboard(
                 day, persist=persist, detail="standard",
             )
         payload = compose_today_payload(brief)
-        payload["data_quality_overview"] = dashboard_data_quality(db, day)
+        quality = dashboard_data_quality(db, day)
+        payload["data_quality_overview"] = quality
+        if brief.get("status") == "ok":
+            payload["decision_explanation"] = {
+                **(brief.get("decision_explanation") or {}),
+                "advice": explain_advice(brief, quality),
+            }
         return payload
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

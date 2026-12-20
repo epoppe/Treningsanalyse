@@ -76,10 +76,14 @@ class DashboardApiTests(unittest.TestCase):
             "warnings": [],
             "system_health": "healthy",
             "data_freshness": {"lt2": {"status": "aging", "age_days": 46}},
+            "decision_trace": [{"factor": "readiness", "effect": "supports_training", "value": 80}],
+            "evidence": {"confidence_reduced": True, "quality_factors": ["aging_lt2"]},
         }
         with (
             patch("app.routers.dashboard.CoachingOrchestrator") as orch,
-            patch("app.routers.dashboard.dashboard_data_quality", return_value={"window_days": 28}),
+            patch("app.routers.dashboard.dashboard_data_quality", return_value={
+                "window_days": 28, "derived": {"status": "fresh"}, "activity": {"unverified_dates": []},
+            }),
         ):
             orch.return_value.training_decision_brief.return_value = brief
             client = TestClient(app)
@@ -93,6 +97,11 @@ class DashboardApiTests(unittest.TestCase):
         self.assertEqual(body["weekly_plan"]["sessions"][0]["type"], "threshold")
         self.assertIn("decision_explanation", body)
         self.assertEqual(body["data_quality_overview"]["window_days"], 28)
+        advice = body["decision_explanation"]["advice"]
+        self.assertEqual(advice["supporting"], ["Dagsformen taler for trening."])
+        self.assertEqual(advice["limitations"], ["Terskelmålingen er noe eldre."])
+        self.assertTrue(advice["confidence_reduced"])
+        self.assertEqual(body["recommendation"]["confidence"], 0.74)
 
     def test_what_changed_wraps_delta_service(self):
         from app.main import app
