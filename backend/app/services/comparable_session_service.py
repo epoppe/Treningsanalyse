@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 import re
 from datetime import date, timedelta
 from math import isfinite
@@ -47,6 +48,28 @@ HR_SPEED_SYSTEMATIC_SPEED = 0.01
 HR_SPEED_TEMP_DIFF_C = 8.0
 HR_SPEED_ASCENT_DIFF_M_PER_KM = 15.0
 HR_SPEED_MISSING_CONTEXT_SHARE = 0.5
+# Matching-score er en operativ heuristikk, ikke en kalibrert sannsynlighet.
+# Høyere score betyr mer sammenlignbar økt. Puls inngår aldri.
+HR_SPEED_SCORE_BASE = 1.0
+HR_SPEED_WEIGHT_SPEED = 0.50
+HR_SPEED_WEIGHT_DURATION = 0.18
+HR_SPEED_WEIGHT_SURFACE_MATCH = 0.12
+HR_SPEED_WEIGHT_SURFACE_MISMATCH = 0.08
+HR_SPEED_WEIGHT_ROUTE_MATCH = 0.20
+HR_SPEED_WEIGHT_ROUTE_MISMATCH = 0.04
+HR_SPEED_WEIGHT_ROUTE_MISSING = 0.03
+HR_SPEED_WEIGHT_TEMP = 0.20
+HR_SPEED_TEMP_PENALTY_SCALE_C = 40.0
+HR_SPEED_WEIGHT_TEMP_MISSING = 0.06
+HR_SPEED_WEIGHT_WIND = 0.10
+HR_SPEED_WIND_PENALTY_SCALE = 20.0
+HR_SPEED_WEIGHT_WIND_MISSING = 0.03
+HR_SPEED_WEIGHT_ASCENT = 0.16
+HR_SPEED_ASCENT_PENALTY_SCALE = 80.0
+HR_SPEED_WEIGHT_ASCENT_MISSING = 0.04
+HR_SPEED_SCORE_SCALE = 1_000_000
+HR_SPEED_SCORE_COST_OFFSET = 2_000_000
+HR_SPEED_RELATIVE_EPS = 1e-12
 INTERVAL_NAME_PATTERN = re.compile(r"\b(intervall|interval|intervaller)\b", re.IGNORECASE)
 # Snevrere enn klassifisererens løp-token, som ellers ville merket vanlige norske øktnavn som konkurranse.
 CLEAR_RACE_NAME_PATTERN = re.compile(
@@ -419,40 +442,173 @@ def _eligible_hr_speed_session(
     }
 
 
-def _relative_diff(left: float, right: float) -> float:
+def _absolute_relative_diff(left: float, right: float) -> float:
+    """Absolutt relativ forskjell: |a-b| / max(|a|, |b|)."""
     scale = max(abs(left), abs(right), 1e-9)
     return abs(left - right) / scale
 
 
+def _exceeds_relative_limit(left: float, right: float, limit: float) -> bool:
+    """Inklusiv grense: |a-b| > limit * max(|a|, |b|), uten divisjonsavrunding."""
+    scale = max(abs(left), abs(right), 1e-9)
+    return abs(left - right) > limit * scale + HR_SPEED_RELATIVE_EPS
+
+
+def _signed_relative_diff(recent: float, previous: float) -> float:
+    """Fortegnsbevart endring relativt til forrige periode."""
+    if previous == 0:
+        return 0.0
+    return (recent - previous) / previous
+
+
 def _pair_score(recent: Dict[str, Any], previous: Dict[str, Any], routes: Dict[str, str]) -> Optional[float]:
-    if _relative_diff(recent["speed"], previous["speed"]) > HR_SPEED_MAX_SPEED_DIFF:
+    speed_diff = _absolute_relative_diff(recent["speed"], previous["speed"])
+    duration_diff = _absolute_relative_diff(recent["duration"], previous["duration"])
+    if _exceeds_relative_limit(recent["speed"], previous["speed"], HR_SPEED_MAX_SPEED_DIFF):
         return None
-    if _relative_diff(recent["duration"], previous["duration"]) > HR_SPEED_MAX_DURATION_DIFF:
+    if _exceeds_relative_limit(recent["duration"], previous["duration"], HR_SPEED_MAX_DURATION_DIFF):
         return None
-    score = 1.0
+    score = HR_SPEED_SCORE_BASE
+    score -= HR_SPEED_WEIGHT_SPEED * (speed_diff / HR_SPEED_MAX_SPEED_DIFF)
+    score -= HR_SPEED_WEIGHT_DURATION * (duration_diff / HR_SPEED_MAX_DURATION_DIFF)
     if recent["surface"] == previous["surface"]:
-        score += 0.12
+        score += HR_SPEED_WEIGHT_SURFACE_MATCH
     else:
-        score -= 0.08
+        score -= HR_SPEED_WEIGHT_SURFACE_MISMATCH
     recent_route = routes.get(recent["activity_id"])
     previous_route = routes.get(previous["activity_id"])
     if recent_route and previous_route:
-        score += 0.20 if recent_route == previous_route else -0.04
+        score += HR_SPEED_WEIGHT_ROUTE_MATCH if recent_route == previous_route else -HR_SPEED_WEIGHT_ROUTE_MISMATCH
     else:
-        score -= 0.03
+        score -= HR_SPEED_WEIGHT_ROUTE_MISSING
     if recent["temperature"] is not None and previous["temperature"] is not None:
-        score -= min(0.20, abs(recent["temperature"] - previous["temperature"]) / 40.0)
+        score -= min(
+            HR_SPEED_WEIGHT_TEMP,
+            abs(recent["temperature"] - previous["temperature"]) / HR_SPEED_TEMP_PENALTY_SCALE_C,
+        )
     else:
-        score -= 0.06
+        score -= HR_SPEED_WEIGHT_TEMP_MISSING
     if recent["wind_speed"] is not None and previous["wind_speed"] is not None:
-        score -= min(0.10, abs(recent["wind_speed"] - previous["wind_speed"]) / 20.0)
+        score -= min(
+            HR_SPEED_WEIGHT_WIND,
+            abs(recent["wind_speed"] - previous["wind_speed"]) / HR_SPEED_WIND_PENALTY_SCALE,
+        )
     else:
-        score -= 0.03
+        score -= HR_SPEED_WEIGHT_WIND_MISSING
     if recent["ascent_per_km"] is not None and previous["ascent_per_km"] is not None:
-        score -= min(0.16, abs(recent["ascent_per_km"] - previous["ascent_per_km"]) / 80.0)
+        score -= min(
+            HR_SPEED_WEIGHT_ASCENT,
+            abs(recent["ascent_per_km"] - previous["ascent_per_km"]) / HR_SPEED_ASCENT_PENALTY_SCALE,
+        )
     else:
-        score -= 0.04
+        score -= HR_SPEED_WEIGHT_ASCENT_MISSING
     return score
+
+
+def _add_flow_edge(graph: List[List[List[int]]], src: int, dst: int, cap: int, cost: int) -> None:
+    graph[src].append([dst, len(graph[dst]), cap, cost])
+    graph[dst].append([src, len(graph[src]) - 1, 0, -cost])
+
+
+def _min_cost_max_matching(
+    n_left: int,
+    n_right: int,
+    edges: Sequence[Tuple[int, int, int]],
+) -> List[Tuple[int, int]]:
+    """Bipartitt matching: maks antall par, deretter lavest kostnad. O(FVE) med potensialer."""
+    if n_left == 0 or n_right == 0 or not edges:
+        return []
+    source = 0
+    left_offset = 1
+    right_offset = 1 + n_left
+    sink = 1 + n_left + n_right
+    graph: List[List[List[int]]] = [[] for _ in range(sink + 1)]
+    for index in range(n_left):
+        _add_flow_edge(graph, source, left_offset + index, 1, 0)
+    for index in range(n_right):
+        _add_flow_edge(graph, right_offset + index, sink, 1, 0)
+    for left, right, cost in edges:
+        _add_flow_edge(graph, left_offset + left, right_offset + right, 1, cost)
+
+    node_count = sink + 1
+    unreachable = 10**18
+    potential = [0] * node_count
+    while True:
+        dist = [unreachable] * node_count
+        prev_node = [-1] * node_count
+        prev_edge = [-1] * node_count
+        dist[source] = 0
+        heap: List[Tuple[int, int]] = [(0, source)]
+        while heap:
+            current_dist, node = heapq.heappop(heap)
+            if current_dist != dist[node]:
+                continue
+            for edge_index, edge in enumerate(graph[node]):
+                if edge[2] <= 0:
+                    continue
+                nxt = edge[0]
+                reduced = edge[3] + potential[node] - potential[nxt]
+                next_dist = current_dist + reduced
+                if next_dist < dist[nxt]:
+                    dist[nxt] = next_dist
+                    prev_node[nxt] = node
+                    prev_edge[nxt] = edge_index
+                    heapq.heappush(heap, (next_dist, nxt))
+        if prev_node[sink] < 0:
+            break
+        for node in range(node_count):
+            if dist[node] < unreachable:
+                potential[node] += dist[node]
+        node = sink
+        while node != source:
+            parent = prev_node[node]
+            edge_index = prev_edge[node]
+            edge = graph[parent][edge_index]
+            edge[2] -= 1
+            graph[node][edge[1]][2] += 1
+            node = parent
+
+    matched: List[Tuple[int, int]] = []
+    for left in range(n_left):
+        for edge in graph[left_offset + left]:
+            right_node = edge[0]
+            if right_offset <= right_node < sink and edge[2] == 0:
+                matched.append((left, right_node - right_offset))
+                break
+    matched.sort()
+    return matched
+
+
+def _optimal_hr_speed_pairs(
+    recent: Sequence[Dict[str, Any]],
+    previous: Sequence[Dict[str, Any]],
+    routes: Dict[str, str],
+) -> List[Tuple[Dict[str, Any], Dict[str, Any], float]]:
+    """Velg unike øktpar med flest par, deretter høyest samlet score, deretter ID-rang."""
+    recent_rows = sorted(recent, key=lambda row: row["activity_id"])
+    previous_rows = sorted(previous, key=lambda row: row["activity_id"])
+    scored: List[Tuple[int, int, float]] = []
+    for left, recent_row in enumerate(recent_rows):
+        for right, previous_row in enumerate(previous_rows):
+            score = _pair_score(recent_row, previous_row, routes)
+            if score is None:
+                continue
+            scored.append((left, right, score))
+    tie_base = len(recent_rows) * (len(previous_rows) + 1) + len(previous_rows) + 2
+    flow_edges = []
+    for left, right, score in scored:
+        score_units = int(round(score * HR_SPEED_SCORE_SCALE))
+        inverted = HR_SPEED_SCORE_COST_OFFSET - score_units
+        tie = left * (len(previous_rows) + 1) + right
+        flow_edges.append((left, right, inverted * tie_base + tie))
+    matched = _min_cost_max_matching(len(recent_rows), len(previous_rows), flow_edges)
+    score_by_index = {(left, right): score for left, right, score in scored}
+    pairs = [
+        (recent_rows[left], previous_rows[right], score_by_index[(left, right)])
+        for left, right in matched
+    ]
+    pairs.sort(key=lambda item: (item[0]["activity_id"], item[1]["activity_id"]))
+    return pairs
 
 
 def _quality_from_pairs(pair_count: int) -> str:
@@ -520,29 +676,11 @@ def compare_hr_at_comparable_speed(
     previous.sort(key=lambda row: (row["date"].isoformat(), row["activity_id"]))
     recent.sort(key=lambda row: (row["date"].isoformat(), row["activity_id"]))
 
-    candidates = []
-    for recent_row in recent:
-        for previous_row in previous:
-            score = _pair_score(recent_row, previous_row, routes)
-            if score is None:
-                continue
-            candidates.append((
-                -score,
-                recent_row["activity_id"],
-                previous_row["activity_id"],
-                recent_row,
-                previous_row,
-            ))
-    candidates.sort()
-    used_recent: set[str] = set()
-    used_previous: set[str] = set()
     pairs = []
-    for _score, recent_id, previous_id, recent_row, previous_row in candidates:
-        if recent_id in used_recent or previous_id in used_previous:
-            continue
-        used_recent.add(recent_id)
-        used_previous.add(previous_id)
-        speed_rel = (recent_row["speed"] - previous_row["speed"]) / previous_row["speed"]
+    for recent_row, previous_row, _score in _optimal_hr_speed_pairs(recent, previous, routes):
+        recent_id = recent_row["activity_id"]
+        previous_id = previous_row["activity_id"]
+        speed_rel = _signed_relative_diff(recent_row["speed"], previous_row["speed"])
         pairs.append({
             "recent_activity_id": recent_id,
             "previous_activity_id": previous_id,
@@ -573,7 +711,9 @@ def compare_hr_at_comparable_speed(
         if robust_delta and robust_delta["mad"] >= HR_SPEED_HIGH_DELTA_MAD:
             quality = _downgrade(quality)
             reasons.append("high_hr_delta_variation")
-        median_speed_rel = float(median([abs(pair["relative_speed_diff"]) for pair in pairs]))
+        median_speed_rel = float(median([
+            _absolute_relative_diff(pair["recent_speed"], pair["previous_speed"]) for pair in pairs
+        ]))
         if median_speed_rel >= HR_SPEED_SYSTEMATIC_SPEED:
             quality = _downgrade(quality)
             reasons.append("systematic_speed_difference")
