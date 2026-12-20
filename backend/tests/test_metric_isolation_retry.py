@@ -147,6 +147,38 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self._stored()["snapshot_timed_out"])
         self.assertIsNone(self._stored()["snapshot_failed_at"])
 
+    def test_version_change_reopens_both_queues_after_restart(self):
+        for _ in range(isolation.MAX_METRIC_ATTEMPTS):
+            isolation.update_derived_metrics_state(
+                self.db, skipped=["22", "22"], timed_out=["22"], snapshot_failed=True,
+            )
+        with self.session() as db:
+            self.assertFalse(isolation.snapshot_retry_due(db))
+            self.assertEqual(isolation.merge_pending_metric_ids(db, []), [])
+            with patch.object(isolation, "ALGORITHM_VERSION", "isolated-next"):
+                self.assertTrue(isolation.snapshot_retry_due(db))
+                self.assertEqual(isolation.merge_pending_metric_ids(db, []), ["22"])
+                meta = isolation.update_derived_metrics_state(db, timed_out=["22"], snapshot_failed=True)
+        for record in (meta["snapshot_retry"], meta["retry_by_activity_id"]["22"]):
+            self.assertEqual(record["status"], "pending")
+            self.assertEqual(record["attempts"], 1)
+            self.assertEqual(record["algorithm_version"], "isolated-next")
+
+    def test_missing_inputs_do_not_exhaust_retries_or_hide_real_errors(self):
+        with patch.object(self.calc, "_run", return_value={"activity_id": "22", "skip_reasons": ["no_power"]}):
+            for _ in range(isolation.MAX_METRIC_ATTEMPTS):
+                self.calc.calculate("22")
+        self.assertEqual(self._quality(), "missing_data")
+        self.assertEqual(isolation.merge_pending_metric_ids(self.db, []), [])
+        with patch.object(self.calc, "_run", return_value={
+            "activity_id": "22", "skip_reasons": ["no_power"], "errors": ["rollback"],
+        }):
+            self.calc.calculate("22")
+        record = self._stored()["retry_by_activity_id"]["22"]
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual(record["error_category"], "calculation_error")
+        self.assertEqual(isolation.merge_pending_metric_ids(self.db, []), ["22"])
+
     def test_historical_activity_does_not_penalize_today_or_lose_warning(self):
         self.db.add_all([
             Activity(activity_id="old", start_time=self.now - timedelta(days=365)),

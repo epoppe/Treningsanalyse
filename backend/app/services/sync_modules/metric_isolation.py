@@ -241,11 +241,11 @@ def snapshot_retry_due(db, *, has_new_metrics: bool = False) -> bool:
 
 def _eligible_activity_ids(meta, activity_ids, *, include_pending=False) -> list[str]:
     fresh = dict.fromkeys(str(key) for key in activity_ids if key)
-    pending = meta.get("skipped_activity_ids") or [] if include_pending else []
     retries = meta.get("retry_by_activity_id") or {}
+    pending = sorted(retries) if include_pending else []
     now = _now()
     return [
-        key for key in dict.fromkeys([*fresh, *map(str, pending)])
+        key for key in dict.fromkeys([*fresh, *pending])
         if _ready_for_retry(retries.get(key, {}), now)
         or (key in fresh and retries[key].get("status") == "missing_data")
     ]
@@ -281,11 +281,12 @@ def _invalidate_parent_cache(result: dict) -> None:
 
 def _retry_record(previous, now, category, error, *, last_success_at=None) -> dict:
     """Lik feilpolicy for aktivitet og snapshot; bare nye forsøk teller."""
-    if previous.get("algorithm_version", ALGORITHM_VERSION) != ALGORITHM_VERSION:
+    if (previous.get("algorithm_version", ALGORITHM_VERSION) != ALGORITHM_VERSION
+            or previous.get("status") == "missing_data"):
         previous = {"last_success_at": previous.get("last_success_at")}
     success = category is None
     attempts = 0 if success else previous.get("attempts", 0) + 1
-    quarantined = attempts >= MAX_METRIC_ATTEMPTS
+    quarantined = category != "missing_data" and attempts >= MAX_METRIC_ATTEMPTS
     if success:
         status = "ok"
     elif category == "missing_data":
@@ -301,7 +302,7 @@ def _retry_record(previous, now, category, error, *, last_success_at=None) -> di
         "first_failed_at": None if success else previous.get("first_failed_at") or stamp,
         "last_failed_at": None if success else stamp,
         "error_category": category,
-        "last_error": None if success else (error or category)[:256],
+        "last_error": None if success else str(error or category)[:256],
         "next_retry_at": retry_at.isoformat() if status == "pending" else None,
         "quarantined": quarantined,
         "last_success_at": stamp if success else previous.get("last_success_at") or last_success_at,
@@ -323,12 +324,13 @@ def _state_meta(state) -> dict:
             category = "timeout" if key in timeouts else "calculation_error"
             retries[str(key)] = _retry_record({}, legacy_time, category, None)
     meta["retry_by_activity_id"] = retries
-    if meta.get("snapshot_timed_out"):
+    if meta.get("snapshot_timed_out") or meta.get("snapshot_failed"):
         meta["snapshot_failed"] = True
         meta.setdefault("snapshot_failed_at", legacy_time.isoformat())
         if "snapshot_retry" not in meta:
             stamp = _timestamp(meta.get("snapshot_failed_at")) or legacy_time
-            meta["snapshot_retry"] = _retry_record({}, stamp, "timeout", None)
+            category = "timeout" if meta.get("snapshot_timed_out") else "calculation_error"
+            meta["snapshot_retry"] = _retry_record({}, stamp, category, None)
     return meta
 
 
@@ -434,7 +436,7 @@ def _recent_failed_ids(db, retries: dict, cutoff: datetime) -> set[str]:
         if record.get("status") == "missing_data":
             continue
         when = starts.get(key) or _timestamp(record.get("first_failed_at"))
-        if when is not None and when >= cutoff:
+        if when is not None and cutoff <= when <= cutoff + METRIC_CONFIDENCE_WINDOW:
             recent.add(key)
     return recent
 
@@ -452,7 +454,8 @@ def derived_metrics_freshness(db, *, activity_id: Optional[str] = None) -> dict:
     timed_out = [str(item) for item in meta.get("timed_out_activity_ids") or [] if str(item) in relevant]
     snapshot_at = _timestamp(meta.get("snapshot_failed_at"))
     snapshot_failed = bool(
-        activity_id is None and meta.get("snapshot_failed") and snapshot_at and snapshot_at >= cutoff
+        activity_id is None and meta.get("snapshot_failed") and snapshot_at
+        and cutoff <= snapshot_at <= cutoff + METRIC_CONFIDENCE_WINDOW
     )
     incomplete = bool(skipped or snapshot_failed)
     note = None
@@ -728,11 +731,13 @@ class IsolatedMetricCalculator:
             category = result.get("error_category")
             if result["timed_out"]:
                 category = "timeout"
-            elif errors == ["Aktivitet ikke funnet i database"] or result.get("missing_data"):
+            elif errors == ["Aktivitet ikke funnet i database"]:
                 category = "missing_data"
             elif errors or result.get("isolated_failure"):
                 category = category or "calculation_error"
-            elif result.get("skipped") or (result.get("skip_reasons") and not any(result.get(k) for k in _RESULT_FLAGS)):
+            elif result.get("missing_data") or result.get("skipped") or (
+                result.get("skip_reasons") and not any(result.get(k) for k in _RESULT_FLAGS)
+            ):
                 category = category or "missing_data"
             result["error_category"] = category
             result["isolated_failure"] = category not in (None, "missing_data")
@@ -850,7 +855,7 @@ async def retry_pending_metrics(db, activity_ids=None, *, calculator=None) -> di
     En eksplisitt liste velger bare ventende ID-er, og [] gjør ingenting.
     """
     meta = _read_meta(db)
-    pending = list(dict.fromkeys(str(key) for key in meta.get("skipped_activity_ids") or []))
+    pending = sorted(meta.get("retry_by_activity_id", {}))
     if activity_ids is not None:
         selected = {str(key) for key in activity_ids}
         pending = [key for key in pending if key in selected]
