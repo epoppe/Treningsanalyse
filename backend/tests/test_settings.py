@@ -19,12 +19,20 @@ class SettingsConsolidationTests(unittest.TestCase):
         self.assertFalse(s.REDIS_ENABLED)
         self.assertEqual(s.REDIS_PORT, 6379)
         self.assertFalse(s.GARMIN_IS_CN)
+        self.assertEqual(s.ACTIVITY_TIMEZONE, "Europe/Oslo")
+        self.assertEqual(s.ACTIVITY_SYNC_OVERLAP_DAYS, 7)
         self.assertEqual(s.LOG_LEVEL, "INFO")
         self.assertIsNone(s.REDIS_PASSWORD)
         self.assertIsNone(s.GARMIN_TOKEN_FILE)
         self.assertFalse(s.DEBUG)
         self.assertEqual(s.ENVIRONMENT, "local")
         self.assertEqual(s.allowed_host_list(), [])
+
+    def test_rejects_invalid_activity_settings(self):
+        with self.assertRaises(ValueError):
+            Settings(_env_file=None, ACTIVITY_SYNC_OVERLAP_DAYS=-1)
+        with self.assertRaises(ValueError):
+            Settings(_env_file=None, ACTIVITY_TIMEZONE="Unknown/Zone")
 
     def test_bool_and_int_from_env_strings(self):
         env = {

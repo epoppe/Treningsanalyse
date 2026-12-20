@@ -17,9 +17,10 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Absolutt sti til backend-mappen (kilde / utviklingslayout / PyInstaller _internal).
@@ -176,6 +177,17 @@ class Settings(BaseSettings):
     # Tom => <TOKEN_DIR>/garmin_tokens.json
     GARMIN_TOKEN_FILE: Optional[str] = None
     GARMIN_IS_CN: bool = False
+    ACTIVITY_SYNC_OVERLAP_DAYS: int = Field(default=7, ge=0)
+    ACTIVITY_TIMEZONE: str = "Europe/Oslo"
+
+    @field_validator("ACTIVITY_TIMEZONE")
+    @classmethod
+    def validate_activity_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Ukjent IANA-tidssone for aktiviteter") from exc
+        return value
 
     # Lactate threshold (m/s) — manuell fallback hvis Garmin mangler verdi
     LACTATE_THRESHOLD_SPEED: Optional[float] = _DEFAULT_LTHR_SPEED

@@ -11,6 +11,7 @@ import logging
 
 from ...database.models.activity import Activity, ActivityType
 from ...database.models.sync_state import SyncState
+from ..activity_time import garmin_local_date, parse_activity_start_from_json
 from ..activity_field_extraction import (
     extract_activity_list_fields,
     extract_garmin_weather_fields,
@@ -73,34 +74,6 @@ def _link_recommendation_execution(db, activity: Activity) -> None:
         RecommendationExecutionService(db).link_activity(activity, commit=False)
     except Exception:
         logger.debug("Kunne ikke koble aktivitet %s til recommendation ledger", getattr(activity, "activity_id", None), exc_info=True)
-
-
-def parse_activity_start_from_json(act_data: Dict[str, Any]) -> datetime:
-    """
-    Tolker starttid fra JSON-aktivitet (Garmin API, epoch eller ISO-strenger).
-    """
-    raw_gmt = act_data.get("startTimeGMT")
-    if isinstance(raw_gmt, str) and raw_gmt.strip():
-        dt = datetime.fromisoformat(raw_gmt.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-
-    raw = act_data.get("startTimeInSeconds")
-    if raw is None:
-        raw = act_data.get("startTimeLocal")
-
-    if isinstance(raw, (int, float)):
-        dt = datetime.fromtimestamp(float(raw), tz=timezone.utc)
-        return dt
-
-    if isinstance(raw, str) and raw.strip():
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-
-    raise ValueError("Mangler gyldig starttid (startTimeGMT / startTimeInSeconds / startTimeLocal)")
 
 
 class ActivitySyncService:
