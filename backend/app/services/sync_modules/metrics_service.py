@@ -9,7 +9,13 @@ from sqlalchemy.orm import defer
 from ...database.models.activity import Activity
 from ...utils.activity_filters import is_running_activity
 from ..activity_data_validation import validate_and_repair_activity
-from ..training_stress_service import TrainingStressService, persist_activity_load, tss_needs_refresh
+from ..activity_time import activity_local_date
+from ..training_stress_service import (
+    TrainingStressService,
+    activity_date_bounds,
+    persist_activity_load,
+    tss_needs_refresh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +67,12 @@ class SyncMetricsService:
             activities = (
                 db.query(Activity)
                 .options(defer(Activity.detailed_metrics))
-                .filter(Activity.start_time.between(start_date, end_date))
+                .filter(activity_date_bounds(start_date.date(), end_date.date()))
                 .yield_per(200)
             )
             for activity in activities:
+                if not start_date.date() <= activity_local_date(activity) <= end_date.date():
+                    continue
                 summary["activities_checked"] += 1
                 if persist_activity_load(db, activity):
                     summary["tss_refreshed"] += 1

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models import Activity
 from ..database.session import get_db
+from ..services.activity_time import activity_local_date
 from ..services.training_stress_service import TrainingStressService, activity_load
 
 router = APIRouter(prefix="/training-stress", tags=["Training Stress Score"])
@@ -40,7 +41,7 @@ def _details(activity: Activity) -> dict:
         "activity_id": activity.activity_id,
         "activity_name": activity.activity_name,
         "activity_type": activity.activity_type.type_key if activity.activity_type else None,
-        "date": activity.start_time.date().isoformat() if activity.start_time else None,
+        "date": activity_local_date(activity).isoformat() if activity.start_time else None,
         "duration": activity.duration,
         "distance": activity.distance,
         "training_effect": activity.total_training_effect,

@@ -1,6 +1,7 @@
 from sqlalchemy import (
     Boolean,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -50,6 +51,7 @@ class Activity(Base):
     activity_name = Column(String(255))
     description = Column(Text, nullable=True)
     start_time = Column(DateTime, index=True)
+    local_start_date = Column(Date, nullable=True, index=True)
     end_time = Column(DateTime, nullable=True)
     
     # Målinger
@@ -106,7 +108,9 @@ class Activity(Base):
     training_effect_label = Column(String(100), nullable=True)
     aerobic_training_effect_message = Column(String(255), nullable=True)
     anaerobic_training_effect_message = Column(String(255), nullable=True)
-    epoc = Column(Float, nullable=True)  # Exercise Post Oxygen Consumption (Training Load)
+    legacy_epoc = Column(Float, nullable=True)  # Eldre felt med ukjent kilde/enhet
+    epoc = Column(Float, nullable=True)  # Kun eksplisitt EPOC
+    garmin_training_load = Column(Float, nullable=True)  # activityTrainingLoad
     
     # Fysiologiske målinger
     vo2_max = Column(Float, nullable=True)

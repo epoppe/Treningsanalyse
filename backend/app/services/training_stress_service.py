@@ -8,11 +8,13 @@ from math import isfinite
 from typing import Any
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
-from ..database.models import Activity, DailyTrainingLoad
+from ..database.models import Activity, ActivityLoadEstimate, DailyTrainingLoad
 from ..metrics.dependency_graph import METRIC_DEPENDENCIES
 from .activity_coverage import covered_dates
+from .activity_time import activity_local_date, local_date_from_utc
+from .phase_timing import measure_phase
 from .metric_provenance_service import (
     ALGORITHM_VERSIONS,
     compute_source_hash,
@@ -23,6 +25,18 @@ TSS_VERSION = ALGORITHM_VERSIONS["training_stress_score"]
 LOAD_VERSION = f"ema-42-7-v1:{TSS_VERSION}"
 TSS_INPUTS = sorted(METRIC_DEPENDENCIES["training_stress_score"])
 DAY = timedelta(days=1)
+CONFIDENCE = {"original_tss": 1.0, "intensity_factor": 0.8, "heart_rate_ratio": 0.5, "unavailable": 0.0}
+
+
+def activity_date_bounds(start: date | None, end: date):
+    """Sargable UTC superset. Apply the exact watch-local filter after reading."""
+    stop = datetime.combine(end, time.max)
+    if end < date.max:
+        stop += DAY
+    if not start:
+        return Activity.start_time <= stop
+    begin = datetime.combine(start, time.min)
+    return Activity.start_time.between(begin - DAY if start > date.min else begin, stop)
 
 
 def _number(value: Any) -> float | None:
@@ -61,20 +75,32 @@ def activity_tss(activity: Activity) -> float | None:
 def activity_load(activity: Activity) -> dict:
     inputs = _inputs(activity)
     tss, method, quality = _score(inputs)
-    return {
+    fingerprint = compute_source_hash(inputs)
+    load = {
         "tss": tss,
-        "epoc": _number(activity.epoc),
+        "type": "estimated_tss" if quality == "estimated" else "tss",
+        "source": "activity.original_tss" if quality == "original" else "normalized_activity",
+        "unit": "TSS",
+        "epoc": _number(getattr(activity, "epoc", None)),
+        "garmin_training_load": _number(getattr(activity, "garmin_training_load", None)),
         "original_tss": inputs["original_tss"],
         "calculation_method": method,
         "algorithm_version": TSS_VERSION,
         "quality_status": quality,
-        "source_hash": compute_source_hash(inputs),
+        "source_hash": fingerprint,
+        "input_fingerprint": fingerprint,
+        "confidence": CONFIDENCE[method],
     }
+    stamp = activity.tss_calculated_at if _is_current(activity, load) else datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    load["calculated_at"] = stamp.isoformat()
+    return load
 
 
 def _is_current(activity: Activity, load: dict) -> bool:
     return (
-        activity.tss_algorithm_version == TSS_VERSION
+        getattr(activity, "tss_algorithm_version", None) == TSS_VERSION
         and activity.tss_source_hash == load["source_hash"]
         and activity.tss_method == load["calculation_method"]
         and activity.tss_quality_status == load["quality_status"]
@@ -92,7 +118,7 @@ def persist_activity_load(db: Session, activity: Activity) -> bool:
     load = activity_load(activity)
     if _is_current(activity, load):
         return False
-    now = datetime.now(timezone.utc)
+    now = datetime.fromisoformat(load["calculated_at"])
     upsert_metric_provenance(
         db,
         entity_type="activity",
@@ -105,6 +131,20 @@ def persist_activity_load(db: Session, activity: Activity) -> bool:
     )
     if activity.tss_algorithm_version is None and activity.legacy_training_stress_score is None:
         activity.legacy_training_stress_score = activity.training_stress_score
+    db.add(ActivityLoadEstimate(
+        activity_id=str(activity.activity_id),
+        value=load["tss"],
+        metric_type=load["type"],
+        source=load["source"],
+        calculation_method=load["calculation_method"],
+        algorithm_version=TSS_VERSION,
+        input_fingerprint=load["input_fingerprint"],
+        inputs=_inputs(activity),
+        quality_status=load["quality_status"],
+        confidence=load["confidence"],
+        calculated_at=now,
+        unit=load["unit"],
+    ))
     activity.training_stress_score = load["tss"]
     activity.tss_method = load["calculation_method"]
     activity.tss_quality_status = load["quality_status"]
@@ -152,7 +192,8 @@ class TrainingStressService:
         self.db.flush()
         last_saved = self.db.query(func.max(DailyTrainingLoad.day)).scalar()
         through = max(end_date, last_saved or end_date)
-        return self._series(through, through, persist=True)[1]
+        with measure_phase("training_load.incremental"):
+            return self._series(through, through, persist=True)[1]
 
     def _series(self, start: date, end: date, *, persist: bool) -> tuple[list[dict], int]:
         if end < start:
@@ -160,14 +201,16 @@ class TrainingStressService:
         # Validate the input chain even for out-of-order imports, deletions and
         # retroactive coverage changes. Never load FIT/JSON or lazy relationships.
         rows = (
-            self.db.query(Activity.activity_id, Activity.start_time,
+            self.db.query(Activity.activity_id, Activity.start_time, Activity.local_start_date,
                           *(getattr(Activity, name) for name in TSS_INPUTS))
-            .filter(Activity.start_time <= datetime.combine(end, time.max))
+            .filter(activity_date_bounds(None, end))
             .order_by(Activity.start_time, Activity.activity_id)
         )
         by_day = defaultdict(list)
         for row in rows:
-            by_day[row.start_time.date()].append(row)
+            local_day = activity_local_date(row)
+            if local_day <= end:
+                by_day[local_day].append(row)
         saved = {
             row.day: row for row in self.db.query(DailyTrainingLoad)
             .filter(DailyTrainingLoad.day <= end).all()
@@ -223,16 +266,24 @@ class TrainingStressService:
     def calculate_training_load_metrics(self, start_date: date, end_date: date) -> dict:
         daily = self.daily_load(start_date, end_date)
         observed = [row["tss"] for row in daily if row["tss"] is not None]
+        active = [row["tss"] for row in daily if row["coverage_status"] == "activity"]
+        avg_daily = round(sum(observed) / len(observed), 2) if observed else None
         latest = daily[-1]
         summary = {
             "current_ctl": latest["ctl"],
             "current_atl": latest["atl"],
             "current_form": latest["form"],
             "total_tss_period": round(sum(observed), 1) if observed else None,
-            "avg_daily_tss": round(sum(observed) / len(observed), 1) if observed else None,
+            "avg_daily_tss": avg_daily,
+            "avg_daily_load": avg_daily,
+            "avg_active_day_load": round(sum(active) / len(active), 2) if active else None,
             "max_daily_tss": max(observed, default=None),
             "days_with_activity": sum(r["coverage_status"] in ("activity", "incomplete") for r in daily),
             "total_days": len(daily),
+            "total_calendar_days": len(daily),
+            "rest_days": sum(r["coverage_status"] == "rest" for r in daily),
+            "missing_days": len(daily) - len(observed),
+            "data_coverage_pct": round(100 * len(observed) / len(daily), 2),
             "known_days": len(observed),
             "unknown_days": sum(r["coverage_status"] == "unknown" for r in daily),
             "incomplete_days": sum(r["coverage_status"] == "incomplete" for r in daily),
@@ -240,11 +291,8 @@ class TrainingStressService:
             "algorithm_version": LOAD_VERSION,
         }
         activities = (
-            self.db.query(Activity.activity_id, Activity.activity_name, Activity.start_time,
-                          Activity.distance, Activity.epoc, *(getattr(Activity, k) for k in TSS_INPUTS))
-            .filter(Activity.start_time.between(
-                datetime.combine(start_date, time.min), datetime.combine(end_date, time.max)
-            ))
+            self.db.query(Activity).options(defer(Activity.detailed_metrics))
+            .filter(activity_date_bounds(start_date, end_date))
             .order_by(Activity.start_time, Activity.activity_id)
         )
         return {
@@ -253,18 +301,18 @@ class TrainingStressService:
                 "daily_data": daily,
                 "summary": summary,
                 "activities": [{
-                    "date": row.start_time.date().isoformat(),
+                    "date": activity_local_date(row).isoformat(),
                     "activity_id": row.activity_id,
                     "activity_name": row.activity_name,
                     "duration": row.duration,
                     "distance": row.distance,
                     **activity_load(row),
-                } for row in activities],
+                } for row in activities if start_date <= activity_local_date(row) <= end_date],
             },
         }
 
     calculate_training_load_metrics_simple = calculate_training_load_metrics
 
     def get_training_load_summary(self, days: int = 30) -> dict:
-        end = date.today()
+        end = local_date_from_utc(datetime.now(timezone.utc))
         return self.calculate_training_load_metrics(end - (days - 1) * DAY, end)
