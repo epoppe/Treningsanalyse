@@ -1,267 +1,48 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { format, startOfYear, subMonths } from 'date-fns';
 import styled from 'styled-components';
 import {
   TrainingFormChart,
   TrainingLoadChart,
   type TrainingStressDailyPoint,
 } from '@/components/charts/TrainingStressCharts';
+import { LEGACY_SERIES_COLORS } from '@/components/charts/chartTheme';
+import {
+  formatChartAxisDate,
+  formatChartNumber,
+  formatDurationMinutes,
+} from '@/lib/chartFormatters';
 
-// Styled components
-const Container = styled.div`
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 1rem;
-`;
-
-const DateRangeSelector = styled.div`
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-right: 1rem;
-`;
-
-const DateInput = styled.input`
-  padding: 0.5rem;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 1rem;
-`;
-
-const Button = styled.button`
-  padding: 0.5rem 1rem;
-  background: #0f172a;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 1rem;
-  transition: background 0.3s ease;
-
-  &:hover {
-    background: #1e293b;
-  }
-
-  &:disabled {
-    background: #bdc3c7;
-    cursor: not-allowed;
-  }
-`;
-
-const TimeFilterButton = styled.button<{ $active: boolean }>`
-  background-color: ${props => (props.$active ? '#0f172a' : '#f8fafc')};
-  color: ${props => (props.$active ? 'white' : '#334155')};
-  border: 1px solid ${props => (props.$active ? '#0f172a' : '#e2e8f0')};
-  padding: 0.5rem 1rem;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.9rem;
-  transition: all 0.2s ease-in-out;
-
-  &:hover {
-    background-color: ${props => (props.$active ? '#1e293b' : '#f1f5f9')};
-  }
-`;
-
-const TimeFilterContainer = styled.div`
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-bottom: 1rem;
-`;
-
-const TopSection = styled.div`
-  display: flex;
-  align-items: flex-start;
-  margin-bottom: 0.5rem;
-  gap: 1rem;
-`;
-
-const MetricsGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  flex: 1;
-  grid-template-areas: 
-    "card1 card2 card3 card4"
-    "card5 card6 card7 card8";
-`;
-
-const MetricCard = styled.div<{ $tooltip?: string }>`
-  background: white;
-  border-radius: 8px;
-  padding: 0.125rem 0.25rem;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-left: 4px solid #3498db;
-  position: relative;
-  cursor: help;
-
-  &:hover::after {
-    content: "${props => props.$tooltip || ''}";
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    background: #333;
-    color: white;
-    padding: 0.5rem;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    white-space: nowrap;
-    z-index: 1000;
-    margin-bottom: 0.5rem;
-  }
-
-  &:hover::before {
-    content: '';
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 5px solid transparent;
-    border-top-color: #333;
-    z-index: 1000;
-    margin-bottom: -0.5rem;
-  }
-`;
-
-const MetricTitle = styled.h3`
-  color: #2c3e50;
-  margin-bottom: 0.0625rem;
-  font-size: 0.7rem;
-  font-weight: 600;
-  line-height: 1.1;
-`;
-
-const MetricValue = styled.div`
-  font-size: 1rem;
-  font-weight: bold;
-  color: #3498db;
-  margin-bottom: 0;
-  line-height: 1.1;
-`;
-
-
-const LoadingSpinner = styled.div`
-  border: 4px solid #f3f3f3;
-  border-top: 4px solid #3498db;
-  border-radius: 50%;
-  width: 40px;
-  height: 40px;
-  animation: spin 1s linear infinite;
-  margin: 2rem auto;
-
-  @keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-  }
-`;
-
-const ErrorMessage = styled.div`
-  color: #e74c3c;
-  text-align: center;
-  padding: 2rem;
-  background: #fdf2f2;
-  border-radius: 8px;
-  margin: 1rem 0;
-`;
-
-const EmptyMessage = styled.div`
-  color: #666;
-  text-align: center;
-  padding: 2rem;
-  font-style: italic;
-`;
-
-const ActivityList = styled.div`
-  background: white;
-  border-radius: 8px;
-  padding: 1rem;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  margin-bottom: 1.5rem;
-`;
-
-const ActivityItem = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.75rem;
-  border-bottom: 1px solid #ecf0f1;
-  
-  &:last-child {
-    border-bottom: none;
-  }
-  
-  &:hover {
-    background: #f8f9fa;
-  }
-`;
-
-const ActivityInfo = styled.div`
-  flex: 1;
-`;
-
-const ActivityName = styled.div`
-  font-weight: bold;
-  color: #2c3e50;
-  margin-bottom: 0.25rem;
-`;
-
-const ActivityDetails = styled.div`
-  color: #666;
-  font-size: 0.9rem;
-`;
-
-const TSSValue = styled.div<{ $tss: number }>`
-  font-weight: bold;
-  color: ${props => {
-    // EPOC-baserte verdier: 50-400 er typisk for løping
-    if (props.$tss >= 300) return '#8b0000'; // Mørk rød for svært høy TSS
-    if (props.$tss >= 200) return '#e74c3c'; // Rød for høy TSS
-    if (props.$tss >= 100) return '#f39c12'; // Oransje for moderat TSS
-    if (props.$tss >= 50) return '#27ae60'; // Grønn for lav TSS
-    return '#95a5a6'; // Grå for svært lav TSS
-  }};
-  font-size: 1rem;
-`;
-
-const FormIndicator = styled.div<{ $form: number }>`
-  padding: 0.25rem 0.75rem;
-  border-radius: 4px;
-  font-weight: bold;
-  color: white;
-  font-size: 0.8rem;
-  background: ${props => {
-    if (props.$form >= 10) return '#27ae60'; // Grønn - god form
-    if (props.$form >= 0) return '#f39c12'; // Oransje - nøytral
-    return '#e74c3c'; // Rød - tretthet
-  }};
-`;
-
-// Types
 interface Summary {
-  current_ctl: number;
-  current_atl: number;
-  current_form: number;
-  total_tss_period: number;
-  avg_daily_tss: number;
-  max_daily_tss: number;
+  current_ctl: number | null;
+  current_atl: number | null;
+  current_form: number | null;
+  total_tss_period: number | null;
+  avg_daily_load: number | null;
+  avg_active_day_load: number | null;
+  max_daily_tss: number | null;
   days_with_activity: number;
-  total_days: number;
+  total_calendar_days: number;
+  rest_days: number;
+  known_days: number;
+  missing_days: number;
+  unknown_days: number;
+  incomplete_days: number;
+  data_coverage_pct: number;
 }
 
 interface Activity {
   activity_id: string;
-  activity_name: string;
+  activity_name: string | null;
   date: string;
-  duration: number;
-  distance: number;
-  tss: number;  // Dette er nå EPOC-verdien
-  training_effect?: number;
-  anaerobic_training_effect?: number;
-  average_heart_rate?: number;
+  duration: number | null;
+  distance: number | null;
+  tss: number | null;
+  quality_status: 'original' | 'estimated' | 'missing';
+  calculation_method: 'original_tss' | 'intensity_factor' | 'heart_rate_ratio' | 'unavailable';
 }
 
 interface TrainingStressData {
@@ -270,261 +51,293 @@ interface TrainingStressData {
   activities: Activity[];
 }
 
-const TrainingStressPage: React.FC = () => {
-  const [timeFilter, setTimeFilter] = useState<'3m' | '6m' | 'ytd' | '12m' | '3y' | 'all'>('6m');
-  const [startDate, setStartDate] = useState<string>(
-    new Date(Date.now() - 180 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+const Page = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  color: #0f172a;
+  font-size: 0.875rem;
+
+  h1 { font-size: 1.5rem; font-weight: 700; }
+  h2 { font-size: 1rem; font-weight: 600; }
+  p { color: #475569; line-height: 1.55; }
+  [role='alert'] { color: #9f1239; }
+`;
+
+const Panel = styled.section`
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+`;
+
+const Controls = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+
+  label { display: grid; gap: 0.25rem; min-width: 0; color: #475569; }
+  input, button {
+    min-height: 2.5rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    color: #334155;
+    background: white;
+  }
+  input { min-width: 0; font-size: 1rem; }
+  button:hover { background: #f1f5f9; }
+  button[aria-pressed='true'], button[type='submit'] {
+    color: white;
+    background: #0f172a;
+    border-color: #0f172a;
+  }
+  button:disabled { opacity: 0.55; }
+  @media (max-width: 36rem) {
+    label { flex: 1 1 9rem; }
+    button { flex: 1 1 7rem; }
+  }
+`;
+
+const Metrics = styled.dl`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+
+  > div { padding: 0.75rem; border-radius: 0.5rem; background: #f8fafc; }
+  dt { color: #475569; }
+  dd { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  @media (max-width: 36rem) {
+    grid-template-columns: 1fr;
+    gap: 0.375rem;
+    > div { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+    dd { font-size: 1rem; }
+  }
+`;
+
+const ActivityRow = styled.li`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.875rem 0;
+  border-top: 1px solid #e2e8f0;
+  overflow-wrap: anywhere;
+  p { font-size: 0.8125rem; }
+  > div:last-child { text-align: right; }
+  @media (max-width: 36rem) {
+    flex-direction: column;
+    > div:last-child { text-align: left; }
+  }
+`;
+
+const presets = {
+  '3m': 'Siste 3 mnd.',
+  '6m': 'Siste 6 mnd.',
+  ytd: 'Hittil i år',
+  '12m': 'Siste 12 mnd.',
+  '3y': 'Siste 3 år',
+  all: 'All historikk',
+};
+type Preset = keyof typeof presets;
+
+function localPeriod(preset: Preset) {
+  const now = new Date();
+  const starts = {
+    '3m': subMonths(now, 3),
+    '6m': subMonths(now, 6),
+    ytd: startOfYear(now),
+    '12m': subMonths(now, 12),
+    '3y': subMonths(now, 36),
+    all: new Date(2008, 0, 1),
+  };
+  return { start: format(starts[preset], 'yyyy-MM-dd'), end: format(now, 'yyyy-MM-dd') };
+}
+
+async function fetchLoad(start: string, end: string, signal: AbortSignal): Promise<TrainingStressData> {
+  const response = await fetch(
+    `/api/training-stress/metrics?start_date=${start}&end_date=${end}`,
+    { signal },
   );
-  const [endDate, setEndDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.detail === 'string' ? error.detail : 'Kunne ikke hente treningsbelastningen.');
+  }
+  const { data } = await response.json();
+  if (!data) throw new Error('Ingen data tilgjengelig for perioden.');
+  return data;
+}
+
+function metric(value: number | null) {
+  return value == null ? '—' : formatChartNumber(value, 2);
+}
+
+function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
+  return (
+    <Panel aria-label="Belastning og datadekning">
+      <h2>Belastning {formatChartAxisDate(end, 'dayMonthYear')}</h2>
+      <Metrics>
+        <div>
+          <dt>Langsiktig (CTL)</dt>
+          <dd style={{ color: LEGACY_SERIES_COLORS.ctl }}>{metric(summary.current_ctl)}</dd>
+        </div>
+        <div>
+          <dt>Kortsiktig (ATL)</dt>
+          <dd style={{ color: LEGACY_SERIES_COLORS.atl }}>{metric(summary.current_atl)}</dd>
+        </div>
+        <div>
+          <dt>Balanse (CTL − ATL)</dt>
+          <dd style={{ color: LEGACY_SERIES_COLORS.form }}>{metric(summary.current_form)}</dd>
+        </div>
+      </Metrics>
+      {summary.current_ctl == null && <p>Det mangler data for den siste dagen i perioden.</p>}
+      <h2>Hele perioden i TSS</h2>
+      <Metrics>
+        <div><dt>Sum for kjente dager</dt><dd>{metric(summary.total_tss_period)}</dd></div>
+        <div><dt>Snitt per kjent kalenderdag</dt><dd>{metric(summary.avg_daily_load)}</dd></div>
+        <div><dt>Snitt per aktiv dag</dt><dd>{metric(summary.avg_active_day_load)}</dd></div>
+        <div><dt>Høyeste dagsbelastning</dt><dd>{metric(summary.max_daily_tss)}</dd></div>
+      </Metrics>
+      <p>
+        <strong>Datadekning: {summary.known_days} av {summary.total_calendar_days} dager
+          {' '}({metric(summary.data_coverage_pct)} %).</strong>
+        {' '}Dager med aktivitet: {summary.days_with_activity}. Bekreftede hviledager: {summary.rest_days}.
+        {' '}Hviledager teller som 0 i kalendersnittet, men er ikke med i snittet for aktive dager.
+      </p>
+      {summary.missing_days > 0 && (
+        <p>
+          <strong>Dager med manglende data: {summary.missing_days}.</strong>
+          {' '}Uten mottatte data: {summary.unknown_days}. Med økter som mangler TSS: {summary.incomplete_days}.
+          {' '}Disse dagene regnes ikke som hvile. De utelates fra begge snittene og vises som hull i grafene.
+        </p>
+      )}
+    </Panel>
   );
-  const [data, setData] = useState<TrainingStressData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+}
 
-  const fetchTrainingStressData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      const response = await fetch(
-        `/api/training-stress/metrics?start_date=${startDate}&end_date=${endDate}`
-      );
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const result = await response.json();
-      
-      if (result.data) {
-        setData(result.data);
-      } else {
-        setError(result.message || 'Ingen data tilgjengelig');
-      }
-      
-    } catch (err: any) {
-      setError(err.message || 'En feil oppstod ved henting av data.');
-    } finally {
-      setLoading(false);
-    }
-  }, [startDate, endDate]);
+function sourceLabel(activity: Activity) {
+  if (activity.tss == null || activity.quality_status === 'missing') return 'Mangler grunnlag for TSS';
+  if (activity.quality_status === 'original') return 'Importert fra økten';
+  if (activity.calculation_method === 'heart_rate_ratio') return 'Estimert fra varighet, snittpuls og terskelpuls';
+  return 'Estimert fra varighet og intensitetsfaktor';
+}
 
-  useEffect(() => {
-    fetchTrainingStressData();
-  }, [fetchTrainingStressData]);
+function ActivityList({ activities }: { activities: Activity[] }) {
+  const [count, setCount] = useState(30);
+  return (
+    <Panel>
+      <h2>Økter i perioden ({activities.length})</h2>
+      {!activities.length && <p>Ingen registrerte økter i perioden.</p>}
+      <ul>
+        {activities.slice(-count).reverse().map((activity) => (
+          <ActivityRow key={activity.activity_id}>
+            <div>
+              <strong>{activity.activity_name || 'Økt uten navn'}</strong>
+              <p>
+                {formatChartAxisDate(activity.date, 'dayMonthYear')}
+                {activity.distance != null && ` · ${formatChartNumber(activity.distance / 1000)} km`}
+                {activity.duration != null && ` · ${formatDurationMinutes(activity.duration)}`}
+              </p>
+            </div>
+            <div>
+              <strong>{activity.tss == null ? '—' : `${metric(activity.tss)} TSS`}</strong>
+              <p>{sourceLabel(activity)}</p>
+            </div>
+          </ActivityRow>
+        ))}
+      </ul>
+      {activities.length > count && (
+        <Controls>
+          <button type="button" onClick={() => setCount((previous) => previous + 30)}>Vis flere økter</button>
+        </Controls>
+      )}
+    </Panel>
+  );
+}
 
-  const handleDateChange = (field: 'start' | 'end') => (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (field === 'start') {
-      setStartDate(event.target.value);
-    } else {
-      setEndDate(event.target.value);
-    }
-  };
-
-  const handleTimeFilterChange = (filter: '3m' | '6m' | 'ytd' | '12m' | '3y' | 'all') => {
-    setTimeFilter(filter);
-    const now = new Date();
-    let start = new Date();
-    
-    switch (filter) {
-      case '3m':
-        start.setMonth(now.getMonth() - 3);
-        break;
-      case '6m':
-        start.setMonth(now.getMonth() - 6);
-        break;
-      case 'ytd':
-        start = new Date(now.getFullYear(), 0, 1);
-        break;
-      case '12m':
-        start.setFullYear(now.getFullYear() - 1);
-        break;
-      case '3y':
-        start.setFullYear(now.getFullYear() - 3);
-        break;
-      case 'all':
-        start = new Date(2008, 0, 1); // Fra 2008
-        break;
-      default:
-        start.setMonth(now.getMonth() - 6);
-    }
-    
-    setStartDate(start.toISOString().split('T')[0]);
-    setEndDate(now.toISOString().split('T')[0]);
-  };
-
-  const getFormStatus = (form: number) => {
-    if (form >= 10) return 'God form';
-    if (form >= 0) return 'Nøytral';
-    return 'Tretthet';
-  };
-
-  const getTSSStatus = (tss: number) => {
-    // EPOC-baserte verdier: 50-400 er typisk for løping
-    if (tss >= 300) return 'Svært høy belastning';
-    if (tss >= 200) return 'Høy belastning';
-    if (tss >= 100) return 'Moderat belastning';
-    if (tss >= 50) return 'Lav belastning';
-    return 'Svært lav belastning';
-  };
-
-  const formatDuration = (seconds: number) => {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return hours > 0 ? `${hours}t ${minutes}m` : `${minutes}m`;
-  };
-
-  const formatDistance = (distance: number) => {
-    return `${(distance / 1000).toFixed(1)} km`;
-  };
+export default function TrainingStressPage() {
+  const [preset, setPreset] = useState<Preset | null>('6m');
+  const [period, setPeriod] = useState<{ start: string; end: string } | null>(null);
+  // Bruk nettleserens kalenderdag også når Next-serveren står i en annen tidssone.
+  useEffect(() => { setPeriod(localPeriod('6m')); }, []);
+  const { start, end } = period ?? { start: '', end: '' };
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const valid = Boolean(start && end && start <= end && end <= today);
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: ['analysis', 'training-stress', start, end],
+    queryFn: ({ signal }) => fetchLoad(start, end, signal),
+    enabled: valid,
+    retry: false,
+  });
 
   return (
-    <Container>
-      {loading ? (
-        <LoadingSpinner />
-      ) : data ? (
-        <>
-          <TimeFilterContainer>
-            <TimeFilterButton $active={timeFilter === '3m'} onClick={() => handleTimeFilterChange('3m')}>
-              Siste 3 mnd
-            </TimeFilterButton>
-            <TimeFilterButton $active={timeFilter === '6m'} onClick={() => handleTimeFilterChange('6m')}>
-              Siste 6 mnd
-            </TimeFilterButton>
-            <TimeFilterButton $active={timeFilter === 'ytd'} onClick={() => handleTimeFilterChange('ytd')}>
-              År til dato
-            </TimeFilterButton>
-            <TimeFilterButton $active={timeFilter === '12m'} onClick={() => handleTimeFilterChange('12m')}>
-              Siste 12 mnd
-            </TimeFilterButton>
-            <TimeFilterButton $active={timeFilter === '3y'} onClick={() => handleTimeFilterChange('3y')}>
-              Siste 3 år
-            </TimeFilterButton>
-            <TimeFilterButton $active={timeFilter === 'all'} onClick={() => handleTimeFilterChange('all')}>
-              All historikk
-            </TimeFilterButton>
-          </TimeFilterContainer>
-
-          <TopSection>
-            <DateRangeSelector>
-              <label htmlFor="start-date">Fra:</label>
-              <DateInput
-                id="start-date"
-                type="date"
-                value={startDate}
-                onChange={handleDateChange('start')}
-                max={endDate}
-              />
-              <label htmlFor="end-date">Til:</label>
-              <DateInput
-                id="end-date"
-                type="date"
-                value={endDate}
-                onChange={handleDateChange('end')}
-                max={new Date().toISOString().split('T')[0]}
-              />
-              <Button onClick={fetchTrainingStressData} disabled={loading}>
-                {loading ? 'Henter...' : 'Oppdater'}
-              </Button>
-            </DateRangeSelector>
-
-            <MetricsGrid>
-              <MetricCard $tooltip="42-dagers eksponentiell glidende gjennomsnitt" style={{ gridArea: 'card1' }}>
-                <MetricTitle>CTL (Chronic Training Load)</MetricTitle>
-                <MetricValue style={{ color: '#3498db' }}>
-                  {data.summary.current_ctl}
-                </MetricValue>
-              </MetricCard>
-
-              <MetricCard $tooltip="7-dagers eksponentiell glidende gjennomsnitt" style={{ gridArea: 'card2' }}>
-                <MetricTitle>ATL (Acute Training Load)</MetricTitle>
-                <MetricValue style={{ color: '#e67e22' }}>
-                  {data.summary.current_atl}
-                </MetricValue>
-              </MetricCard>
-
-              <MetricCard $tooltip={getFormStatus(data.summary.current_form)} style={{ gridArea: 'card3' }}>
-                <MetricTitle>Form (Fitness/Fatigue)</MetricTitle>
-                <FormIndicator $form={data.summary.current_form}>
-                  {data.summary.current_form}
-                </FormIndicator>
-              </MetricCard>
-
-              <MetricCard $tooltip="Kumulativ EPOC (brukes som TSS)" style={{ gridArea: 'card4' }}>
-                <MetricTitle>Total EPOC/TSS (Periode)</MetricTitle>
-                <MetricValue style={{ color: '#9b59b6' }}>
-                  {data.summary.total_tss_period}
-                </MetricValue>
-              </MetricCard>
-
-              <MetricCard $tooltip="Per dag i perioden" style={{ gridArea: 'card5' }}>
-                <MetricTitle>Gjennomsnittlig Daglig EPOC/TSS</MetricTitle>
-                <MetricValue style={{ color: '#f39c12' }}>
-                  {data.summary.avg_daily_tss}
-                </MetricValue>
-              </MetricCard>
-
-              <MetricCard $tooltip="Maksimal daglig belastning" style={{ gridArea: 'card6' }}>
-                <MetricTitle>Høyeste Daglig TSS</MetricTitle>
-                <MetricValue style={{ color: '#e74c3c' }}>
-                  {data.summary.max_daily_tss}
-                </MetricValue>
-              </MetricCard>
-
-              <MetricCard $tooltip="Dager med aktivitet i perioden" style={{ gridArea: 'card7' }}>
-                <MetricTitle>Aktivitetsdager</MetricTitle>
-                <MetricValue style={{ color: '#27ae60' }}>
-                  {data.summary.days_with_activity} / {data.summary.total_days}
-                </MetricValue>
-              </MetricCard>
-            </MetricsGrid>
-          </TopSection>
-
-          {error && <ErrorMessage>{error}</ErrorMessage>}
-
-          <div className="space-y-4">
-            <TrainingLoadChart data={data.daily_data} />
-            <TrainingFormChart data={data.daily_data} />
-          </div>
-
-                     <ActivityList>
-             <MetricTitle>Aktiviteter med EPOC/TSS</MetricTitle>
-             {data.activities.length > 0 ? (
-               data.activities.slice().reverse().map((activity) => (
-                <ActivityItem key={activity.activity_id}>
-                  <ActivityInfo>
-                    <ActivityName>{activity.activity_name}</ActivityName>
-                    <ActivityDetails>
-                      {new Date(activity.date).toLocaleDateString('nb-NO')} • 
-                      {formatDistance(activity.distance)} • 
-                      {formatDuration(activity.duration)}
-                    </ActivityDetails>
-                  </ActivityInfo>
-                  <div style={{ textAlign: 'right' }}>
-                    <TSSValue $tss={activity.tss}>
-                      {activity.tss}
-                    </TSSValue>
-                    <div style={{ fontSize: '0.8rem', color: '#666' }}>
-                      {getTSSStatus(activity.tss)}
-                    </div>
-                  </div>
-                </ActivityItem>
-              ))
-            ) : (
-              <EmptyMessage>
-                Ingen aktiviteter med EPOC/TSS data i valgt periode.
-              </EmptyMessage>
-            )}
-          </ActivityList>
-        </>
-      ) : (
-        <EmptyMessage>
-          Ingen EPOC/TSS data tilgjengelig for valgt periode.
-        </EmptyMessage>
+    <Page>
+      <header>
+        <h1>Treningsbelastning</h1>
+        <p>
+          TSS er poeng for hvor lenge og hvor hardt du trener. Vi bruker importert TSS når det finnes,
+          ellers et estimat når vi har nok data. EPOC og Garmins treningsbelastning har egne skalaer og inngår ikke.
+        </p>
+      </header>
+      {period && (
+        <Panel aria-label="Velg periode">
+          <Controls>
+            {(Object.keys(presets) as Preset[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={preset === key}
+                onClick={() => { setPreset(key); setPeriod(localPeriod(key)); }}
+              >
+                {presets[key]}
+              </button>
+            ))}
+          </Controls>
+          <form onSubmit={(event) => { event.preventDefault(); if (valid) refetch(); }}>
+            <Controls>
+              <label>
+                Fra
+                <input
+                  type="date"
+                  value={start}
+                  max={end || today}
+                  onChange={(event) => { setPreset(null); setPeriod({ start: event.target.value, end }); }}
+                />
+              </label>
+              <label>
+                Til
+                <input
+                  type="date"
+                  value={end}
+                  min={start}
+                  max={today}
+                  onChange={(event) => { setPreset(null); setPeriod({ start, end: event.target.value }); }}
+                />
+              </label>
+              <button type="submit" disabled={!valid || isFetching}>Oppdater</button>
+            </Controls>
+          </form>
+          {!valid && <p role="alert">Velg en gyldig periode fra og med startdato til senest i dag.</p>}
+        </Panel>
       )}
-    </Container>
+      {(!period || isFetching) && <p role="status">Henter treningsbelastning …</p>}
+      {error && <p role="alert">{error.message} Prøv å oppdatere eller velg en annen periode.</p>}
+      {valid && data && (
+        <>
+          <LoadSummary summary={data.summary} end={end} />
+          {data.summary.known_days > 0 ? (
+            <>
+              <TrainingLoadChart data={data.daily_data} />
+              <TrainingFormChart data={data.daily_data} />
+            </>
+          ) : <p>Det er ikke nok data til å vise grafer for perioden.</p>}
+          <ActivityList key={`${start}-${end}`} activities={data.activities} />
+        </>
+      )}
+    </Page>
   );
-};
-
-export default TrainingStressPage; 
+}
