@@ -456,10 +456,11 @@ def get_segment_hr_trend(
 def get_segment_hr_history(
     months: int = Query(DEFAULT_HISTORY_MONTHS),
     day: Optional[date] = Query(None),
+    temperature_adjustment: bool = Query(False),
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return segment_hr_history(db, day or date.today(), months)
+        return segment_hr_history(db, day or date.today(), months, temperature_adjustment)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

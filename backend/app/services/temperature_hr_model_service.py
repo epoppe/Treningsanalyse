@@ -463,6 +463,7 @@ def _summarize_pairs(
         "eligible_activity_count": len(rows),
         "matched_pair_count": len(pairs),
         "median_temperature_delta": None if not pairs else float(median([pair["delta_temperature"] for pair in pairs])),
+        "max_pair_temperature_delta": max_pair_delta,
         "median_hr_delta": None if not pairs else float(median([pair["delta_hr"] for pair in pairs])),
         "coefficient_bpm_per_c": coefficient,
         "coefficient_mad": coefficient_mad,
@@ -529,6 +530,7 @@ def _empty_speed(target: float) -> dict[str, Any]:
         "eligible_activity_count": 0,
         "matched_pair_count": 0,
         "median_temperature_delta": None,
+        "max_pair_temperature_delta": None,
         "median_hr_delta": None,
         "coefficient_bpm_per_c": None,
         "coefficient_mad": None,
@@ -569,11 +571,10 @@ def _choose_source(candidates: dict[str, dict[str, Any]]) -> Optional[str]:
     return ranked[0] if ranked else None
 
 
-def temperature_hr_model(db: Session, day: date, months: int = DEFAULT_MODEL_MONTHS) -> dict[str, Any]:
+def temperature_hr_model_from_loaded(loaded: dict[str, Any], day: date, months: int = DEFAULT_MODEL_MONTHS) -> dict[str, Any]:
     if months not in ALLOWED_MODEL_MONTHS:
         raise ValueError("months må være 12, 24 eller 36")
     bounds = model_bounds(day, months)
-    loaded = load_segment_observations(db, day, bounds["start"], bounds["end"])
     observations = loaded["observations"]
     speeds = []
     for target in TARGET_SPEEDS_KMH:
@@ -650,3 +651,11 @@ def temperature_hr_model(db: Session, day: date, months: int = DEFAULT_MODEL_MON
         "limitations": LIMITATIONS,
         "speeds": speeds,
     }
+
+
+def temperature_hr_model(db: Session, day: date, months: int = DEFAULT_MODEL_MONTHS) -> dict[str, Any]:
+    if months not in ALLOWED_MODEL_MONTHS:
+        raise ValueError("months må være 12, 24 eller 36")
+    bounds = model_bounds(day, months)
+    loaded = load_segment_observations(db, day, bounds["start"], bounds["end"])
+    return temperature_hr_model_from_loaded(loaded, day, months)

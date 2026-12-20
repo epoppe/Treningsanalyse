@@ -197,7 +197,12 @@ def _period_summary(target: float, early: list[dict], late: list[dict], early_mo
     }
 
 
-def segment_hr_history(db: Session, day: date, months: int = DEFAULT_HISTORY_MONTHS) -> dict[str, Any]:
+def segment_hr_history(
+    db: Session,
+    day: date,
+    months: int = DEFAULT_HISTORY_MONTHS,
+    temperature_adjustment: bool = False,
+) -> dict[str, Any]:
     if months not in ALLOWED_HISTORY_MONTHS:
         raise ValueError("months må være 3, 6, 12, 24 eller 36")
 
@@ -257,7 +262,7 @@ def segment_hr_history(db: Session, day: date, months: int = DEFAULT_HISTORY_MON
         status = "VALID"
 
     suggested = max(series, key=lambda item: (item["usable_month_count"], item["target_speed_kmh"] == 12.0))
-    return {
+    payload = {
         "reference_day": day.isoformat(),
         "months": months,
         "start_date": bounds["start"].isoformat(),
@@ -275,3 +280,12 @@ def segment_hr_history(db: Session, day: date, months: int = DEFAULT_HISTORY_MON
         "method": METHOD,
         "limitations": LIMITATIONS,
     }
+    if not temperature_adjustment:
+        return payload
+
+    from .temperature_hr_adjustment_service import ADJUSTMENT_MODEL_MONTHS, apply_temperature_adjustment
+    from .temperature_hr_model_service import model_bounds
+
+    model_window = model_bounds(day, ADJUSTMENT_MODEL_MONTHS)
+    model_loaded = load_segment_observations(db, day, model_window["start"], model_window["end"])
+    return apply_temperature_adjustment(payload, loaded["observations"], model_loaded, day)
