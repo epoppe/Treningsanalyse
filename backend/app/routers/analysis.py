@@ -499,6 +499,7 @@ def get_threshold_speed_response(
     day: Optional[date] = Query(None),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
+    use_fit_interval_fallback: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -509,6 +510,7 @@ def get_threshold_speed_response(
             months,
             target_hr_bpm,
             storage,
+            use_fit_interval_fallback,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -522,6 +524,7 @@ def get_vo2_speed_response(
     day: Optional[date] = Query(None),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
+    use_fit_interval_fallback: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -532,6 +535,7 @@ def get_vo2_speed_response(
             months,
             target_hr_bpm,
             storage,
+            use_fit_interval_fallback,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -545,6 +549,7 @@ def get_easy_volume_speed_response(
     day: Optional[date] = Query(None),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
+    use_fit_interval_fallback: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -555,6 +560,7 @@ def get_easy_volume_speed_response(
             months,
             target_hr_bpm,
             storage,
+            use_fit_interval_fallback,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

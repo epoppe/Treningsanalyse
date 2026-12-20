@@ -102,9 +102,12 @@ def classify_running_activities(
     db: Session,
     storage: Optional[DataStorage],
     activities: list[Activity],
+    use_fit_interval_fallback: bool = False,
 ) -> dict[str, dict[str, Any]]:
     classifier = SessionClassifierService(db, storage)
     history = threshold_history_rows(db)
+    if use_fit_interval_fallback:
+        _preload_fit_for_fallback(classifier, storage, activities, history)
     classified: dict[str, dict[str, Any]] = {}
     for activity in activities:
         activity_id = str(activity.activity_id)
@@ -141,6 +144,8 @@ def classify_running_activities(
                 "lap_data_available": lap_available,
                 "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
             }
+            if use_fit_interval_fallback:
+                classified[activity_id].update(_empty_source_diagnostics())
             continue
         result = classifier.classify_activity(
             activity,
@@ -148,8 +153,11 @@ def classify_running_activities(
             lt1_hr=lt1_hr,
             lt2_hr=lt2_hr,
             include_treadmill=False,
+            use_fit_interval_fallback=use_fit_interval_fallback,
         )
-        interval = classifier._interval_structure(activity, lt1_hr, lt2_hr)
+        interval = classifier._interval_structure(
+            activity, lt1_hr, lt2_hr, use_fit_interval_fallback
+        )
         intensity = interval.get("interval_intensity") or {}
         session_type = result["session_type"]
         classified[activity_id] = {
@@ -178,7 +186,67 @@ def classify_running_activities(
             "lap_data_available": lap_available,
             "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
         }
+        if use_fit_interval_fallback:
+            classified[activity_id].update(_source_diagnostics(interval))
     return classified
+
+
+def _empty_source_diagnostics() -> dict[str, Any]:
+    return {
+        "interval_structure_source": None,
+        "lap_structure_quality": None,
+        "fit_structure_quality": None,
+        "fit_fallback_attempted": False,
+        "fit_fallback_used": False,
+        "fit_fallback_reason": None,
+        "selected_work_repeats": None,
+        "selected_recovery_segments": None,
+    }
+
+
+def _source_diagnostics(interval: dict[str, Any]) -> dict[str, Any]:
+    resolution = interval.get("source_resolution") or {}
+    return {
+        "interval_structure_source": resolution.get("interval_structure_source"),
+        "lap_structure_quality": resolution.get("lap_structure_quality"),
+        "fit_structure_quality": resolution.get("fit_structure_quality"),
+        "fit_fallback_attempted": resolution.get("fit_fallback_attempted"),
+        "fit_fallback_used": resolution.get("fit_fallback_used"),
+        "fit_fallback_reason": resolution.get("fit_fallback_reason"),
+        "selected_work_repeats": resolution.get("selected_work_repeats"),
+        "selected_recovery_segments": resolution.get("selected_recovery_segments"),
+    }
+
+
+def _preload_fit_for_fallback(
+    classifier: SessionClassifierService,
+    storage: Optional[DataStorage],
+    activities: list[Activity],
+    history: list[Any],
+) -> None:
+    from .interval_structure import analyze_interval_structure
+    from .interval_structure_resolver import lap_structure_needs_fit
+
+    needed: list[str] = []
+    seen: set[str] = set()
+    for activity in activities:
+        activity_id = str(activity.activity_id)
+        if activity_id in seen:
+            continue
+        seen.add(activity_id)
+        local_day = activity_local_date(activity)
+        lt1_hr, lt2_hr = thresholds_on_local_day(history, local_day)
+        if lt1_hr is None or lt2_hr is None:
+            continue
+        laps = list(activity.laps or [])
+        lap_structure = analyze_interval_structure(laps, lt1_hr, lt2_hr)
+        if lap_structure_needs_fit(lap_structure, bool(laps)):
+            needed.append(activity_id)
+    if storage is None or not needed:
+        classifier.preload_fit_details({}, {activity_id: "unavailable" for activity_id in needed})
+        return
+    records, status = storage.get_activity_details_map(needed)
+    classifier.preload_fit_details(records, status)
 
 
 def load_period_classifications(

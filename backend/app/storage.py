@@ -299,7 +299,66 @@ class DataStorage:
             return None
         return activity_data.reset_index(drop=True)
 
+    def get_activity_details_map(
+        self,
+        activity_ids: List[Any],
+    ) -> tuple[Dict[str, Any], Dict[str, str]]:
+        """Les FIT-rader for flere aktiviteter med ett filtrert parquet-oppslag."""
+        wanted = []
+        seen = set()
+        for activity_id in activity_ids:
+            if activity_id is None:
+                continue
+            key = str(activity_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            wanted.append(key)
+        if not wanted:
+            return {}, {}
+        if not os.path.exists(self.activity_details_file):
+            return {}, {key: "unavailable" for key in wanted}
+        try:
+            import pyarrow.parquet as pq
 
+            numeric_ids = [int(key) for key in wanted]
+            table = pq.read_table(
+                self.activity_details_file,
+                filters=[("activity_id", "in", numeric_ids)],
+            )
+            frame = table.to_pandas()
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Filtrert FIT-lesing feilet for %s aktiviteter: %s",
+                len(wanted),
+                type(exc).__name__,
+            )
+            return {}, {key: "processing_error" for key in wanted}
+        except Exception as exc:
+            logger.warning(
+                "Uleselig FIT-tidsserie for %s aktiviteter: %s",
+                len(wanted),
+                type(exc).__name__,
+            )
+            return {}, {key: "processing_error" for key in wanted}
+
+        if frame.empty or "activity_id" not in frame.columns:
+            return {}, {key: "unavailable" for key in wanted}
+        if "timestamp" not in frame.columns and frame.index.name == "timestamp":
+            frame = frame.reset_index()
+        if "timestamp" in frame.columns:
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True).dt.tz_convert(None)
+
+        found: Dict[str, Any] = {}
+        status: Dict[str, str] = {}
+        grouped = {str(activity_id): group for activity_id, group in frame.groupby("activity_id")}
+        for key in wanted:
+            group = grouped.get(key)
+            if group is None or group.empty:
+                status[key] = "unavailable"
+                continue
+            found[key] = group.reset_index(drop=True)
+        return found, status
 
     def get_activity_date_coverage(self) -> tuple[Optional[datetime], Optional[datetime]]:
         """
