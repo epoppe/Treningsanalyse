@@ -16,7 +16,7 @@ import os
 import threading
 import time
 from contextlib import ExitStack, closing, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,9 @@ STATE_KEY = "activity_derived_metrics"
 DERIVED_METRICS_INCOMPLETE_FACTOR = 0.55
 DEFAULT_METRIC_TIMEOUT_SECONDS = 60.0
 DEFAULT_SNAPSHOT_TIMEOUT_SECONDS = 180.0
+MAX_METRIC_ATTEMPTS = 3
+METRIC_RETRY_DELAY = timedelta(hours=1)
+METRIC_CONFIDENCE_WINDOW = timedelta(days=7)
 
 _RESULT_FLAGS = (
     "tss_calculated",
@@ -197,23 +200,41 @@ def _snapshot_process_entry(conn) -> None:
             pass
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _timestamp(value) -> Optional[datetime]:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _ready_for_retry(record: dict, now: datetime) -> bool:
+    retry_at = _timestamp(record.get("next_retry_at"))
+    return not record.get("quarantined") and (retry_at is None or retry_at <= now)
+
+
 def merge_pending_metric_ids(db, activity_ids: list[str]) -> list[str]:
-    """Ta med aktiviteter som timet ut tidligere, selv om metadata ikke endret seg."""
-    ordered = [str(activity_id) for activity_id in activity_ids if activity_id]
+    """Ikke la en gjentatt ID i en ny import omgå ventetid eller karantene."""
+    ordered = list(dict.fromkeys(str(key) for key in activity_ids if key))
     try:
-        pending = [str(item) for item in (_read_meta(db).get("skipped_activity_ids") or [])]
+        meta = _read_meta(db)
     except Exception:
         logger.warning("Kunne ikke lese aktiviteter som venter på metrikk-retry", exc_info=True)
-        return list(dict.fromkeys(ordered))
-    merged = list(dict.fromkeys([*ordered, *pending]))
-    extra = [activity_id for activity_id in merged if activity_id not in set(ordered)]
-    if extra:
-        logger.info(
-            "Tar med %s tidligere hoppede aktiviteter i metrikk-kjøringen: %s",
-            len(extra),
-            ", ".join(extra[:12]),
-        )
-    return merged
+        return ordered
+    pending = [str(item) for item in meta.get("skipped_activity_ids") or []]
+    retries = meta.get("retry_by_activity_id") or {}
+    now = _now()
+    return [
+        key for key in dict.fromkeys([*ordered, *pending])
+        if _ready_for_retry(retries.get(key, {}), now)
+    ]
 
 
 def _invalidate_parent_cache(result: dict) -> None:
@@ -234,13 +255,27 @@ def _invalidate_parent_cache(result: dict) -> None:
         )
 
 
+def _state_meta(state) -> dict:
+    if state is None or not isinstance(state.meta, dict):
+        return {}
+    meta = dict(state.meta)
+    # Eldre tilstand hadde bare ett tidsstempel. Frys dette per feil før
+    # en annen aktivitet kan flytte tidspunktet og fornye gammel straff.
+    stamp = meta.get("updated_at") or (state.updated_at.isoformat() if state.updated_at else None)
+    retries = dict(meta.get("retry_by_activity_id") or {})
+    for key in meta.get("skipped_activity_ids") or []:
+        retries.setdefault(str(key), {"attempts": 1, "first_failed_at": stamp, "last_failed_at": stamp})
+    meta["retry_by_activity_id"] = retries
+    if meta.get("snapshot_timed_out"):
+        meta.setdefault("snapshot_failed_at", stamp)
+    return meta
+
+
 def _read_meta(db) -> dict:
     from ...database.models.sync_state import SyncState
 
     state = db.query(SyncState).filter_by(key=STATE_KEY).first()
-    if state is None or not isinstance(state.meta, dict):
-        return {}
-    return dict(state.meta)
+    return _state_meta(state)
 
 
 def update_derived_metrics_state(
@@ -250,34 +285,48 @@ def update_derived_metrics_state(
     skipped: Optional[list[str]] = None,
     timed_out: Optional[list[str]] = None,
     snapshot_timed_out: Optional[bool] = None,
+    last_error: Optional[str] = None,
 ) -> dict:
     """Hold en varig liste over aktiviteter der avledede metrikker ikke ble ferdige."""
     from ...database.models.sync_state import SyncState
 
     state = db.query(SyncState).filter_by(key=STATE_KEY).first()
+    meta = _state_meta(state)
     if state is None:
         state = SyncState(key=STATE_KEY, meta={})
         db.add(state)
-        meta: dict[str, Any] = {}
-    else:
-        meta = dict(state.meta or {})
 
-    skipped_set = {str(item) for item in (meta.get("skipped_activity_ids") or [])}
+    now = _now()
+    retries = meta.setdefault("retry_by_activity_id", {})
     timed_set = {str(item) for item in (meta.get("timed_out_activity_ids") or [])}
     for activity_id in succeeded or []:
-        skipped_set.discard(str(activity_id))
+        retries.pop(str(activity_id), None)
         timed_set.discard(str(activity_id))
-    for activity_id in skipped or []:
-        skipped_set.add(str(activity_id))
-    for activity_id in timed_out or []:
-        timed_set.add(str(activity_id))
-        skipped_set.add(str(activity_id))
+    timeouts = {str(item) for item in timed_out or []}
+    failures = {str(item) for item in skipped or []} | timeouts
+    timed_set.difference_update(failures)
+    timed_set.update(timeouts)
+    for key in failures:
+        previous = retries.get(key, {})
+        attempts = previous.get("attempts", 0) + 1
+        quarantined = attempts >= MAX_METRIC_ATTEMPTS
+        # Første retry er klar ved neste synk, deretter gis barnet en pause.
+        retry_at = now if attempts == 1 else now + METRIC_RETRY_DELAY
+        retries[key] = {
+            "attempts": attempts,
+            "first_failed_at": previous.get("first_failed_at") or now.isoformat(),
+            "last_failed_at": now.isoformat(),
+            "last_error": (last_error or ("timeout" if key in timeouts else "isolated_error"))[:256],
+            "next_retry_at": None if quarantined else retry_at.isoformat(),
+            "quarantined": quarantined,
+        }
     if snapshot_timed_out is not None:
         meta["snapshot_timed_out"] = bool(snapshot_timed_out)
+        meta["snapshot_failed_at"] = now.isoformat() if snapshot_timed_out else None
 
-    meta["skipped_activity_ids"] = sorted(skipped_set)
+    meta["skipped_activity_ids"] = sorted(retries)
     meta["timed_out_activity_ids"] = sorted(timed_set)
-    meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+    meta["updated_at"] = now.isoformat()
     state.meta = meta
     db.commit()
     return meta
@@ -296,12 +345,38 @@ def _mark_provenance(db, activity_id: str, quality_status: str) -> None:
     )
 
 
-def derived_metrics_freshness(db) -> dict:
-    """Freshness-oppføring coaching bruker for å senke confidence, ikke for å tvinge hvile."""
+def _recent_failed_ids(db, retries: dict, cutoff: datetime) -> set[str]:
+    """Bruk øktens alder; en ny retry av historikk skal ikke senke dagens råd."""
+    from ...database.models.activity import Activity
+
+    ids = list(retries)
+    starts = {}
+    for index in range(0, len(ids), 500):
+        rows = db.query(Activity.activity_id, Activity.start_time).filter(
+            Activity.activity_id.in_(ids[index:index + 500])
+        )
+        starts.update((key, _timestamp(start)) for key, start in rows)
+    recent = set()
+    for key, record in retries.items():
+        when = starts.get(key) or _timestamp(record.get("first_failed_at"))
+        if when is not None and when >= cutoff:
+            recent.add(key)
+    return recent
+
+
+def derived_metrics_freshness(db, *, activity_id: Optional[str] = None) -> dict:
+    """Tidsavgrens globale råd, men behold varsel på den konkrete økten."""
     meta = _read_meta(db)
-    skipped = [str(item) for item in (meta.get("skipped_activity_ids") or [])]
-    timed_out = [str(item) for item in (meta.get("timed_out_activity_ids") or [])]
-    snapshot_timed_out = bool(meta.get("snapshot_timed_out"))
+    cutoff = _now() - METRIC_CONFIDENCE_WINDOW
+    retries = meta.get("retry_by_activity_id", {})
+    if activity_id is None:
+        relevant = _recent_failed_ids(db, retries, cutoff)
+    else:
+        relevant = {str(activity_id)} & retries.keys()
+    skipped = sorted(relevant)
+    timed_out = [str(item) for item in meta.get("timed_out_activity_ids") or [] if str(item) in relevant]
+    snapshot_at = _timestamp(meta.get("snapshot_failed_at"))
+    snapshot_timed_out = bool(meta.get("snapshot_timed_out") and snapshot_at and snapshot_at >= cutoff)
     incomplete = bool(skipped or snapshot_timed_out)
     note = None
     if incomplete:
@@ -325,20 +400,14 @@ def derived_metrics_freshness(db) -> dict:
 
 def confidence_payload(db, *, activity_id: Optional[str] = None) -> dict:
     """Confidence for sammendrag (globalt) eller én økt (aktivitet + snapshot)."""
-    fresh = derived_metrics_freshness(db)
-    if activity_id is None:
-        incomplete = fresh["status"] == "incomplete"
-        skipped_ids = list(fresh["skipped_activity_ids"])
-    else:
-        skipped_ids = [str(activity_id)] if str(activity_id) in set(fresh["skipped_activity_ids"]) else []
-        incomplete = bool(skipped_ids or fresh["snapshot_timed_out"])
-    factor = DERIVED_METRICS_INCOMPLETE_FACTOR if incomplete else 1.0
+    fresh = derived_metrics_freshness(db, activity_id=activity_id)
+    incomplete = fresh["status"] == "incomplete"
     return {
         "metrics_confidence": "reduced" if incomplete else "normal",
-        "confidence_factor": factor,
+        "confidence_factor": fresh["confidence_factor"],
         "data_basis": "base_activity_fields",
-        "metrics_note": fresh["note"] if incomplete else None,
-        "skipped_activity_ids": skipped_ids if activity_id is not None else list(fresh["skipped_activity_ids"]),
+        "metrics_note": fresh["note"],
+        "skipped_activity_ids": fresh["skipped_activity_ids"],
     }
 
 
@@ -502,6 +571,7 @@ class IsolatedMetricCalculator:
                     self.db,
                     skipped=[activity_id],
                     timed_out=[activity_id] if result.get("timed_out") else [],
+                    last_error=str(result["errors"][0]) if result.get("errors") else None,
                 )
             else:
                 _mark_provenance(self.db, activity_id, "ok")
@@ -657,3 +727,20 @@ async def run_metric_batch_async(db, activity_ids: list[str], *, calculator=None
         results = [await calc.calculate_async(str(key)) for key in activity_ids]
         snapshot = await calc.recalculate_snapshots_async() if results else None
         return _batch_result(results, snapshot)
+
+
+async def retry_pending_metrics(db, activity_ids=None, *, calculator=None) -> dict:
+    """Manuell retry av ventende ID-er, også under ventetid eller i karantene.
+
+    None forsøker alle, inkludert en eventuell enkeltstående snapshot-feil.
+    En eksplisitt liste velger bare ventende ID-er, og [] gjør ingenting.
+    """
+    meta = _read_meta(db)
+    pending = [str(key) for key in meta.get("skipped_activity_ids") or []]
+    if activity_ids is not None:
+        selected = {str(key) for key in activity_ids}
+        pending = [key for key in pending if key in selected]
+    if not pending and activity_ids is None and meta.get("snapshot_timed_out"):
+        with _calculator_context(db, calculator) as calc:
+            return _batch_result([], await calc.recalculate_snapshots_async())
+    return await run_metric_batch_async(db, pending, calculator=calculator)
