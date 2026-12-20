@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from alembic import command
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app.database.migrations import (
+    get_alembic_config,
     get_head_revision,
     get_schema_version,
     run_migrations,
@@ -24,6 +26,32 @@ from tests.sqlite_test_utils import (
 
 
 class AlembicMigrationTests(unittest.TestCase):
+    def test_upgrade_quarantines_ambiguous_scores_without_touching_epoc(self):
+        for stamped in (True, False):
+            with self.subTest(stamped=stamped), make_memory_engine().begin() as conn:
+                engine = conn.engine
+                cfg = get_alembic_config()
+                cfg.attributes["connection"] = conn
+                command.upgrade(cfg, "a71c2e8f0b03")
+                conn.execute(text(
+                    "INSERT INTO activities(activity_id, training_stress_score, epoc) "
+                    "VALUES ('1', 190, 190), ('2', 0, 80), ('3', 42, NULL)"
+                ))
+                if not stamped:
+                    conn.execute(text("DELETE FROM alembic_version"))
+                conn.commit()
+                for _ in range(2):
+                    run_migrations(engine, "sqlite:///:memory:")
+                with engine.connect() as check:
+                    self.assertIn("daily_training_load", inspect(check).get_table_names())
+                    rows = check.execute(text(
+                        "SELECT legacy_training_stress_score, epoc, original_tss, "
+                        "training_stress_score FROM activities ORDER BY activity_id"
+                    )).all()
+                    self.assertEqual(rows, [
+                        (190, 190, None, None), (0, 80, None, None), (42, None, None, None),
+                    ])
+
     def test_fresh_database_upgrade_head(self):
         """Ny database kan opprettes med alembic upgrade head."""
         with tempfile.TemporaryDirectory() as tmp:

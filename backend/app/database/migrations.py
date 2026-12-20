@@ -88,14 +88,18 @@ def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
         logger.warning("Ingen Alembic head-revisjon funnet — hopper over stamp.")
         return False
 
+    # Databaser laget med create_all før versjonert belastning må også få
+    # feltene. Å stemple dem direkte til head ville hoppet over migreringen.
+    columns = {c["name"] for c in inspect(connection).get_columns("activities")}
+    target = head if "tss_algorithm_version" in columns else "a71c2e8f0b03"
     logger.info(
         "Eksisterende database uten alembic_version funnet. "
-        "Stempler schema til head (%s) uten å endre data.",
-        head,
+        "Stempler schema til %s før oppgradering.",
+        target,
     )
     # Stamp via samme connection
     cfg.attributes["connection"] = connection
-    command.stamp(cfg, "head")
+    command.stamp(cfg, target)
     return True
 
 

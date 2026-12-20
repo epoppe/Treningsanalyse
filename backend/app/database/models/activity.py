@@ -91,8 +91,15 @@ class Activity(Base):
     max_power = Column(Float, nullable=True)  # watt
     normalized_power = Column(Float, nullable=True)  # watt
     
-    # Treningsbelastning
+    # Uklassifiserte historiske tall er ikke det samme som original TSS fra kilden.
+    legacy_training_stress_score = Column(Float, nullable=True)
+    original_tss = Column(Float, nullable=True)
     training_stress_score = Column(Float, nullable=True)
+    tss_algorithm_version = Column(String(64), nullable=True)
+    tss_method = Column(String(64), nullable=True)
+    tss_quality_status = Column(String(32), nullable=True)
+    tss_source_hash = Column(String(64), nullable=True)
+    tss_calculated_at = Column(DateTime(timezone=True), nullable=True)
     intensity_factor = Column(Float, nullable=True)
     total_training_effect = Column(Float, nullable=True)  # Aerobic Training Effect (1.0-5.0)
     total_anaerobic_training_effect = Column(Float, nullable=True)  # Anaerobic Training Effect (1.0-5.0)
