@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.database.models import Base
@@ -189,6 +189,31 @@ class SessionClassifierServiceTests(unittest.TestCase):
         full.assert_not_called()
         self.assertEqual(calls["details"], len(activities))
         self.assertEqual(again["session_type"], self.service.classify_activity(activities[0])["session_type"])
+
+    def test_interval_structure_is_reused_without_another_lap_query(self):
+        laps = [
+            (1, 175, 180),
+            (2, 130, 120),
+            (3, 176, 180),
+            (4, 128, 120),
+            (5, 177, 180),
+            (6, 125, 120),
+        ]
+        self._run("1007", hr=155, te=4.2, laps=laps)
+        activity = self.db.query(Activity).filter(Activity.activity_id == "1007").one()
+        statements = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(self.db.get_bind(), "before_cursor_execute", capture)
+        self.service.classify_activity(activity, lt1_hr=self.lt1, lt2_hr=self.lt2)
+        first = sum(1 for statement in statements if "activity_laps" in statement.lower())
+        self.service._interval_structure(activity, self.lt1, self.lt2)
+        second = sum(1 for statement in statements if "activity_laps" in statement.lower())
+        event.remove(self.db.get_bind(), "before_cursor_execute", capture)
+        self.assertEqual(first, 1)
+        self.assertEqual(second, first)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Rolig volum er registrert varighet av aktiviteter klassifisert som `recovery_run
 
 `easy_session_minutes` er summen av `recovery_run_minutes`, `easy_aerobic_minutes` og `long_aerobic_minutes`. Langturer telles én gang i samlet rolig volum og rapporteres også separat. `easy_session_minutes_per_week` er dette volumet delt på 4.
 
-Dette er samlet varighet av klassifiserte rolige aktiviteter. Det er ikke målt tid under LT1 og ikke tid i pulssone 1 eller 2. Klassifiseringsalgoritmen er ikke endret.
+Dette er samlet varighet av klassifiserte rolige aktiviteter. Det er ikke målt tid under LT1 og ikke tid i pulssone 1 eller 2. Denne analysen endrer ikke TSS eller prestasjonsmålet. Intervallidentifikasjonen i klassifisereren er beskrevet i `docs/INTERVAL_STRUCTURE.md` og kan endre hvilken `session_type` en økt får.
 
 LT1 og LT2 velges etter lokal observasjonsdato. Fremtidige terskler brukes ikke.
 

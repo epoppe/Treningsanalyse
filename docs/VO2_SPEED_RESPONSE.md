@@ -20,23 +20,23 @@ LT1 og LT2 velges etter lokal observasjonsdato, på samme måte som i terskelana
 
 ## Hva klassifisereren faktisk gjør
 
-`SessionClassifierService` legger til kandidaten `vo2_intervals` når `_interval_structure` finner minst tre arbeidsdrag. Et arbeidsdrag er en runde med puls og varighet på minst 60 sekunder, der pulsen er minst 97 prosent av LT2, eller ligger over LT1 og høyst 102 prosent av LT2. Runder uten puls eller kortere enn 60 sekunder telles ikke. Analysen endrer ikke denne algoritmen.
+`SessionClassifierService` legger til kandidaten `vo2_intervals` bare når intervallstrukturen har kvalitet `STRONG` eller `MODERATE`, minst tre arbeidsdrag skilt av restitusjon og minst to mellomliggende restitusjonsperioder. Reglene står i `docs/INTERVAL_STRUCTURE.md`. En arbeidskandidat er fortsatt en runde med puls og varighet på minst 60 sekunder, der pulsen er minst 97 prosent av LT2, eller ligger over LT1 og høyst 102 prosent av LT2. Sammenhengende harde runder telles som ett arbeidsdrag. Analysen endrer ikke skillet mellom terskelintervaller og VO2-intervaller.
 
-Per aktivitet returneres `classification_confidence`, `classification_evidence`, `detected_work_repeats`, `lap_data_available` og `historical_thresholds_available` når grunnlaget finnes. Manglende verdier konstrueres ikke.
+Per aktivitet returneres `classification_confidence`, `classification_evidence`, `detected_work_repeats`, `candidate_work_laps`, `detected_recovery_segments`, `interval_structure_quality`, `interval_structure_flags`, `lap_data_available` og `historical_thresholds_available` når grunnlaget finnes. Manglende verdier konstrueres ikke.
 
 ## Kjente forvekslinger
 
-Karakterisering mot eksisterende klassifiserer, uten å endre den:
+Karakterisering etter intervallstrukturen:
 
-- Automatiske kilometerrunder med rolig puls under LT1 ga ingen arbeidsdrag.
-- Sammenhengende løping med puls i terskelsonen og automatiske kilometerrunder ga mange arbeidsdrag. Slutttypen ble `mixed`, ikke `vo2_intervals`, fordi terskelkandidaten også var sterk.
-- Terskelintervaller med arbeidsdrag mellom LT1 og LT2 ble klassifisert som `vo2_intervals`. Slike økter kan derfor telles som VO2-økter.
-- Sammenhengende tempoløping uten intervallrunder ble `tempo`.
-- Navn som matcher konkurransemønsteret, for eksempel `10k race`, ble `race` selv om rundene lignet intervaller.
-- Navnet `Oslo Maraton` matcher ikke mønsteret, fordi mønsteret leter etter `marathon`. Med intervallignende runder ble den karakteriserte økten `mixed`, ikke `vo2_intervals`.
-- Progressiv økning av puls over kilometerrunder ga arbeidsdrag, men slutttypen ble `mixed`.
+- Automatiske kilometerrunder med rolig puls under LT1 gir ingen arbeidsdrag.
+- Sammenhengende løping med puls i terskelsonen og automatiske kilometerrunder gir arbeidskandidater, men ett arbeidsdrag og ingen restitusjon. Slutttypen blir ikke `vo2_intervals` av intervallregelen.
+- Terskelintervaller med pauser og arbeidsdrag mellom LT1 og LT2 kan fortsatt klassifiseres som `vo2_intervals`. Slike økter kan derfor telles som VO2-økter.
+- Sammenhengende tempoløping uten intervallrunder blir `tempo`.
+- Navn som matcher konkurransemønsteret, for eksempel `10k race`, blir `race` selv om rundene lignet intervaller.
+- Navnet `Oslo Maraton` matcher ikke mønsteret, fordi mønsteret leter etter `marathon`. Med intervallignende runder og pauser ble den karakteriserte økten `mixed`, ikke `vo2_intervals`.
+- Progressiv økning av puls over kilometerrunder gir arbeidskandidater slått sammen uten restitusjon, og slutttypen blir ikke `vo2_intervals` av intervallregelen.
 
-Klassifisereren skiller ikke automatiske kilometerrunder fra planlagte intervaller. Rundenes distanse brukes ikke. Det er en begrensning i datagrunnlaget. En økt som ender som `mixed` eller `race` telles ikke, men arbeidsdrag alene er ikke bevis på VO2-trening.
+Like kilometerrunder alene avviser ikke intervalltrening. Dersom arbeid og pause ligger inne i samme automatiske runde, kan strukturen ikke leses ut. En økt som ender som `mixed` eller `race` telles ikke. Intervallstruktur er ikke bevis på tid ved VO2max.
 
 ## Kvalitet og sammenheng
 

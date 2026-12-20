@@ -51,10 +51,11 @@ METHOD = (
 LIMITATIONS = (
     "Analysen er eksplorativ og beskriver historisk samvariasjon, ikke en dokumentert effekt av VO2-trening. "
     "Klassifiseringen vo2_intervals er ikke dokumentert tid ved VO2max og ikke fysiologisk bekreftet VO2max-trening. "
-    "Eksisterende intervallheuristikk teller runder på minst 60 sekunder med puls over LT1 eller nær LT2. "
-    "Automatiske kilometerrunder, terskelintervaller og progressive løp kan derfor gi gjentatte arbeidsdrag "
-    "uten at økten er en VO2-intervalløkt. Når sluttklassifiseringen ikke er vo2_intervals, telles økten ikke. "
-    "Terskelintervaller kan likevel ende som vo2_intervals når ingen sterkere kandidat vinner. "
+    "Intervallstrukturen krever dokumentert veksling mellom arbeidsdrag og restitusjon. "
+    "Sammenhengende kilometerrunder uten pause telles ikke som gjentatte arbeidsdrag. "
+    "Når arbeid og pause ligger inne i samme runde, kan strukturen ikke leses ut. "
+    "Når sluttklassifiseringen ikke er vo2_intervals, telles økten ikke. "
+    "Terskelintervaller med pauser kan likevel ende som vo2_intervals når ingen sterkere kandidat vinner. "
     "HIGH_LOAD_CONFOUNDING_RISK og HIGH_THRESHOLD_CONFOUNDING_RISK er operative heuristikker "
     "ved absolutt Spearman-korrelasjon på minst 0,7. De isolerer ikke en selvstendig treningseffekt. "
     "Manglende klassifisering og manglende historiske terskler er ikke dokumentert fravær av VO2-økter. "
@@ -70,6 +71,10 @@ def _diagnostic(row: dict[str, Any]) -> dict[str, Any]:
         "classification_confidence": row["classification_confidence"],
         "classification_evidence": row["classification_evidence"],
         "detected_work_repeats": row["detected_work_repeats"],
+        "candidate_work_laps": row["candidate_work_laps"],
+        "detected_recovery_segments": row["detected_recovery_segments"],
+        "interval_structure_quality": row["interval_structure_quality"],
+        "interval_structure_flags": row["interval_structure_flags"],
         "lap_data_available": row["lap_data_available"],
         "historical_thresholds_available": row["historical_thresholds_available"],
     }

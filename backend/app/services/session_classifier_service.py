@@ -15,6 +15,13 @@ from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
 from .coaching_request_cache import cached_get, cached_set, get_cache
+from .interval_structure import (
+    INTERVAL_MIN_WORK_REPEATS,
+    INTERVAL_STRUCTURE_VERSION,
+    INTERVAL_WORK_MIN_SECONDS,
+    analyze_interval_structure,
+    contributes_interval_candidate,
+)
 
 SESSION_TYPES = (
     "recovery_run",
@@ -32,8 +39,6 @@ SESSION_TYPES = (
 
 LONG_AEROBIC_MIN_DURATION_S = 75 * 60
 RECOVERY_HR_LT1_RATIO = 0.88
-INTERVAL_MIN_WORK_REPEATS = 3
-INTERVAL_WORK_MIN_SECONDS = 60
 RACE_NAME_PATTERN = re.compile(
     r"\b(race|marathon|half\s*marathon|hm\b|5k|10k|konkurranse|løp\b|parkrun)\b",
     re.IGNORECASE,
@@ -81,6 +86,7 @@ class SessionClassifierService:
         self._coaching = coaching or CoachingAnalysisService(db, storage)
         self._threshold_cache: Dict[Tuple[date, bool], Tuple[Optional[float], Optional[float]]] = {}
         self._classification_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+        self._interval_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 
     def classify_activity(
         self,
@@ -142,6 +148,7 @@ class SessionClassifierService:
             None if lt1_hr is None else float(lt1_hr),
             None if lt2_hr is None else float(lt2_hr),
             bool(include_treadmill),
+            INTERVAL_STRUCTURE_VERSION,
         )
 
     @staticmethod
@@ -193,7 +200,7 @@ class SessionClassifierService:
                     self._race_evidence(activity, profile, aerobic_te),
                 )
             )
-        if interval_evidence.get("work_repeats", 0) >= INTERVAL_MIN_WORK_REPEATS:
+        if contributes_interval_candidate(interval_evidence):
             candidates.append(
                 _ClassificationScore(
                     "vo2_intervals",
@@ -388,6 +395,16 @@ class SessionClassifierService:
         lt1_hr: Optional[float],
         lt2_hr: Optional[float],
     ) -> Dict[str, Any]:
+        cache_key = (
+            str(activity.activity_id) if activity.activity_id is not None else id(activity),
+            None if lt1_hr is None else float(lt1_hr),
+            None if lt2_hr is None else float(lt2_hr),
+            INTERVAL_STRUCTURE_VERSION,
+        )
+        cached = self._interval_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         laps_loaded = "laps" not in attributes.instance_state(activity).unloaded
         laps: List[ActivityLap] = list(activity.laps or []) if laps_loaded else []
         if not laps_loaded and activity.activity_id:
@@ -397,22 +414,6 @@ class SessionClassifierService:
                 .order_by(ActivityLap.lap_number)
                 .all()
             )
-
-        if len(laps) < INTERVAL_MIN_WORK_REPEATS + 1:
-            return {"work_repeats": 0, "evidence": []}
-
-        work_repeats = 0
-        for lap in laps:
-            hr = lap.average_heart_rate
-            duration = float(lap.duration or 0)
-            if not hr or duration < INTERVAL_WORK_MIN_SECONDS:
-                continue
-            if lt2_hr and float(hr) >= float(lt2_hr) * 0.97:
-                work_repeats += 1
-            elif lt1_hr and lt2_hr and float(lt1_hr) < float(hr) <= float(lt2_hr) * 1.02:
-                work_repeats += 1
-
-        evidence: List[str] = []
-        if work_repeats >= INTERVAL_MIN_WORK_REPEATS:
-            evidence.append(f"{work_repeats} repeated work intervals")
-        return {"work_repeats": work_repeats, "evidence": evidence}
+        result = analyze_interval_structure(laps, lt1_hr, lt2_hr)
+        self._interval_cache[cache_key] = result
+        return result
