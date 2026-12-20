@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -19,13 +20,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
-from sqlalchemy import create_engine
-from sqlalchemy.orm import joinedload, sessionmaker
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import contains_eager, load_only, sessionmaker
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from app.database.models.activity import Activity  # noqa: E402
+from app.database.models.activity import Activity, ActivityType  # noqa: E402
 from app.layers.normalized import load_fit_series  # noqa: E402
 from app.services.steady_running_segment_service import (  # noqa: E402
     ALGORITHM_VERSION,
@@ -53,6 +54,15 @@ REQUIRED_PARQUET_COLUMNS = (
     "distance",
     "altitude",
 )
+FIT_SERIES_COLUMNS = (
+    "timestamp",
+    "speed",
+    "heart_rate",
+    "distance",
+    "altitude",
+    "cadence",
+    "temperature",
+)
 ACTIVITY_STATUSES = (
     "SUCCESS",
     "NO_FIT_DATA",
@@ -78,6 +88,9 @@ class ReadOnlyFitStorage:
         self.activity_details_file = Path(data_dir) / "activity_details.parquet"
         self.source_status = "SUCCESS"
         self.source_error: Optional[str] = None
+        self.parquet_read_count = 0
+        self._dataset = None
+        self._schema_names: set[str] = set()
         self._open_source()
 
     def _open_source(self) -> None:
@@ -87,17 +100,19 @@ class ReadOnlyFitStorage:
             self.source_error = f"Fant ikke Parquet-filen {path}"
             return
         try:
-            import pyarrow.parquet as pq
+            import pyarrow.dataset as ds
 
-            schema = pq.read_schema(path)
-            columns = set(schema.names)
-            missing = [name for name in REQUIRED_PARQUET_COLUMNS if name not in columns]
+            self._dataset = ds.dataset(path, format="parquet")
+            self._schema_names = set(self._dataset.schema.names)
+            missing = [name for name in REQUIRED_PARQUET_COLUMNS if name not in self._schema_names]
             if missing:
                 self.source_status = "INVALID_SCHEMA"
                 self.source_error = "Parquet mangler obligatoriske kolonner: " + ", ".join(missing)
+                self._dataset = None
         except Exception as exc:
             self.source_status = "PARQUET_READ_ERROR"
             self.source_error = f"Kunne ikke lese Parquet-filen: {exc}"
+            self._dataset = None
 
     def get_activity_details(self, activity_id: int) -> Optional[pd.DataFrame]:
         frame, status, _message = self.read_activity_details(activity_id)
@@ -108,16 +123,20 @@ class ReadOnlyFitStorage:
     def read_activity_details(self, activity_id: Any) -> Tuple[Optional[pd.DataFrame], str, Optional[str]]:
         if self.source_status != "SUCCESS":
             return None, self.source_status, self.source_error
+        if self._dataset is None:
+            return None, "PARQUET_READ_ERROR", "Parquet-datasettet er ikke åpent"
         try:
             numeric_id = int(activity_id)
         except (TypeError, ValueError):
             return None, "INVALID_ACTIVITY_ID", "activity_id er ikke numerisk"
         try:
-            import pyarrow.parquet as pq
+            import pyarrow.dataset as ds
 
-            table = pq.read_table(
-                self.activity_details_file,
-                filters=[("activity_id", "==", numeric_id)],
+            columns = [name for name in FIT_SERIES_COLUMNS if name in self._schema_names]
+            self.parquet_read_count += 1
+            table = self._dataset.to_table(
+                columns=columns,
+                filter=ds.field("activity_id") == numeric_id,
             )
         except Exception as exc:
             return None, "PARQUET_READ_ERROR", f"Kunne ikke lese aktivitet {numeric_id}: {exc}"
@@ -163,6 +182,21 @@ def _median(values: List[float]) -> Optional[float]:
     if len(ordered) % 2:
         return float(ordered[middle])
     return float((ordered[middle - 1] + ordered[middle]) / 2.0)
+
+
+def _percentile(values: List[float], percentile: float) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    rank = (len(ordered) - 1) * percentile
+    low = math.floor(rank)
+    high = math.ceil(rank)
+    if low == high:
+        return float(ordered[low])
+    weight = rank - low
+    return float(ordered[low] * (1.0 - weight) + ordered[high] * weight)
 
 
 def _share(numerator: float, denominator: float) -> Optional[float]:
@@ -351,13 +385,29 @@ def build_report(
     analyzable_seconds = 0.0
     source_status = storage.source_status
     source_error = storage.source_error
+    database_query_seconds = 0.0
+    parquet_read_seconds = 0.0
+    segment_analysis_seconds = 0.0
+    database_query_count = 0
+    activity_seconds: List[float] = []
 
     session = None
     engine = None
+    query_started = time.perf_counter()
     try:
         session, engine = _readonly_session(database_path)
-        query = session.query(Activity).options(joinedload(Activity.activity_type))
+
+        def _count_query(conn, cursor, statement, parameters, context, executemany):
+            nonlocal database_query_count
+            database_query_count += 1
+
+        event.listen(engine, "before_cursor_execute", _count_query)
+        query = session.query(Activity)
         query = apply_running_activity_filter(query, include_treadmill=False)
+        query = query.options(
+            load_only(Activity.activity_id, Activity.start_time, Activity.activity_type_id),
+            contains_eager(Activity.activity_type).load_only(ActivityType.id, ActivityType.type_key),
+        )
         if activity_id:
             query = query.filter(Activity.activity_id == str(activity_id))
         else:
@@ -375,6 +425,7 @@ def build_report(
             engine.dispose()
         session = None
         engine = None
+    database_query_seconds = time.perf_counter() - query_started
 
     try:
         for activity in rows:
@@ -390,7 +441,9 @@ def build_report(
                 "error": None,
             }
             try:
+                read_started = time.perf_counter()
                 frame, status, message = storage.read_activity_details(activity.activity_id)
+                parquet_read_seconds += time.perf_counter() - read_started
                 if status != "SUCCESS" or frame is None:
                     row["status"] = status
                     row["error"] = message
@@ -399,22 +452,29 @@ def build_report(
                         missing_fit += 1
                     else:
                         failed += 1
-                    row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
+                    elapsed = time.perf_counter() - activity_started
+                    row["elapsed_seconds"] = round(elapsed, 4)
+                    activity_seconds.append(elapsed)
                     activities_out.append(row)
                     continue
 
+                analysis_started = time.perf_counter()
                 loaded = load_fit_series(
                     int(activity.activity_id),
                     storage,
                     activity=None,
                     allow_raw_materialize=False,
+                    fit_series=frame,
                 )
                 if loaded is None or loaded.empty:
+                    segment_analysis_seconds += time.perf_counter() - analysis_started
                     row["status"] = "INVALID_TIMESERIES"
                     row["error"] = "FIT-serien kunne ikke lastes som tidsserie"
                     error_counts["INVALID_TIMESERIES"] += 1
                     failed += 1
-                    row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
+                    elapsed = time.perf_counter() - activity_started
+                    row["elapsed_seconds"] = round(elapsed, 4)
+                    activity_seconds.append(elapsed)
                     activities_out.append(row)
                     continue
 
@@ -424,6 +484,7 @@ def build_report(
                     loaded,
                     activity_type_key=type_key or "running",
                 )
+                segment_analysis_seconds += time.perf_counter() - analysis_started
                 diagnostics = result["diagnostics"]
                 segments = result["segments"]
                 unknown = result["grade_unknown_segments"]
@@ -484,7 +545,9 @@ def build_report(
                 error_counts["ANALYSIS_ERROR"] = error_counts.get("ANALYSIS_ERROR", 0) + 1
                 row["status"] = "ANALYSIS_ERROR"
                 row["error"] = str(exc)
-            row["elapsed_seconds"] = round(time.perf_counter() - activity_started, 4)
+            elapsed = time.perf_counter() - activity_started
+            row["elapsed_seconds"] = round(elapsed, 4)
+            activity_seconds.append(elapsed)
             activities_out.append(row)
     finally:
         if session is not None:
@@ -492,6 +555,7 @@ def build_report(
         if engine is not None:
             engine.dispose()
 
+    aggregation_started = time.perf_counter()
     bucket_report = {
         name: {
             "segments": payload["segments"],
@@ -542,13 +606,31 @@ def build_report(
         },
         "speed_buckets_kmh": bucket_report,
         "quality_notes": quality,
-        "elapsed_seconds": round(time.perf_counter() - started, 4),
+        "elapsed_seconds": 0.0,
         "activities": activities_out,
         "time_tolerance_seconds": TIME_TOLERANCE_SECONDS,
     }
     report["consistency_errors"] = check_report_consistency(report)
     if report["consistency_errors"] and report["validation_status"] == "SUCCESS":
         report["validation_status"] = "PARTIAL_SUCCESS"
+    report_aggregation_seconds = time.perf_counter() - aggregation_started
+    total_elapsed_seconds = time.perf_counter() - started
+    activities_per_second = (
+        None if total_elapsed_seconds <= 0 else round(examined / total_elapsed_seconds, 4)
+    )
+    report["elapsed_seconds"] = round(total_elapsed_seconds, 4)
+    report["performance"] = {
+        "database_query_seconds": round(database_query_seconds, 4),
+        "parquet_read_seconds": round(parquet_read_seconds, 4),
+        "segment_analysis_seconds": round(segment_analysis_seconds, 4),
+        "report_aggregation_seconds": round(report_aggregation_seconds, 4),
+        "total_elapsed_seconds": round(total_elapsed_seconds, 4),
+        "parquet_read_count": storage.parquet_read_count,
+        "database_query_count": database_query_count,
+        "activities_per_second": activities_per_second,
+        "median_activity_seconds": None if not activity_seconds else round(_median(activity_seconds), 4),
+        "p95_activity_seconds": None if not activity_seconds else round(_percentile(activity_seconds, 0.95), 4),
+    }
     return report
 
 
@@ -579,6 +661,18 @@ def _print_report(report: Dict[str, Any]) -> None:
         for item in report["consistency_errors"]:
             print(f"  {item}")
     print(f"Beregningstid (s): {report['elapsed_seconds']}")
+    performance = report.get("performance") or {}
+    print("Ytelse:")
+    print(f"  database_query_seconds: {performance.get('database_query_seconds')}")
+    print(f"  parquet_read_seconds: {performance.get('parquet_read_seconds')}")
+    print(f"  segment_analysis_seconds: {performance.get('segment_analysis_seconds')}")
+    print(f"  report_aggregation_seconds: {performance.get('report_aggregation_seconds')}")
+    print(f"  total_elapsed_seconds: {performance.get('total_elapsed_seconds')}")
+    print(f"  parquet_read_count: {performance.get('parquet_read_count')}")
+    print(f"  database_query_count: {performance.get('database_query_count')}")
+    print(f"  activities_per_second: {performance.get('activities_per_second')}")
+    print(f"  median_activity_seconds: {performance.get('median_activity_seconds')}")
+    print(f"  p95_activity_seconds: {performance.get('p95_activity_seconds')}")
     print("Hastighetsintervaller:")
     for name, payload in report["speed_buckets_kmh"].items():
         print(
