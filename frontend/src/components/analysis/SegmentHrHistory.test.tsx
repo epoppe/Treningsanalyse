@@ -305,6 +305,61 @@ it("viser temperaturjustert kurve bare når modellen er kvalifisert", () => {
   );
   expect(dashed.length).toBeGreaterThan(0);
   expect(dashed[0].getAttribute("d")?.match(/M/g)?.length).toBeGreaterThan(1);
+  expect(container.querySelectorAll("circle.recharts-line-dot, circle").length).toBeGreaterThan(2);
+});
+
+it("viser markør når bare én måned har temperaturjustert puls", () => {
+  const data = payload({
+    temperature_adjustment: {
+      enabled: true,
+      retrospective: true,
+      reference_temperature_c: 10,
+      max_abs_adjustment_bpm: 8,
+      model_version: "temperature-hr-v2",
+      model_months: 24,
+      start_date: "2024-06-20",
+      end_date: "2026-06-19",
+      method: "Justering per aktivitet.",
+      limitations: "Justert puls er en modellberegning.",
+    },
+  });
+  data.series = data.series.map((item) =>
+    item.target_speed_kmh === 12
+      ? {
+          ...item,
+          temperature_adjustment: {
+            qualified: true,
+            status: "ADJUSTED",
+            message: "Temperaturjustert til 10 °C basert på din individuelle temperaturmodell.",
+            model_pair_count: 18,
+            quality: "MODERATE",
+            temperature_source: "EXTERNAL_WEATHER",
+          },
+          points: item.points.map((entry, index) => ({
+            ...entry,
+            quality: index === 2 ? "GOOD" : entry.quality,
+            observed_median_hr: entry.median_hr,
+            matched_observed_median_hr: index === 2 ? entry.median_hr : null,
+            adjusted_median_hr: index === 2 ? 144 : null,
+            reference_temperature_c: 10,
+            model_coefficient_bpm_per_c: 0.4,
+            model_quality: "MODERATE",
+            adjustment_status: index === 2 ? "ADJUSTED" : "INSUFFICIENT_MONTH_COVERAGE",
+          })),
+        }
+      : item,
+  );
+  adjustedQuery.data = data;
+  const { container } = render(<SegmentHrHistory />);
+  fireEvent.click(screen.getByLabelText("Vis temperaturjustert puls"));
+  const dashed = Array.from(container.querySelectorAll("path.recharts-line-curve")).find((path) =>
+    (path.getAttribute("stroke-dasharray") || "").includes("6"),
+  );
+  expect(dashed?.getAttribute("d")).toMatch(/M/);
+  const adjustedDots = Array.from(container.querySelectorAll("circle")).filter(
+    (circle) => circle.getAttribute("stroke") === dashed?.getAttribute("stroke") && circle.getAttribute("fill") === "#fff",
+  );
+  expect(adjustedDots.length).toBe(1);
 });
 
 it("viser justert puls som modellberegning i tooltip", () => {

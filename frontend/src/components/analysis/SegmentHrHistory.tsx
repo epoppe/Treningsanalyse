@@ -105,6 +105,27 @@ function formatSigned(value: number) {
   return "0";
 }
 
+function seriesDot(valueKey: string, color: string, radius = 3) {
+  function SeriesDot(props: { cx?: number; cy?: number; index?: number; payload?: Record<string, unknown> }) {
+    if (props.payload?.[valueKey] == null || props.cx == null || props.cy == null) {
+      return <g key={`empty-${valueKey}-${props.index}`} />;
+    }
+    return (
+      <circle
+        key={`dot-${valueKey}-${props.index}`}
+        cx={props.cx}
+        cy={props.cy}
+        r={radius}
+        fill="#fff"
+        stroke={color}
+        strokeWidth={1.5}
+      />
+    );
+  }
+  SeriesDot.displayName = "SeriesDot";
+  return SeriesDot;
+}
+
 export function SegmentHrHistoryTooltip({
   active,
   label,
@@ -422,7 +443,7 @@ export default function SegmentHrHistory() {
                   strokeWidth={1.75}
                   strokeDasharray="6 4"
                   connectNulls={false}
-                  dot={false}
+                  dot={seriesDot("adjusted", speedColor(selected[0]))}
                   isAnimationActive={false}
                 />
               )}
@@ -435,7 +456,7 @@ export default function SegmentHrHistory() {
                   strokeWidth={1.25}
                   strokeDasharray="2 3"
                   connectNulls={false}
-                  dot={false}
+                  dot={seriesDot("matched", "#64748b", 2.5)}
                   isAnimationActive={false}
                 />
               )}
