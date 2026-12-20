@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import {
   TrainingFormChart,
   TrainingLoadChart,
+  type TrainingStressDailyPoint,
 } from '@/components/charts/TrainingStressCharts';
 
 // Styled components
@@ -240,14 +241,6 @@ const FormIndicator = styled.div<{ $form: number }>`
 `;
 
 // Types
-interface DailyData {
-  date: string;
-  tss: number;
-  ctl: number;
-  atl: number;
-  form: number;
-}
-
 interface Summary {
   current_ctl: number;
   current_atl: number;
@@ -272,7 +265,7 @@ interface Activity {
 }
 
 interface TrainingStressData {
-  daily_data: DailyData[];
+  daily_data: TrainingStressDailyPoint[];
   summary: Summary;
   activities: Activity[];
 }
