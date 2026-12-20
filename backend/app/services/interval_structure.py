@@ -169,6 +169,7 @@ def analyze_interval_structure(
         "interval_structure_quality": QUALITY_UNKNOWN,
         "interval_structure_flags": ["INSUFFICIENT_LAP_DATA"],
         "evidence": [],
+        "work_bouts": [],
         "interval_structure_version": INTERVAL_STRUCTURE_VERSION,
     }
     if not laps or len(laps) < INTERVAL_MIN_WORK_REPEATS + 1:
@@ -205,7 +206,7 @@ def analyze_interval_structure(
         flags.append("INVALID_LAP_VALUES")
     if lt1_hr is None or lt2_hr is None:
         flags.append("INSUFFICIENT_LAP_DATA")
-        return {**empty, "interval_structure_flags": flags or ["INSUFFICIENT_LAP_DATA"]}
+        return {**empty, "interval_structure_flags": flags or ["INSUFFICIENT_LAP_DATA"], "work_bouts": []}
 
     for previous, current in zip(parsed, parsed[1:]):
         if isinstance(previous["end"], datetime) and isinstance(current["start"], datetime):
@@ -313,6 +314,7 @@ def analyze_interval_structure(
         "interval_structure_quality": quality,
         "interval_structure_flags": unique_flags,
         "evidence": evidence,
+        "work_bouts": [_work_bout_summary(bout, lt2_hr) for bout in work_bouts],
         "interval_structure_version": INTERVAL_STRUCTURE_VERSION,
     }
 
@@ -336,6 +338,29 @@ def _gap_recovery_signal(
     if signal and duration is not None and duration >= RECOVERY_MIN_SECONDS:
         return signal
     return None
+
+
+def _work_bout_summary(laps: list[dict[str, Any]], lt2_hr: Optional[float]) -> dict[str, Any]:
+    """Varighetsvektet oppsummering av arbeidsrunder. Pause og oppvarming er ikke med."""
+    work_laps = [lap for lap in laps if lap.get("work") and lap.get("duration")]
+    duration = sum(lap["duration"] for lap in work_laps)
+    hr_laps = [lap for lap in work_laps if lap.get("hr") is not None]
+    speed_laps = [lap for lap in work_laps if lap.get("speed") is not None]
+    hr_duration = sum(lap["duration"] for lap in hr_laps)
+    speed_duration = sum(lap["duration"] for lap in speed_laps)
+    average_hr = None if hr_duration <= 0 else sum(lap["hr"] * lap["duration"] for lap in hr_laps) / hr_duration
+    average_speed = None if speed_duration <= 0 else sum(lap["speed"] * lap["duration"] for lap in speed_laps) / speed_duration
+    relative = None
+    if average_hr is not None and lt2_hr is not None and float(lt2_hr) > 0:
+        relative = average_hr / float(lt2_hr) * 100.0
+    coverage = None if duration <= 0 else hr_duration / duration * 100.0
+    return {
+        "duration_seconds": duration if duration > 0 else None,
+        "average_hr_bpm": average_hr,
+        "average_speed_mps": average_speed,
+        "hr_relative_to_lt2_pct": relative,
+        "hr_data_coverage_pct": coverage,
+    }
 
 
 def _segment_metrics(laps: list[dict[str, Any]]) -> dict[str, Any]:

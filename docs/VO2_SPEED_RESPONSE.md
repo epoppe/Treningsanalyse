@@ -20,9 +20,9 @@ LT1 og LT2 velges etter lokal observasjonsdato, på samme måte som i terskelana
 
 ## Hva klassifisereren faktisk gjør
 
-`SessionClassifierService` legger til kandidaten `vo2_intervals` bare når intervallstrukturen har kvalitet `STRONG` eller `MODERATE`, minst tre arbeidsdrag skilt av restitusjon og minst to mellomliggende restitusjonsperioder. Reglene står i `docs/INTERVAL_STRUCTURE.md`. En arbeidskandidat er fortsatt en runde med puls og varighet på minst 60 sekunder, der pulsen er minst 97 prosent av LT2, eller ligger over LT1 og høyst 102 prosent av LT2. Sammenhengende harde runder telles som ett arbeidsdrag. Analysen endrer ikke skillet mellom terskelintervaller og VO2-intervaller.
+`SessionClassifierService` legger til kandidaten `vo2_intervals` bare når intervallstrukturen har kvalitet `STRONG` eller `MODERATE`, minst tre arbeidsdrag skilt av restitusjon, minst to mellomliggende restitusjonsperioder og intensitetsklassen `HIGH_INTENSITY`. Reglene står i `docs/INTERVAL_STRUCTURE.md`. Terskellignende arbeidsdrag kan bidra til `threshold` og gir ikke `vo2_intervals` fra intervallregelen alene. Klassifiseringen er ikke målt oksygenopptak og ikke dokumentert tid ved VO2max.
 
-Per aktivitet returneres `classification_confidence`, `classification_evidence`, `detected_work_repeats`, `candidate_work_laps`, `detected_recovery_segments`, `interval_structure_quality`, `interval_structure_flags`, `lap_data_available` og `historical_thresholds_available` når grunnlaget finnes. Manglende verdier konstrueres ikke.
+Per aktivitet returneres `classification_confidence`, `classification_evidence`, `detected_work_repeats`, `candidate_work_laps`, `detected_recovery_segments`, `interval_structure_quality`, `interval_structure_flags`, `interval_intensity_class`, `interval_intensity_quality`, `median_work_hr_bpm`, `median_work_hr_relative_to_lt2_pct`, `work_hr_coverage_pct`, `work_bouts_above_lt2_pct`, `interval_intensity_flags`, `lap_data_available` og `historical_thresholds_available` når grunnlaget finnes. Manglende verdier konstrueres ikke.
 
 ## Kjente forvekslinger
 
@@ -30,7 +30,7 @@ Karakterisering etter intervallstrukturen:
 
 - Automatiske kilometerrunder med rolig puls under LT1 gir ingen arbeidsdrag.
 - Sammenhengende løping med puls i terskelsonen og automatiske kilometerrunder gir arbeidskandidater, men ett arbeidsdrag og ingen restitusjon. Slutttypen blir ikke `vo2_intervals` av intervallregelen.
-- Terskelintervaller med pauser og arbeidsdrag mellom LT1 og LT2 kan fortsatt klassifiseres som `vo2_intervals`. Slike økter kan derfor telles som VO2-økter.
+- Terskelintervaller med pauser og arbeidsdragspuls mellom 92 og 100 prosent av LT2 blir `threshold` i den karakteriserte økten, ikke `vo2_intervals`.
 - Sammenhengende tempoløping uten intervallrunder blir `tempo`.
 - Navn som matcher konkurransemønsteret, for eksempel `10k race`, blir `race` selv om rundene lignet intervaller.
 - Navnet `Oslo Maraton` matcher ikke mønsteret, fordi mønsteret leter etter `marathon`. Med intervallignende runder og pauser ble den karakteriserte økten `mixed`, ikke `vo2_intervals`.

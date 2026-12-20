@@ -212,6 +212,7 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.assertGreaterEqual(diagnostic["candidate_work_laps"], 3)
         self.assertGreaterEqual(diagnostic["detected_recovery_segments"], 2)
         self.assertIn(diagnostic["interval_structure_quality"], {"STRONG", "MODERATE"})
+        self.assertEqual(diagnostic["interval_intensity_class"], "HIGH_INTENSITY")
         self.assertTrue(diagnostic["interval_structure_flags"])
         self.assertTrue(diagnostic["lap_data_available"])
         self.assertTrue(diagnostic["historical_thresholds_available"])
@@ -376,7 +377,7 @@ class Vo2SpeedResponseTests(unittest.TestCase):
 
     def _add_low_hr_interval_laps(self, activity_id, day):
         self.add_run(activity_id, day, tss=0.0, hr=128.0, duration=1800, te=3.2)
-        laps = [(1, 130, 180), (2, 120, 120), (3, 131, 180), (4, 119, 120), (5, 132, 180), (6, 118, 120)]
+        laps = [(1, 156, 180), (2, 128, 120), (3, 157, 180), (4, 127, 120), (5, 158, 180), (6, 126, 120)]
         for lap_number, lap_hr, lap_duration in laps:
             self.db.add(
                 ActivityLap(
@@ -388,7 +389,7 @@ class Vo2SpeedResponseTests(unittest.TestCase):
             )
         samples = []
         for second in range(0, 1801, 10):
-            samples.append((second, 131 if (second // 180) % 2 == 0 and second < 1080 else 118))
+            samples.append((second, 157 if (second // 180) % 2 == 0 and second < 1080 else 120))
         self._save_details(activity_id, day, samples)
 
     def test_future_threshold_after_local_midnight_is_ignored(self):
@@ -419,8 +420,9 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.assertEqual(under_future["session_type"], "vo2_intervals")
         block = self.matched(self.payload(), chosen[0])
         diagnostic = next(row for row in block["classification_diagnostics"] if row["activity_id"] == "9201")
-        self.assertEqual(diagnostic["detected_work_repeats"], 0)
+        self.assertGreaterEqual(diagnostic["detected_work_repeats"], 3)
         self.assertNotEqual(diagnostic["session_type"], "vo2_intervals")
+        self.assertNotEqual(diagnostic["interval_intensity_class"], "HIGH_INTENSITY")
         self.assertEqual(block["vo2_session_count"], 0)
 
     def test_threshold_observed_after_local_midnight_is_missing_the_same_day(self):
@@ -550,7 +552,7 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.assertIn("NO_RECOVERY_PATTERN", structure["interval_structure_flags"])
         self.assertNotEqual(result["session_type"], "vo2_intervals")
 
-    def test_threshold_intervals_can_be_classified_as_vo2(self):
+    def test_threshold_intervals_are_not_classified_as_vo2(self):
         day = date(2026, 6, 1)
         self.add_run("4103", day, hr=148.0, duration=1800, te=3.4)
         laps = [(1, 160, 180), (2, 130, 120), (3, 161, 180), (4, 128, 120), (5, 162, 180), (6, 129, 120)]
@@ -570,7 +572,10 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.db.commit()
         result, structure = self._classify_fixture("4103", day)
         self.assertEqual(structure["work_repeats"], 3)
-        self.assertEqual(result["session_type"], "vo2_intervals")
+        self.assertEqual(structure["recovery_segments"], 2)
+        self.assertEqual(structure["interval_intensity"]["interval_intensity_class"], "THRESHOLD_LIKE")
+        self.assertEqual(result["session_type"], "threshold")
+        self.assertNotEqual(result["session_type"], "vo2_intervals")
 
     def test_matching_race_name_is_not_classified_as_vo2(self):
         day = date(2026, 6, 1)

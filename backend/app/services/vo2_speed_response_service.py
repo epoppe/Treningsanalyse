@@ -55,7 +55,8 @@ LIMITATIONS = (
     "Sammenhengende kilometerrunder uten pause telles ikke som gjentatte arbeidsdrag. "
     "Når arbeid og pause ligger inne i samme runde, kan strukturen ikke leses ut. "
     "Når sluttklassifiseringen ikke er vo2_intervals, telles økten ikke. "
-    "Terskelintervaller med pauser kan likevel ende som vo2_intervals når ingen sterkere kandidat vinner. "
+    "Terskelintervaller med arbeidsdrag mellom 92 og 100 prosent av LT2 klassifiseres ikke som vo2_intervals av intervallregelen. "
+    "Gjennomsnittspuls per arbeidsdrag kan undervurdere korte drag, og grenseområdet mellom terskel og høy intensitet forblir usikkert. "
     "HIGH_LOAD_CONFOUNDING_RISK og HIGH_THRESHOLD_CONFOUNDING_RISK er operative heuristikker "
     "ved absolutt Spearman-korrelasjon på minst 0,7. De isolerer ikke en selvstendig treningseffekt. "
     "Manglende klassifisering og manglende historiske terskler er ikke dokumentert fravær av VO2-økter. "
@@ -75,6 +76,13 @@ def _diagnostic(row: dict[str, Any]) -> dict[str, Any]:
         "detected_recovery_segments": row["detected_recovery_segments"],
         "interval_structure_quality": row["interval_structure_quality"],
         "interval_structure_flags": row["interval_structure_flags"],
+        "interval_intensity_class": row["interval_intensity_class"],
+        "interval_intensity_quality": row["interval_intensity_quality"],
+        "median_work_hr_bpm": row["median_work_hr_bpm"],
+        "median_work_hr_relative_to_lt2_pct": row["median_work_hr_relative_to_lt2_pct"],
+        "work_hr_coverage_pct": row["work_hr_coverage_pct"],
+        "work_bouts_above_lt2_pct": row["work_bouts_above_lt2_pct"],
+        "interval_intensity_flags": row["interval_intensity_flags"],
         "lap_data_available": row["lap_data_available"],
         "historical_thresholds_available": row["historical_thresholds_available"],
     }

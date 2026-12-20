@@ -131,6 +131,13 @@ def classify_running_activities(
                 "detected_recovery_segments": None,
                 "interval_structure_quality": None,
                 "interval_structure_flags": None,
+                "interval_intensity_class": None,
+                "interval_intensity_quality": None,
+                "median_work_hr_bpm": None,
+                "median_work_hr_relative_to_lt2_pct": None,
+                "work_hr_coverage_pct": None,
+                "work_bouts_above_lt2_pct": None,
+                "interval_intensity_flags": None,
                 "lap_data_available": lap_available,
                 "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
             }
@@ -143,6 +150,7 @@ def classify_running_activities(
             include_treadmill=False,
         )
         interval = classifier._interval_structure(activity, lt1_hr, lt2_hr)
+        intensity = interval.get("interval_intensity") or {}
         session_type = result["session_type"]
         classified[activity_id] = {
             "activity_id": activity_id,
@@ -160,6 +168,13 @@ def classify_running_activities(
             "detected_recovery_segments": interval.get("recovery_segments"),
             "interval_structure_quality": interval.get("interval_structure_quality"),
             "interval_structure_flags": interval.get("interval_structure_flags"),
+            "interval_intensity_class": intensity.get("interval_intensity_class"),
+            "interval_intensity_quality": intensity.get("interval_intensity_quality"),
+            "median_work_hr_bpm": intensity.get("median_work_hr_bpm"),
+            "median_work_hr_relative_to_lt2_pct": intensity.get("median_work_hr_relative_to_lt2_pct"),
+            "work_hr_coverage_pct": intensity.get("work_hr_coverage_pct"),
+            "work_bouts_above_lt2_pct": intensity.get("work_bouts_above_lt2_pct"),
+            "interval_intensity_flags": intensity.get("interval_intensity_flags"),
             "lap_data_available": lap_available,
             "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
         }
