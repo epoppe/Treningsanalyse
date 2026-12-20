@@ -21,6 +21,7 @@ import type {
   PersonalGoalsPayload,
   SegmentHrHistoryPayload,
   SegmentHrTrendPayload,
+  SegmentSpeedAtHrPayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -126,6 +127,11 @@ export const analysisApi = {
     const params = new URLSearchParams({ window_days: String(windowDays) });
     if (day) params.set("day", day);
     return getJson<SegmentHrTrendPayload>(`/api/analysis/personal/segment-hr-trend?${params.toString()}`);
+  },
+  segmentSpeedAtHr: (months = 12, day?: string) => {
+    const params = new URLSearchParams({ months: String(months) });
+    if (day) params.set("day", day);
+    return getJson<SegmentSpeedAtHrPayload>(`/api/analysis/personal/segment-speed-at-hr?${params.toString()}`);
   },
   segmentHrHistory: (months = 12, day?: string, adjustmentMode: "none" | "temperature" | "combined" | boolean = "none") => {
     const params = new URLSearchParams({ months: String(months) });

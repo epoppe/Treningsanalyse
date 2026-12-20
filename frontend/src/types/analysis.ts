@@ -502,6 +502,85 @@ export interface SegmentHrHistoryPayload {
   };
 }
 
+export interface SegmentSpeedAtHrPoint {
+  month: string;
+  target_hr_bpm: number;
+  median_speed_kmh?: number | null;
+  pace_seconds_per_km?: number | null;
+  pace_min_per_km?: string | null;
+  actual_median_hr?: number | null;
+  speed_mad_kmh?: number | null;
+  speed_p25_kmh?: number | null;
+  speed_p75_kmh?: number | null;
+  activity_count: number;
+  segment_count: number;
+  total_duration_seconds: number;
+  median_grade_pct?: number | null;
+  median_temperature?: number | null;
+  median_session_position_seconds?: number | null;
+  median_heart_rate_drift_bpm?: number | null;
+  temperature_activity_count?: number;
+  temperature_coverage_pct?: number | null;
+  temperature_quality?: TemperatureQuality;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+}
+
+export interface SegmentSpeedAtHrComparison {
+  target_hr_bpm: number;
+  early_months: string[];
+  late_months: string[];
+  previous_speed_kmh?: number | null;
+  recent_speed_kmh?: number | null;
+  delta_speed_kmh?: number | null;
+  delta_speed_pct?: number | null;
+  previous_pace_seconds_per_km?: number | null;
+  recent_pace_seconds_per_km?: number | null;
+  pace_improvement_seconds_per_km?: number | null;
+  previous_actual_hr?: number | null;
+  recent_actual_hr?: number | null;
+  previous_activity_count: number;
+  recent_activity_count: number;
+  previous_median_grade_pct?: number | null;
+  recent_median_grade_pct?: number | null;
+  previous_median_temperature?: number | null;
+  recent_median_temperature?: number | null;
+  quality: SegmentHrQuality;
+  quality_reasons: string[];
+  comparable: boolean;
+  summary?: string | null;
+  caveats: string[];
+}
+
+export interface SegmentSpeedAtHrSeries {
+  target_hr_bpm: number;
+  hr_min_bpm: number;
+  hr_max_bpm: number;
+  points: SegmentSpeedAtHrPoint[];
+  usable_month_count: number;
+  comparison?: SegmentSpeedAtHrComparison | null;
+}
+
+export interface SegmentSpeedAtHrPayload {
+  reference_day: string;
+  months: number;
+  start_date: string;
+  end_date: string;
+  algorithm_version: string;
+  parameter_hash: string;
+  available_heart_rates: number[];
+  hr_tolerance_bpm: number;
+  suggested_hr_bpm?: number | null;
+  relevant_activity_count: number;
+  activities_with_usable_segments: number;
+  activities_with_stale_results: number;
+  activities_without_calculated_segments: number;
+  status: string;
+  series: SegmentSpeedAtHrSeries[];
+  method: string;
+  limitations: string;
+}
+
 export interface SegmentHrTrendPayload {
   reference_day: string;
   window_days: number;

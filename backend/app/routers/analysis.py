@@ -16,6 +16,7 @@ from ..database.models.activity import Activity
 from ..services.comparable_session_service import personal_baselines
 from ..services.segment_hr_history_service import DEFAULT_HISTORY_MONTHS, segment_hr_history
 from ..services.segment_hr_trend_service import DEFAULT_WINDOW_DAYS, segment_hr_trend
+from ..services.segment_speed_at_hr_service import segment_speed_at_hr
 from ..services.grade_hr_model_service import grade_hr_model
 from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
@@ -449,6 +450,18 @@ def get_segment_hr_trend(
 ) -> dict:
     try:
         return segment_hr_trend(db, day or date.today(), window_days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/segment-speed-at-hr")
+def get_segment_speed_at_hr(
+    months: int = Query(DEFAULT_HISTORY_MONTHS),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return segment_speed_at_hr(db, day or date.today(), months)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
