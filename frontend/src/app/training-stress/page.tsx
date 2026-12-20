@@ -37,6 +37,14 @@ interface Summary {
   form_quality?: LoadQuality;
   missing_days_last_7_days?: number;
   quality_reasons?: string[];
+  primary_quality_reason?: string | null;
+  limiting_metric?: 'ATL' | 'CTL' | 'BOTH' | 'NONE';
+  ctl_change_7d?: number | null;
+  atl_change_7d?: number | null;
+  form_change_7d?: number | null;
+  trend_comparison_available?: boolean;
+  trend_comparison_reason?: string | null;
+  trend_summary?: string | null;
 }
 
 type LoadQuality = 'GOOD' | 'MODERATE' | 'LOW' | 'INSUFFICIENT_HISTORY';
@@ -126,6 +134,7 @@ const Metrics = styled.dl`
   dt { color: #475569; }
   dd { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
   small { display: block; margin-top: 0.25rem; color: #64748b; font-size: 0.75rem; font-weight: 500; }
+  .change { color: #475569; }
   @media (max-width: 36rem) {
     grid-template-columns: 1fr;
     gap: 0.375rem;
@@ -196,11 +205,33 @@ function qualityLabel(quality?: LoadQuality) {
 }
 
 function qualityExplanation(summary: Summary) {
-  if (!summary.form_quality || summary.form_quality === 'GOOD') return null;
-  if ((summary.missing_days_last_7_days ?? 0) > 0 && summary.atl_quality !== 'INSUFFICIENT_HISTORY') {
-    return `Treningsformen er usikker fordi ${summary.missing_days_last_7_days} av de siste 7 dagene mangler belastningsdata.`;
-  }
-  return summary.quality_reasons?.[0] ?? null;
+  return summary.primary_quality_reason ?? null;
+}
+
+function changeLabel(value: number | null | undefined, present: boolean) {
+  if (!present) return null;
+  if (value == null) return 'Endring siste 7 dager kan ikke beregnes';
+  if (value > 0) return `↑ ${formatChartNumber(value, 1)} siste 7 dager`;
+  if (value < 0) return `↓ ${formatChartNumber(Math.abs(value), 1)} siste 7 dager`;
+  return '→ 0 siste 7 dager';
+}
+
+function MetricValue({
+  value, change, quality, color,
+}: {
+  value: number | null;
+  change: number | null | undefined;
+  quality?: LoadQuality;
+  color: string;
+}) {
+  const changeText = changeLabel(change, change !== undefined);
+  return (
+    <dd style={{ color }}>
+      {metric(value)}
+      {changeText && <small className="change">{changeText}</small>}
+      {qualityLabel(quality) && <small>{qualityLabel(quality)}</small>}
+    </dd>
+  );
 }
 
 function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
@@ -210,27 +241,35 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
       <Metrics>
         <div>
           <dt>Langsiktig (CTL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.ctl }}>
-            {metric(summary.current_ctl)}
-            {qualityLabel(summary.ctl_quality) && <small>{qualityLabel(summary.ctl_quality)}</small>}
-          </dd>
+          <MetricValue
+            value={summary.current_ctl}
+            change={summary.ctl_change_7d}
+            quality={summary.ctl_quality}
+            color={LEGACY_SERIES_COLORS.ctl}
+          />
         </div>
         <div>
           <dt>Kortsiktig (ATL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.atl }}>
-            {metric(summary.current_atl)}
-            {qualityLabel(summary.atl_quality) && <small>{qualityLabel(summary.atl_quality)}</small>}
-          </dd>
+          <MetricValue
+            value={summary.current_atl}
+            change={summary.atl_change_7d}
+            quality={summary.atl_quality}
+            color={LEGACY_SERIES_COLORS.atl}
+          />
         </div>
         <div>
           <dt>Balanse (CTL − ATL)</dt>
-          <dd style={{ color: LEGACY_SERIES_COLORS.form }}>
-            {metric(summary.current_form)}
-            {qualityLabel(summary.form_quality) && <small>{qualityLabel(summary.form_quality)}</small>}
-          </dd>
+          <MetricValue
+            value={summary.current_form}
+            change={summary.form_change_7d}
+            quality={summary.form_quality}
+            color={LEGACY_SERIES_COLORS.form}
+          />
         </div>
       </Metrics>
       {qualityExplanation(summary) && <p>{qualityExplanation(summary)}</p>}
+      {summary.trend_summary && <p>{summary.trend_summary}</p>}
+      {!summary.trend_summary && summary.trend_comparison_reason && <p>{summary.trend_comparison_reason}</p>}
       {summary.current_ctl == null && <p>Det mangler data for den siste dagen i perioden.</p>}
       <h2>Hele perioden i TSS</h2>
       <Metrics>

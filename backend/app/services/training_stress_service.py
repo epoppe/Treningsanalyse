@@ -43,6 +43,14 @@ QUALITY_FIELDS = (
     "missing_days_last_42_days", "longest_gap_last_42_days", "consecutive_known_days",
     "atl_quality", "ctl_quality", "form_quality", "quality_reasons",
 )
+FORM_QUALITY_TEXT = {
+    "GOOD": "godt datagrunnlag",
+    "MODERATE": "noe usikkert datagrunnlag",
+    "LOW": "svakt datagrunnlag",
+    "INSUFFICIENT_HISTORY": "for kort historikk",
+}
+TREND_COMPARE_DAYS = 7
+RELIABLE_TREND_QUALITIES = frozenset({"GOOD"})
 
 
 def activity_date_bounds(start: date | None, end: date):
@@ -237,13 +245,13 @@ def _quality_reasons(
     reasons = []
     if history_days < ATL_WINDOW_DAYS:
         reasons.append(f"Historikken er {history_days} dager, kortere enn ATL-vinduet på 7 dager.")
-    elif missing_7:
+    elif atl_quality != "GOOD" and missing_7:
         reasons.append(
             f"Kortsiktig belastning er usikker fordi {missing_7} av de siste 7 dagene mangler belastningsdata."
         )
     if history_days < CTL_WINDOW_DAYS:
         reasons.append(f"Historikken er {history_days} dager, kortere enn CTL-vinduet på 42 dager.")
-    elif missing_42:
+    elif ctl_quality != "GOOD" and missing_42:
         reasons.append(
             f"Langsiktig belastning er usikker fordi {missing_42} av de siste 42 dagene mangler belastningsdata."
         )
@@ -254,6 +262,190 @@ def _quality_reasons(
     if atl_quality != "GOOD" or ctl_quality != "GOOD":
         reasons.append("Form følger den laveste kvaliteten av CTL og ATL.")
     return reasons
+
+
+def limiting_metric(atl_quality: str, ctl_quality: str) -> str:
+    """Hvilken metrikk som setter Form-kvaliteten. Gjenbruker QUALITY_RANK."""
+    form_rank = min(QUALITY_RANK[atl_quality], QUALITY_RANK[ctl_quality])
+    if form_rank == QUALITY_RANK["GOOD"]:
+        return "NONE"
+    atl_limits = QUALITY_RANK[atl_quality] == form_rank
+    ctl_limits = QUALITY_RANK[ctl_quality] == form_rank
+    if atl_limits and ctl_limits:
+        return "BOTH"
+    return "ATL" if atl_limits else "CTL"
+
+
+def _join_clauses(parts: list[str]) -> str:
+    if len(parts) == 1:
+        return parts[0]
+    return f"{', '.join(parts[:-1])} og {parts[-1]}"
+
+
+def _atl_limit_clause(history_days: int, missing_7: int, atl_quality: str) -> str | None:
+    if atl_quality == "GOOD":
+        return None
+    if atl_quality == "INSUFFICIENT_HISTORY" or history_days < ATL_WINDOW_DAYS:
+        return f"historikken er {history_days} dager, kortere enn ATL-vinduet på 7 dager"
+    if missing_7:
+        return f"{missing_7} av de siste 7 dagene mangler belastningsdata"
+    return None
+
+
+def _ctl_limit_clause(
+    history_days: int, missing_42: int, longest_gap: int, ctl_quality: str,
+) -> str | None:
+    if ctl_quality == "GOOD":
+        return None
+    if ctl_quality == "INSUFFICIENT_HISTORY" or history_days < CTL_WINDOW_DAYS:
+        return f"historikken er {history_days} dager, kortere enn CTL-vinduet på 42 dager"
+    parts = []
+    if missing_42:
+        parts.append(f"{missing_42} av de siste 42 dagene mangler belastningsdata")
+    if longest_gap >= CTL_GAP_DOWNGRADE_DAYS:
+        parts.append(
+            f"et sammenhengende hull på {longest_gap} dager finnes i de siste 42 dagene"
+        )
+    return _join_clauses(parts) if parts else None
+
+
+def form_quality_explanation(
+    history_days: int,
+    missing_7: int,
+    missing_42: int,
+    longest_gap: int,
+    atl_quality: str,
+    ctl_quality: str,
+    form_quality: str,
+) -> tuple[str, str | None, list[str]]:
+    """Prioriter Form-forklaringen etter den svakeste kvalitetsfaktoren."""
+    reasons = _quality_reasons(
+        history_days, missing_7, missing_42, longest_gap, atl_quality, ctl_quality,
+    )
+    limited = limiting_metric(atl_quality, ctl_quality)
+    if limited == "NONE" or form_quality == "GOOD":
+        return "NONE", None, reasons
+    atl_clause = _atl_limit_clause(history_days, missing_7, atl_quality)
+    ctl_clause = _ctl_limit_clause(history_days, missing_42, longest_gap, ctl_quality)
+    lead = f"Treningsformen har {FORM_QUALITY_TEXT[form_quality]}"
+    if limited == "ATL" and atl_clause:
+        extra = (
+            ""
+            if form_quality == "INSUFFICIENT_HISTORY"
+            else " Dette gjør den kortsiktige belastningen usikker."
+        )
+        primary = f"{lead} fordi {atl_clause}.{extra}"
+    elif limited == "CTL" and ctl_clause:
+        extra = (
+            ""
+            if form_quality == "INSUFFICIENT_HISTORY"
+            else " Dette gjør den langsiktige belastningen usikker."
+        )
+        primary = f"{lead} fordi {ctl_clause}.{extra}"
+    else:
+        clauses = [clause for clause in (atl_clause, ctl_clause) if clause]
+        cause = _join_clauses(clauses) if clauses else "datagrunnlaget er redusert"
+        extra = (
+            ""
+            if form_quality == "INSUFFICIENT_HISTORY"
+            else " Dette gjør både kortsiktig og langsiktig belastning usikker."
+        )
+        primary = f"{lead} fordi {cause}.{extra}"
+    ordered = [primary, *[reason for reason in reasons if reason not in primary]]
+    return limited, primary, ordered
+
+
+def _metric_delta(current: float | None, previous: float | None) -> float | None:
+    if current is None or previous is None:
+        return None
+    return round(current - previous, 1)
+
+
+def _nb_points(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
+def trend_summary_text(
+    ctl_change: float | None, atl_change: float | None, form_change: float | None,
+) -> str | None:
+    if None in (ctl_change, atl_change, form_change):
+        return None
+    form_abs = _nb_points(abs(form_change))
+    if atl_change == ctl_change:
+        relation = "Kortsiktig og langsiktig belastning har endret seg like mye siste uke"
+    elif atl_change > ctl_change:
+        if atl_change > 0:
+            relation = (
+                "Den kortsiktige belastningen har økt raskere enn den langsiktige "
+                "belastningen siste uke"
+            )
+        else:
+            relation = (
+                "Den kortsiktige belastningen har sunket saktere enn den langsiktige "
+                "belastningen siste uke"
+            )
+    elif ctl_change > 0:
+        relation = (
+            "Den langsiktige belastningen har økt mer enn den kortsiktige "
+            "belastningen siste uke"
+        )
+    else:
+        relation = (
+            "Den langsiktige belastningen har sunket mindre enn den kortsiktige "
+            "belastningen siste uke"
+        )
+    if form_change < 0:
+        balance = f"Belastningsbalansen har derfor falt med {form_abs} poeng."
+    elif form_change > 0:
+        balance = f"Belastningsbalansen har derfor steget med {form_abs} poeng."
+    else:
+        balance = "Belastningsbalansen er derfor uendret."
+    return f"{relation}. {balance}"
+
+
+def trend_comparison(
+    latest: dict, comparison: dict | None, between: list[dict],
+) -> dict:
+    """Skill beregnbar sju-dagersendring fra pålitelig sammenligning."""
+    ctl_change = _metric_delta(latest.get("ctl"), None if comparison is None else comparison.get("ctl"))
+    atl_change = _metric_delta(latest.get("atl"), None if comparison is None else comparison.get("atl"))
+    form_change = _metric_delta(latest.get("form"), None if comparison is None else comparison.get("form"))
+    calculable = None not in (ctl_change, atl_change, form_change)
+    missing_between = any(row.get("tss") is None for row in between)
+    latest_ok = latest.get("form_quality") in RELIABLE_TREND_QUALITIES
+    previous_ok = bool(comparison) and comparison.get("form_quality") in RELIABLE_TREND_QUALITIES
+    reliable = calculable and latest_ok and previous_ok and not missing_between
+    if not calculable:
+        if latest.get("ctl") is None or latest.get("atl") is None or latest.get("form") is None:
+            reason = (
+                "Endringen siste 7 dager kan ikke beregnes fordi sluttdatoen mangler "
+                "belastningsverdier."
+            )
+        else:
+            reason = (
+                "Endringen siste 7 dager kan ikke beregnes fordi sammenligningsdatoen "
+                "sju dager tidligere mangler belastningsverdier."
+            )
+    elif missing_between or not latest_ok or not previous_ok:
+        reason = (
+            "Endringen siste 7 dager er beregnet, men datagrunnlaget i "
+            "sammenligningsperioden er svakt eller utilstrekkelig."
+        )
+        if missing_between:
+            reason = (
+                "Endringen siste 7 dager er beregnet, men det mangler belastningsdata "
+                "mellom sammenligningsdatoen og sluttdatoen."
+            )
+    else:
+        reason = None
+    return {
+        "ctl_change_7d": ctl_change,
+        "atl_change_7d": atl_change,
+        "form_change_7d": form_change,
+        "trend_comparison_available": reliable,
+        "trend_comparison_reason": reason,
+        "trend_summary": trend_summary_text(ctl_change, atl_change, form_change) if reliable else None,
+    }
 
 
 class _LoadQuality:
@@ -297,6 +489,7 @@ class _LoadQuality:
             "atl_quality": atl_quality,
             "ctl_quality": ctl_quality,
             "form_quality": form_quality,
+            "history_days": self.history_days,
             "quality_reasons": _quality_reasons(
                 self.history_days, missing_7, missing_42, longest_gap, atl_quality, ctl_quality,
             ),
@@ -423,11 +616,29 @@ class TrainingStressService:
         return result, changed
 
     def calculate_training_load_metrics(self, start_date: date, end_date: date) -> dict:
-        daily = self.daily_load(start_date, end_date)
+        comparison_day = end_date - TREND_COMPARE_DAYS * DAY
+        # Én serie dekker både visningsperioden og sammenligningsdatoen sju dager tidligere.
+        series = self.daily_load(min(start_date, comparison_day), end_date)
+        daily = [row for row in series if row["date"] >= start_date.isoformat()]
         observed = [row["tss"] for row in daily if row["tss"] is not None]
         active = [row["tss"] for row in daily if row["coverage_status"] == "activity"]
         avg_daily = round(sum(observed) / len(observed), 2) if observed else None
         latest = daily[-1]
+        by_date = {row["date"]: row for row in series}
+        comparison = by_date.get(comparison_day.isoformat())
+        between = [
+            row for row in series
+            if comparison_day.isoformat() < row["date"] <= end_date.isoformat()
+        ]
+        limited, primary, ordered_reasons = form_quality_explanation(
+            latest.get("history_days", 0),
+            latest["missing_days_last_7_days"],
+            latest["missing_days_last_42_days"],
+            latest["longest_gap_last_42_days"],
+            latest["atl_quality"],
+            latest["ctl_quality"],
+            latest["form_quality"],
+        )
         summary = {
             "current_ctl": latest["ctl"],
             "current_atl": latest["atl"],
@@ -451,6 +662,10 @@ class TrainingStressService:
             "ctl_alpha": self.alpha_ctl,
             "atl_alpha": self.alpha_atl,
             **{field: latest[field] for field in QUALITY_FIELDS},
+            "quality_reasons": ordered_reasons,
+            "primary_quality_reason": primary,
+            "limiting_metric": limited,
+            **trend_comparison(latest, comparison, between),
         }
         activities = (
             self.db.query(Activity).options(defer(Activity.detailed_metrics))
