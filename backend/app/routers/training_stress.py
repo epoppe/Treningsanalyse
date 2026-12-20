@@ -9,7 +9,7 @@ from ..services.activity_time import activity_local_date
 from ..services.training_stress_service import TrainingStressService, activity_load
 
 router = APIRouter(prefix="/training-stress", tags=["Training Stress Score"])
-MAX_DAYS = 3660
+MAX_DAYS = 36600
 
 
 @router.get("/test")

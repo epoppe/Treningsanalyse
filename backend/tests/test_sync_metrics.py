@@ -76,7 +76,7 @@ class RefreshMetricsAfterTeSyncTests(unittest.TestCase):
         again = self.metrics.refresh_metrics_after_te_sync(start, end)
         self.assertEqual(again["tss_refreshed"], 0)
         self.assertEqual(again["load_days_updated"], 0)
-        mock_snapshots.assert_called_once()
+        mock_snapshots.assert_not_called()
 
 
 class SyncMetricsBatchTests(unittest.TestCase):

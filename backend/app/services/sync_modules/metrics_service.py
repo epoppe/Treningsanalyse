@@ -81,8 +81,8 @@ class SyncMetricsService:
         except Exception:
             db.rollback()
             raise
-        if summary["tss_refreshed"] > 0:
-            self._recalculate_performance_snapshots_once()
+        # Critical speed og varighetskurver bruker ikke TSS. De hører kun
+        # hjemme i den isolerte snapshot-jobben, ikke i denne synkfasen.
         return summary
 
     def calculate_metrics_for_new_activity(

@@ -1,0 +1,189 @@
+"""Synthetic training load contract: no network, user data or real database."""
+
+import unittest
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.database.models import Activity, ActivityLoadEstimate, Base, DailyTrainingLoad, MetricProvenance
+from app.database.session import get_db
+from app.routers.training_stress import router
+from app.services.activity_coverage import record_coverage
+from app.services.training_stress_service import (
+    TSS_VERSION, TrainingStressService, activity_load, activity_tss, persist_activity_load,
+)
+from scripts.rebuild_training_load import rebuild
+from tests.sqlite_test_utils import make_memory_engine
+
+START = date(2025, 3, 24)
+DAY = timedelta(days=1)
+END = START + 6 * DAY
+
+
+class TrainingLoadTests(unittest.TestCase):
+    def setUp(self):
+        engine = make_memory_engine()
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        self.db = Session(engine, autoflush=False)
+        self.addCleanup(self.db.close)
+        self.service = TrainingStressService(self.db)
+
+    def activity(self, key, day, **kwargs):
+        row = Activity(activity_id=str(key), start_time=datetime.combine(day, datetime.min.time()), **kwargs)
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def test_separate_inputs_missing_value_and_old_cache(self):
+        row = self.activity("1", START, epoc=157, garmin_training_load=123,
+                            training_stress_score=157, duration=3600)
+        with patch("app.cache.cache_manager.get_cache_manager") as cache:
+            cache.return_value.get_tss.return_value = 157.0
+            self.assertIsNone(activity_tss(row))
+            row.average_heart_rate = 150
+            row.lactate_threshold_heart_rate = 180
+            self.assertEqual(activity_tss(row), 69.4)
+            row.intensity_factor = 0.8
+            self.assertTrue(persist_activity_load(self.db, row))
+            cache.assert_not_called()
+        self.db.commit()
+        load = activity_load(row)
+        self.assertEqual((load["epoc"], load["garmin_training_load"], load["tss"]), (157, 123, 64))
+        self.assertEqual(row.legacy_training_stress_score, 157)
+        self.assertEqual(load["type"], "estimated_tss")
+        self.assertEqual(load["quality_status"], "estimated")
+        self.assertEqual(load["unit"], "TSS")
+        self.assertFalse(persist_activity_load(self.db, row))
+        snapshot = self.db.query(ActivityLoadEstimate).one()
+        for field in ("source", "calculation_method", "algorithm_version", "input_fingerprint",
+                      "quality_status", "confidence", "unit"):
+            self.assertEqual(getattr(snapshot, field), load[field])
+        self.assertIsNotNone(snapshot.calculated_at)
+        self.assertEqual(snapshot.input_fingerprint, self.db.query(MetricProvenance).one().source_hash)
+        row.tss_algorithm_version = "tss-epoc-v1"
+        self.assertTrue(persist_activity_load(self.db, row))
+        self.db.commit()
+        self.assertEqual(row.tss_algorithm_version, TSS_VERSION)
+        row.original_tss = 0
+        self.assertTrue(persist_activity_load(self.db, row))
+        self.db.commit()
+        self.assertEqual(activity_tss(row), 0)
+        self.assertEqual(snapshot.value, 64)
+        self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 3)
+
+    def test_covered_week_uses_calendar_days_not_training_days(self):
+        record_coverage(self.db, START, END)
+        for i in (0, 2, 6):
+            self.activity(i, START + DAY * i, original_tss=70)
+        result = self.service.calculate_training_load_metrics_simple(START, END)["data"]
+        self.assertEqual(len(result["daily_data"]), 7)
+        summary = result["summary"]
+        for key, expected in {
+            "total_tss_period": 210, "avg_daily_load": 30, "avg_active_day_load": 70,
+            "days_with_activity": 3, "rest_days": 4, "missing_days": 0,
+            "total_calendar_days": 7, "data_coverage_pct": 100,
+        }.items():
+            self.assertEqual(summary[key], expected, key)
+
+    def test_unknown_or_unscored_activity_is_never_rest(self):
+        self.activity(1, START, original_tss=42)
+        self.activity(2, START + DAY, original_tss=55)
+        self.activity(3, START + DAY, garmin_training_load=180)
+        record_coverage(self.db, START + 3 * DAY, START + 3 * DAY)
+        payload = self.service.calculate_training_load_metrics(START, START + 3 * DAY)["data"]
+        rows = payload["daily_data"]
+        self.assertEqual([r["coverage_status"] for r in rows], ["activity", "incomplete", "unknown", "rest"])
+        self.assertEqual([r["tss"] for r in rows], [42, None, None, 0])
+        self.assertIsNone(rows[2]["form"])
+        self.assertEqual(rows[0]["atl"], 6)
+        self.assertEqual(rows[-1]["atl"], 5.1)
+        self.assertEqual(payload["summary"]["data_coverage_pct"], 50.0)
+        self.assertEqual(payload["summary"]["avg_daily_load"], 21.0)
+
+    def test_watch_date_overrides_utc_and_legacy_falls_back_to_configured_zone(self):
+        row = self.activity(1, START, original_tss=25)
+        row.start_time = datetime(2025, 3, 29, 23, 30)
+        self.activity(2, END + DAY, original_tss=45, local_start_date=END)
+        self.db.flush()
+        with patch("app.services.activity_time.settings.ACTIVITY_TIMEZONE", "Europe/Oslo"):
+            result = self.service.calculate_training_load_metrics(END, END)["data"]
+        self.assertEqual(result["daily_data"][0]["tss"], 70)
+        self.assertEqual(len(result["activities"]), 2)
+
+    def test_causal_history_incremental_matches_full_and_repairs_late_changes(self):
+        first = END - 500 * DAY
+        record_coverage(self.db, first, END)
+        for i in range(0, 501, 5):
+            self.activity(i, first + i * DAY, original_tss=i % 103)
+        self.db.commit()
+        reference = self.service.daily_load(first, END)
+        self.assertEqual(self.service.refresh_daily_load(END), 501)
+        self.db.commit()
+        self.assertEqual(self.service.refresh_daily_load(END), 0)
+        for days in (1, 7, 30, 90, 365):
+            self.assertEqual(self.service.daily_load(END - (days - 1) * DAY, END), reference[-days:])
+        self.db.get(Activity, "495").original_tss = 210
+        self.assertEqual(self.service.refresh_daily_load(END - 5 * DAY), 6)
+        self.db.commit()
+        updated = self.service.daily_load(START, END)
+        self.assertNotEqual(reference[-1]["ctl"], updated[-1]["ctl"])
+        self.db.query(DailyTrainingLoad).delete()
+        self.db.flush()
+        self.assertEqual(self.service.daily_load(START, END), updated)
+
+    def test_late_coverage_and_removed_activities_invalidate_subsequent_cache_only(self):
+        self.activity(1, START, original_tss=80)
+        last = self.activity(2, END, original_tss=80)
+        self.service.refresh_daily_load(END)
+        self.db.commit()
+        record_coverage(self.db, END - DAY, END - DAY)
+        self.assertEqual(self.service.refresh_daily_load(END), 2)
+        self.db.commit()
+        self.db.delete(last)
+        self.assertEqual(self.service.refresh_daily_load(END), 1)
+        self.db.commit()
+        self.assertIsNone(self.service.daily_load(END, END)[0]["ctl"])
+
+    def test_rebuild_resumes_from_committed_batch_after_failure(self):
+        for i in range(3):
+            self.activity(i, START + i * DAY, duration=3600, intensity_factor=1)
+        self.db.commit()
+        self.assertEqual(rebuild(self.db, START, END)["changes"], 3)
+        self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 0)
+        batch = rebuild(self.db, START, END, apply=True, batch_size=2, max_batches=1)
+        self.assertFalse(batch["complete"])
+        with patch.object(TrainingStressService, "refresh_daily_load", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                rebuild(self.db, START, END, apply=True)
+        self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 2)
+        result = rebuild(self.db, START, END, apply=True)
+        self.assertTrue(result["resumed"])
+        self.assertEqual(result["changes"], 1)
+        self.assertEqual(result["days_updated"], 7)
+        self.assertEqual(rebuild(self.db, START, END, apply=True)["changes"], 0)
+        self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 3)
+
+    def test_nullable_api_and_exact_summary_length(self):
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.activity(1, START, epoc=90, training_stress_score=90)
+        self.db.commit()
+        with TestClient(app, base_url="http://testserver/training-stress/") as client:
+            payload = client.get("summary", params={"days": 30}).json()["data"]
+            self.assertEqual(len(payload["daily_data"]), 30)
+            self.assertIsNone(payload["summary"]["current_ctl"])
+            self.assertEqual(client.get("summary", params={"days": 0}).status_code, 422)
+            params = {"start_date": str(END), "end_date": str(START)}
+            self.assertEqual(client.get("metrics", params=params).status_code, 422)
+            detail = client.get("activity/1").json()
+            self.assertIsNone(detail["tss"])
+            self.assertEqual(detail["epoc"], 90)
+            self.assertIsNone(client.get("recent-activities").json()["activities"][0]["tss"])
+            self.assertEqual(client.get("activity/bogus").status_code, 404)
+        self.assertEqual(self.db.query(DailyTrainingLoad).count(), 0)
+        self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 0)
