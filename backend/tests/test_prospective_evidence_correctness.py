@@ -675,7 +675,7 @@ class CanonicalObservationTests(unittest.TestCase):
             start_time=datetime(2026, 1, 10, 8, tzinfo=timezone.utc),
             duration=3600,
             distance=10000,
-            training_stress_score=50,
+            original_tss=50,
             activity_type_id=self.running.id,
         )
         self.db.add(activity)
