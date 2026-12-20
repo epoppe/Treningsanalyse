@@ -36,7 +36,7 @@ const TEMPERATURE_QUALITY_LABELS: Record<string, string> = {
 const TEMPERATURE_SOURCE_LABELS: Record<string, string> = {
   FIT_RECORDED: "Registrert FIT-temperatur",
   ACTIVITY_REPORTED: "Temperatur rapportert på aktiviteten",
-  EXTERNAL_WEATHER: "Ekstern værtemperatur",
+  EXTERNAL_WEATHER: "Lufttemperatur fra Frost/MET",
   UNKNOWN: "Ukjent temperaturkilde",
   MISSING: "Mangler",
 };

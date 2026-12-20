@@ -199,8 +199,8 @@ it("viser temperaturdekning og usikker kilde i tooltip", () => {
               temperature_activity_count: 8,
               temperature_coverage_pct: 100,
               temperature_quality: "GOOD",
-              temperature_source_counts: { FIT_RECORDED: 8 },
-              temperature_quality_reasons: ["TEMPERATURE_SOURCE_UNCERTAIN"],
+              temperature_source_counts: { EXTERNAL_WEATHER: 8 },
+              temperature_quality_reasons: [],
             }),
           ],
         },
@@ -209,8 +209,8 @@ it("viser temperaturdekning og usikker kilde i tooltip", () => {
   );
   expect(screen.getByText("Median temperatur: 0 °C")).toBeInTheDocument();
   expect(screen.getByText("Temperaturdekning: 8 av 8 løpeturer")).toBeInTheDocument();
-  expect(screen.getByText("Kilde: Registrert FIT-temperatur")).toBeInTheDocument();
-  expect(screen.getByText("Registrert temperatur kan avvike fra lufttemperaturen.")).toBeInTheDocument();
+  expect(screen.getByText("Kilde: Lufttemperatur fra Frost/MET")).toBeInTheDocument();
+  expect(screen.queryByText("Registrert temperatur kan avvike fra lufttemperaturen.")).not.toBeInTheDocument();
   expect(screen.queryByText(/utetemperatur/i)).not.toBeInTheDocument();
 });
 

@@ -43,7 +43,7 @@ class TemperatureQualityTests(unittest.TestCase):
         self.db.commit()
         self.hash = parameter_hash()
 
-    def add_run(self, key, day, *, temperature=None, weather_condition=None):
+    def add_run(self, key, day, *, temperature=None, weather_condition=None, weather_source=None):
         self.db.add(
             Activity(
                 activity_id=str(key),
@@ -55,6 +55,7 @@ class TemperatureQualityTests(unittest.TestCase):
                 distance=10000,
                 temperature=temperature,
                 weather_condition=weather_condition,
+                weather_source=weather_source,
             )
         )
         self.db.flush()
@@ -92,7 +93,19 @@ class TemperatureQualityTests(unittest.TestCase):
             )
         )
 
-    def seed(self, prefix, start, count, *, hr=150, temperature=10, activity_temperature=None, weather_condition=None, segments=1):
+    def seed(
+        self,
+        prefix,
+        start,
+        count,
+        *,
+        hr=150,
+        temperature=10,
+        activity_temperature=None,
+        weather_condition=None,
+        weather_source=None,
+        segments=1,
+    ):
         for offset in range(count):
             activity_id = f"{prefix}-{offset}"
             self.add_run(
@@ -100,6 +113,7 @@ class TemperatureQualityTests(unittest.TestCase):
                 start + timedelta(days=offset),
                 temperature=activity_temperature,
                 weather_condition=weather_condition,
+                weather_source=weather_source,
             )
             self.add_state(activity_id)
             for index in range(segments):
@@ -135,6 +149,14 @@ class TemperatureQualityTests(unittest.TestCase):
         moderate = assess_temperature(10, 14, "garmin_list")
         self.assertIn("MODERATE_SOURCE_DIFFERENCE", moderate["temperature_flags"])
         self.assertNotIn("LARGE_SOURCE_DIFFERENCE", moderate["temperature_flags"])
+        frost = assess_temperature(18, 4, "garmin_list", "met_frost")
+        self.assertEqual(frost["temperature_c"], 4)
+        self.assertEqual(frost["temperature_source"], "EXTERNAL_WEATHER")
+        self.assertEqual(frost["fit_temperature_c"], 18)
+        self.assertNotIn("TEMPERATURE_SOURCE_UNCERTAIN", frost["temperature_flags"])
+        unverified = assess_temperature(None, 4, "clearsky_day")
+        self.assertIsNone(unverified["temperature_c"])
+        self.assertEqual(unverified["temperature_source"], "MISSING")
 
     def test_coverage_thresholds(self):
         def rows(total, with_temp):
@@ -158,6 +180,19 @@ class TemperatureQualityTests(unittest.TestCase):
         missing = summarize_temperature(rows(10, 0))
         self.assertEqual(missing["temperature_quality"], "MISSING")
         self.assertIsNone(missing["median_temperature_c"])
+        low_with_difference = summarize_temperature(
+            [
+                {
+                    "temperature": 10.0,
+                    "temperature_source": "FIT_RECORDED",
+                    "temperature_flags": ["LARGE_SOURCE_DIFFERENCE"],
+                }
+                for _ in range(2)
+            ]
+        )
+        self.assertEqual(low_with_difference["temperature_quality"], "LOW")
+        self.assertEqual(low_with_difference["median_temperature_c"], 10)
+        self.assertIn("LARGE_SOURCE_DIFFERENCE", low_with_difference["temperature_quality_reasons"])
 
         fit_period = summarize_temperature(rows(8, 8))
         other_period = summarize_temperature(
@@ -252,6 +287,33 @@ class TemperatureQualityTests(unittest.TestCase):
         self.assertEqual(mismatch["recent_temperature_quality"], "MISSING")
         self.assertIn("INSUFFICIENT_TEMPERATURE_DATA", mismatch["quality_reasons"])
         self.assertNotIn("TEMPERATURE_DIFFERENCE", mismatch["quality_reasons"])
+
+        self.db.query(SteadyRunningSegmentRecord).delete()
+        self.db.query(SteadyRunningSegmentState).delete()
+        self.db.query(Activity).delete()
+        self.db.commit()
+        self.seed(
+            "frost-prev",
+            date(2026, 4, 1),
+            6,
+            temperature=18,
+            activity_temperature=4,
+            weather_source="met_frost",
+        )
+        self.seed(
+            "frost-recent",
+            date(2026, 5, 20),
+            6,
+            temperature=18,
+            activity_temperature=5,
+            weather_source="met_locationforecast",
+        )
+        frost = self.speed_row(segment_hr_trend(self.db, DAY, 42))
+        self.assertEqual(frost["previous_median_temperature_c"], 4)
+        self.assertEqual(frost["recent_median_temperature_c"], 5)
+        self.assertEqual(frost["previous_temperature_source_counts"], {"EXTERNAL_WEATHER": 6})
+        self.assertNotIn("TEMPERATURE_SOURCE_UNCERTAIN", frost["quality_reasons"])
+        self.assertAlmostEqual(frost["previous_median_hr"], 150)
 
         self.db.query(SteadyRunningSegmentRecord).delete()
         self.db.query(SteadyRunningSegmentState).delete()

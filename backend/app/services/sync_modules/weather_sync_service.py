@@ -223,6 +223,14 @@ class WeatherSyncService:
         if conditions:
             result["weather_condition"] = Counter(conditions).most_common(1)[0][0]
 
+        sources = [
+            snapshot.get("weather_source")
+            for snapshot in snapshots
+            if snapshot.get("weather_source") in {"met_frost", "met_locationforecast"}
+        ]
+        if sources:
+            result["weather_source"] = Counter(sources).most_common(1)[0][0]
+
         return result if result else None
 
     def apply_garmin_list_weather_if_missing(self, activity: Activity) -> bool:
@@ -239,16 +247,8 @@ class WeatherSyncService:
         if activity is None:
             return False
 
-        has_api_weather = any(
-            value is not None
-            for value in (
-                activity.wind_speed,
-                activity.wind_direction,
-                activity.humidity,
-            )
-        )
-        has_garmin_temp = activity.temperature is not None
-        if (has_api_weather or has_garmin_temp) and not force_refresh:
+        has_verified_weather = activity.weather_source in {"met_frost", "met_locationforecast"}
+        if has_verified_weather and not force_refresh:
             return False
 
         activity_time = activity.start_time
@@ -284,17 +284,18 @@ class WeatherSyncService:
                 ("wind_direction", "wind_direction"),
                 ("humidity", "humidity"),
                 ("weather_condition", "weather_condition"),
+                ("weather_source", "weather_source"),
             ):
                 value = weather.get(source_key)
                 if value is not None and getattr(activity, attr, None) != value:
                     setattr(activity, attr, value)
                     changed = True
-        elif not has_garmin_temp:
+        elif activity.temperature is None:
             changed = self.apply_garmin_list_weather_if_missing(activity)
 
         if changed:
             self.db.commit()
-        elif not weather and not has_garmin_temp:
+        elif not weather and activity.temperature is None:
             if not self.frost_weather_service.enabled:
                 logger.debug(
                     "Vær-API ga ingen data for %s (sett FROST_CLIENT_ID for historisk vær; "
@@ -310,21 +311,9 @@ class WeatherSyncService:
         force_refresh_recent: bool = False,
         ignore_sync_state: bool = False,
     ) -> dict:
+        # Inkrementell synkstatus skal ikke hoppe over aktiviteter som mangler
+        # dokumentert Frost/MET-kilde. Allerede verifiserte rader hoppes over per aktivitet.
         effective_start = start_date
-        if not ignore_sync_state:
-            try:
-                state = self.db.query(SyncState).filter_by(key="activity_weather").first()
-                if state and state.last_synced_date and not force_refresh_recent:
-                    effective_start = max(
-                        effective_start,
-                        datetime.combine(
-                            state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc
-                        )
-                        + timedelta(days=1),
-                    )
-            except Exception as exc:
-                logger.debug("Kunne ikke lese SyncState for activity_weather: %s", exc)
-
         if effective_start > end_date:
             return {
                 "status": "Fullført",
@@ -353,16 +342,8 @@ class WeatherSyncService:
             if activity_time.tzinfo is None:
                 activity_time = activity_time.replace(tzinfo=timezone.utc)
             is_recent = activity_time >= recent_cutoff
-            has_weather = any(
-                value is not None
-                for value in (
-                    activity.temperature,
-                    activity.wind_speed,
-                    activity.wind_direction,
-                    activity.weather_condition,
-                )
-            )
-            if has_weather and not (force_refresh_recent and is_recent):
+            has_verified_weather = activity.weather_source in {"met_frost", "met_locationforecast"}
+            if has_verified_weather and not (force_refresh_recent and is_recent):
                 skipped_count += 1
                 continue
 
