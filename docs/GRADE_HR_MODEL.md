@@ -127,4 +127,4 @@ Responsen inneholder modellversjon, analyseperiode, matching-kriterier, tilgjeng
 
 ## Begrensninger
 
-Parene er sammenlignbare bare innenfor samme løpetur og de målte kriteriene. Pulsdrift, underlag, vind og dagsform kan fortsatt påvirke resultatet. En diagnostisk koeffisient er ikke en korreksjon, og observerte pulsverdier endres ikke.
+Parene er sammenlignbare bare innenfor samme løpetur og de målte kriteriene. Pulsdrift, underlag, vind og dagsform kan fortsatt påvirke resultatet. En diagnostisk koeffisient er ikke en korreksjon, og observerte pulsverdier endres ikke. Valgfri kombinert justering av historisk graf er beskrevet i `docs/COMBINED_HR_ADJUSTMENT.md`. Observert stigningsspenn i denne modellen beregnes fra segmentene i de valgte parene.

@@ -154,6 +154,18 @@ class GradeHrModelTests(unittest.TestCase):
         self.assertEqual(len(payload["speeds"]), 8)
         self.assertEqual(payload["model_version"], "grade-hr-v1")
 
+    def test_unused_segment_does_not_widen_observed_grade_span(self):
+        self.seed_grade_runs(12, coefficient=5.0, grade_low=0.0, grade_high=0.5)
+        before = self.speed_row(grade_hr_model(self.db, DAY, 24))["combined"]
+        self.assertAlmostEqual(before["observed_grade_max"], 0.5, places=9)
+        activity = self.db.query(Activity).filter(Activity.activity_id == "run-0").one()
+        self.add_segment(activity.activity_id, 2, grade=1.5, hr=160, speed=12.18, start_offset_seconds=1400)
+        self.db.commit()
+        after = self.speed_row(grade_hr_model(self.db, DAY, 24))["combined"]
+        self.assertEqual(after["matched_pair_count"], before["matched_pair_count"])
+        self.assertAlmostEqual(after["observed_grade_max"], 0.5, places=9)
+        self.assertAlmostEqual(after["coefficient_bpm_per_grade_pct"], before["coefficient_bpm_per_grade_pct"], places=9)
+
     def test_no_relationship_and_negative_relationship(self):
         self.seed_grade_runs(12, coefficient=0.0)
         flat = self.speed_row(grade_hr_model(self.db, DAY, 24))

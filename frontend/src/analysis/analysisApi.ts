@@ -127,10 +127,11 @@ export const analysisApi = {
     if (day) params.set("day", day);
     return getJson<SegmentHrTrendPayload>(`/api/analysis/personal/segment-hr-trend?${params.toString()}`);
   },
-  segmentHrHistory: (months = 12, day?: string, temperatureAdjustment = false) => {
+  segmentHrHistory: (months = 12, day?: string, adjustmentMode: "none" | "temperature" | "combined" | boolean = "none") => {
     const params = new URLSearchParams({ months: String(months) });
     if (day) params.set("day", day);
-    if (temperatureAdjustment) params.set("temperature_adjustment", "true");
+    const mode = adjustmentMode === true ? "temperature" : adjustmentMode === false ? "none" : adjustmentMode;
+    if (mode !== "none") params.set("adjustment_mode", mode);
     return getJson<SegmentHrHistoryPayload>(`/api/analysis/personal/segment-hr-history?${params.toString()}`);
   },
   personalGoals: () => getJson<PersonalGoalsPayload>(`/api/analysis/personal/goals`),

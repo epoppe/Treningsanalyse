@@ -197,11 +197,28 @@ def _period_summary(target: float, early: list[dict], late: list[dict], early_mo
     }
 
 
+ALLOWED_ADJUSTMENT_MODES = ("none", "temperature", "combined")
+
+
+def resolve_adjustment_mode(adjustment_mode: Optional[str], temperature_adjustment: Optional[bool]) -> str:
+    if adjustment_mode is not None and adjustment_mode not in ALLOWED_ADJUSTMENT_MODES:
+        raise ValueError("adjustment_mode må være none, temperature eller combined")
+    if adjustment_mode is None:
+        return "temperature" if temperature_adjustment else "none"
+    if temperature_adjustment is None:
+        return adjustment_mode
+    legacy_mode = "temperature" if temperature_adjustment else "none"
+    if adjustment_mode != legacy_mode:
+        raise ValueError("adjustment_mode og temperature_adjustment kan ikke angi ulike justeringer")
+    return adjustment_mode
+
+
 def segment_hr_history(
     db: Session,
     day: date,
     months: int = DEFAULT_HISTORY_MONTHS,
-    temperature_adjustment: bool = False,
+    temperature_adjustment: Optional[bool] = None,
+    adjustment_mode: Optional[str] = None,
 ) -> dict[str, Any]:
     if months not in ALLOWED_HISTORY_MONTHS:
         raise ValueError("months må være 3, 6, 12, 24 eller 36")
@@ -280,12 +297,27 @@ def segment_hr_history(
         "method": METHOD,
         "limitations": LIMITATIONS,
     }
-    if not temperature_adjustment:
+    mode = resolve_adjustment_mode(adjustment_mode, temperature_adjustment)
+    payload["adjustment_mode"] = mode
+    if mode == "none":
         return payload
 
-    from .temperature_hr_adjustment_service import ADJUSTMENT_MODEL_MONTHS, apply_temperature_adjustment
     from .temperature_hr_model_service import model_bounds
 
+    if mode == "temperature":
+        from .temperature_hr_adjustment_service import ADJUSTMENT_MODEL_MONTHS, apply_temperature_adjustment
+
+        model_window = model_bounds(day, ADJUSTMENT_MODEL_MONTHS)
+        model_loaded = load_segment_observations(db, day, model_window["start"], model_window["end"])
+        adjusted = apply_temperature_adjustment(payload, loaded["observations"], model_loaded, day)
+        adjusted["adjustment_mode"] = "temperature"
+        return adjusted
+
+    from .combined_hr_adjustment_service import ADJUSTMENT_MODEL_MONTHS, apply_combined_adjustment
+    from .segment_hr_trend_service import load_stored_segment_rows
+
     model_window = model_bounds(day, ADJUSTMENT_MODEL_MONTHS)
-    model_loaded = load_segment_observations(db, day, model_window["start"], model_window["end"])
-    return apply_temperature_adjustment(payload, loaded["observations"], model_loaded, day)
+    load_start = min(bounds["start"], model_window["start"])
+    load_end = max(bounds["end"], model_window["end"])
+    stored = load_stored_segment_rows(db, day, load_start, load_end)
+    return apply_combined_adjustment(payload, stored, stored, day)

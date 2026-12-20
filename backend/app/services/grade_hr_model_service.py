@@ -349,9 +349,12 @@ def summarize_pairs(
     submodel: str,
 ) -> dict[str, Any]:
     coefficients = [pair["coefficient"] for pair in pairs if pair["coefficient"] is not None]
-    paired_ids = {pair["activity_id"] for pair in pairs}
-    paired_segments = [segment for segment in segments if segment["activity_id"] in paired_ids] if pairs else []
-    grades = [float(segment["grade_pct"]) for segment in (paired_segments or segments)]
+    grades = []
+    for pair in pairs:
+        grades.append(float(pair["higher_grade_pct"]))
+        grades.append(float(pair["lower_grade_pct"]))
+    if not grades:
+        grades = [float(segment["grade_pct"]) for segment in segments]
     coefficient = None if not coefficients else float(median(coefficients))
     coefficient_mad = _mad(coefficients)
     lower, upper = _bootstrap_interval(coefficients)
