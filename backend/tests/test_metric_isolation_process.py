@@ -87,6 +87,7 @@ class ProcessLifecycleTests(unittest.TestCase):
                 result = self.calc.calculate(key)
                 self.assertTrue(result["isolated_failure"])
                 self.assertFalse(result["timed_out"])
+                self.assertEqual(result["error_category"], "crash" if key == "crash" else "communication_error")
         self.calc._activity_target = lambda *_: None
         self.assertTrue(self.calc.calculate("start")["isolated_failure"])
 
