@@ -6,7 +6,7 @@ kilde og kvalitet. EPOC, Garmin `activityTrainingLoad`, eldre uklassifiserte
 poeng og minutter er ikke omregnet til TSS. Ingen av dem fyller hull i serien.
 
 `TrainingStressService.daily_load` beregner lokal kalenderdag, dekning og
-tilstand. Coachingens `banister`-felt er nå en kompatibilitetsvisning:
+tilstand. Den skrivebeskyttede analysen `load-speed-response` leser samme serie for 28-dagers belastningsperioder og erstatter ikke ukjent TSS med null. Se `docs/LOAD_SPEED_RESPONSE.md`. Coachingens `banister`-felt er nå en kompatibilitetsvisning:
 `load=tss`, `fitness=ctl`, `fatigue=atl`, `performance=form=tsb`. Alle idretter
 og mølle teller; møllefilteret gjelder løpsanalysen. Dette erstatter coachingens
 tidligere `1−exp(−1/N)` og PPAPs start på den første positive dagsverdien
