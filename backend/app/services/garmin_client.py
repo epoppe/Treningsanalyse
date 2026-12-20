@@ -28,6 +28,28 @@ from app.utils.body_battery_timeseries import enrich_body_battery_day_data
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Kontrakt verifisert mot garminconnect 0.3.22 Garmin.get_activities_by_date.
+ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
+ACTIVITY_PAGE_SIZE = 20
+MAX_ACTIVITY_PAGES = 2000
+
+
+class GarminActivityResponseError(GarminApiError):
+    """En respons som ikke kan bekrefte at intervallet er komplett."""
+
+
+class GarminActivityPaginationError(GarminActivityResponseError):
+    """Ingen fremdrift eller for mange sider; delresultatet må ikke brukes."""
+
+
+def garmin_activity_id(row: dict) -> str:
+    raw = row.get("activityId")
+    if not isinstance(raw, (str, int)) or not str(raw).isascii() or not str(raw).isdigit():
+        raise GarminActivityResponseError("Mangler gyldig Garmin activityId")
+    if not 0 < int(raw) <= 2**63 - 1:
+        raise GarminActivityResponseError("Garmin activityId utenfor støttet område")
+    return str(int(raw))
+
 
 # Pydantic-modeller for HRV-data
 class HrvSummary(BaseModel):
@@ -356,6 +378,13 @@ class GarminClient:
             "Auth-backend: python-garminconnect."
         )
 
+    async def initialize_or_raise(self) -> bool:
+        """Aktivitetssynk må skille innloggingsfeil fra nettverksfeil og 429."""
+        self._initialized = False
+        await asyncio.to_thread(self.auth.authenticate)
+        self._initialized = True
+        return True
+
     async def initialize(self) -> bool:
         """Initialiserer Garmin-klienten via garminconnect.
 
@@ -367,8 +396,7 @@ class GarminClient:
             f"GarminClient instance {self.client_id} initialize. Initialiserer Garmin Client for {self.email}..."
         )
         try:
-            await asyncio.to_thread(self.auth.authenticate)
-            self._initialized = True
+            await self.initialize_or_raise()
             logger.info("Garmin-klient initialisert (garminconnect).")
             return True
         except GarminMFARequiredError as exc:
@@ -412,39 +440,37 @@ class GarminClient:
         return self.auth.display_name
 
     async def get_activities(self, start_date: datetime, end_date: datetime) -> List[Dict[str, Any]]:
-        """Henter aktiviteter for en gitt periode."""
+        """Hent hele datointervallet eller kast. Bare en tom liste bekrefter slutten.
+
+        Garmin bruker offset i rå rader, ikke unike ID-er. En kort side er
+        ikke bevis på at alle økter er lest. Ved overlapp vinner siste rad.
+        """
         if not self.is_authenticated():
-            logger.error("Ikke autentisert. Kan ikke hente aktiviteter.")
-            return []
-
-        try:
-            start_str = start_date.strftime("%Y-%m-%d")
-            end_str = end_date.strftime("%Y-%m-%d")
-
-            logger.info(f"Henter aktiviteter fra Garmin API: {start_str} til {end_str}")
-
-            activities = await self._connect_api(
-                f"/activitylist-service/activities/search/activities?startDate={start_str}&endDate={end_str}"
-            )
-
-            if isinstance(activities, list):
-                logger.info(f"Hentet {len(activities)} aktiviteter fra Garmin")
-                return activities
-            else:
-                logger.warning("Uventet respons fra Garmin API - ikke en liste")
-                return []
-
-        except GarminReauthRequiredError:
-            raise
-        except GarminNotFoundError:
-            return []
-        except (GarminRateLimitError, GarminApiError) as e:
-            logger.error(f"API-feil ved henting av aktiviteter: {e}")
-            return []
-        except Exception as e:
-            logger.error(f"Feil ved henting av aktiviteter: {e}")
-            logger.error(traceback.format_exc())
-            return []
+            raise GarminReauthRequiredError("Ikke autentisert mot Garmin")
+        if start_date.date() > end_date.date():
+            raise ValueError("Startdato etter sluttdato")
+        by_id: dict[str, dict] = {}
+        offset = 0
+        for _ in range(MAX_ACTIVITY_PAGES):
+            page = await self._connect_api(ACTIVITY_LIST_PATH, params={
+                "startDate": start_date.date().isoformat(),
+                "endDate": end_date.date().isoformat(),
+                "start": str(offset),
+                "limit": str(ACTIVITY_PAGE_SIZE),
+            })
+            if not isinstance(page, list):
+                raise GarminActivityResponseError("Forventet en liste fra Garmin")
+            if not page:
+                return list(by_id.values())
+            previous_count = len(by_id)
+            for row in page:
+                if not isinstance(row, dict):
+                    raise GarminActivityResponseError("Ugyldig Garmin-aktivitetsrad")
+                by_id[garmin_activity_id(row)] = row
+            if len(by_id) == previous_count:
+                raise GarminActivityPaginationError("Garmin returnerte en side uten nye ID-er")
+            offset += len(page)
+        raise GarminActivityPaginationError("Overskred maksimalt antall Garmin-sider")
 
     async def get_activity_details(self, activity_id: str) -> Optional[bytes]:
         """Henter detaljerte data (FIT-fil) for en aktivitet."""

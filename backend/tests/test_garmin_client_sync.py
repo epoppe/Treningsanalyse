@@ -7,8 +7,13 @@ kontrollert (propagerer) ved re-auth, og (3) er tolerante for 404/manglende data
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import Mock, patch
 
-from app.services.garmin_client import GarminClient
+from app.services.garmin_client import (
+    GarminActivityPaginationError,
+    GarminActivityResponseError,
+    GarminClient,
+)
 from app.services.garmin_auth import (
     GarminNotFoundError,
     GarminRateLimitError,
@@ -57,7 +62,7 @@ class GarminClientSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(epoc["activity_training_load"], 80)
 
     async def test_get_activities_returns_list(self):
-        self.auth.connectapi_hook = lambda path, **kw: [{"activityId": 1}]
+        self.auth.connectapi_hook = Mock(side_effect=[[{"activityId": 1}], []])
         result = await self.client.get_activities(
             datetime(2026, 1, 1, tzinfo=timezone.utc),
             datetime(2026, 1, 2, tzinfo=timezone.utc),
@@ -75,16 +80,47 @@ class GarminClientSyncTests(unittest.IsolatedAsyncioTestCase):
                 datetime(2026, 1, 2, tzinfo=timezone.utc),
             )
 
-    async def test_get_activities_tolerates_rate_limit(self):
+    async def test_get_activities_propagates_rate_limit(self):
         def hook(path, **kw):
             raise GarminRateLimitError("429")
 
         self.auth.connectapi_hook = hook
-        result = await self.client.get_activities(
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
-        )
-        self.assertEqual(result, [])
+        with self.assertRaises(GarminRateLimitError):
+            await self.client.get_activities(datetime(2026, 1, 1), datetime(2026, 1, 2))
+
+    async def test_paginates_by_raw_offset_to_empty_even_after_short_page(self):
+        pages = [
+            [{"activityId": i} for i in range(1, 21)],
+            [{"activityId": "20"}, {"activityId": 21}],
+            [{"activityId": 22}],
+            [],
+        ]
+        self.auth.connectapi_hook = Mock(side_effect=pages)
+        rows = await self.client.get_activities(datetime(2026, 1, 1), datetime(2026, 1, 2))
+        self.assertEqual([int(row["activityId"]) for row in rows], list(range(1, 23)))
+        calls = self.auth.connectapi_hook.call_args_list
+        self.assertEqual(len(calls), 4)
+        for request, offset in zip(calls, [0, 20, 22, 23]):
+            self.assertEqual(request.args, ("/activitylist-service/activities/search/activities",))
+            self.assertEqual(request.kwargs["params"], {
+                "startDate": "2026-01-01", "endDate": "2026-01-02",
+                "limit": "20", "start": str(offset),
+            })
+
+    async def test_unconfirmed_page_fails_instead_of_returning_partial_or_empty(self):
+        day = datetime(2026, 1, 1)
+        for page in (None, {}, "null", [None], [{}], [{"activityId": False}]):
+            with self.subTest(page=page):
+                self.auth.connectapi_hook = Mock(side_effect=[[{"activityId": 1}], page])
+                with self.assertRaises(GarminActivityResponseError):
+                    await self.client.get_activities(day, day)
+        self.auth.connectapi_hook = Mock(return_value=[{"activityId": 1}])
+        with self.assertRaises(GarminActivityPaginationError):
+            await self.client.get_activities(day, day)
+        self.assertEqual(self.auth.connectapi_hook.call_count, 2)
+        with patch("app.services.garmin_client.MAX_ACTIVITY_PAGES", 1):
+            with self.assertRaises(GarminActivityPaginationError):
+                await self.client.get_activities(day, day)
 
     async def test_get_activity_details_returns_bytes(self):
         self.auth.download_hook = lambda path, **kw: b"fit"
@@ -131,13 +167,10 @@ class GarminClientSyncTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GarminReauthRequiredError):
             await self.client.get_daily_garmin_performance_metrics("2026-01-01")
 
-    async def test_not_authenticated_returns_empty(self):
+    async def test_not_authenticated_never_confirms_empty(self):
         self.auth.is_authenticated = False
-        result = await self.client.get_activities(
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
-        )
-        self.assertEqual(result, [])
+        with self.assertRaises(GarminReauthRequiredError):
+            await self.client.get_activities(datetime(2026, 1, 1), datetime(2026, 1, 2))
 
     # ---- HRV: /hrv-service/hrv/{date} med camelCase hrvSummary ----
     async def test_fetch_hrv_live_parses_camelcase_summary(self):
