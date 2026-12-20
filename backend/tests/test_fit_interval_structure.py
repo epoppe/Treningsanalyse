@@ -195,6 +195,16 @@ class FitIntervalStructureTests(unittest.TestCase):
         self.assertIn("UNORDERED_TIMESERIES", result["interval_structure_flags"])
         self.assertIn("DUPLICATE_TIMESTAMPS", result["interval_structure_flags"])
 
+    def test_minimum_work_and_recovery_durations_include_last_sample(self):
+        short_work = analyze_fit_interval_structure(series(intervals(4, 60, 60, 4.2, 2.6, 176, 140)))
+        self.assertEqual(short_work["work_repeats"], 4)
+        self.assertEqual(short_work["recovery_segments"], 3)
+        self.assertAlmostEqual(short_work["work_bouts"][0]["duration_seconds"], 60, delta=1)
+        short_recovery = analyze_fit_interval_structure(series(intervals(4, 180, 20, 4.2, 2.6, 176, 140)))
+        self.assertEqual(short_recovery["work_repeats"], 4)
+        self.assertEqual(short_recovery["recovery_segments"], 3)
+        self.assertAlmostEqual(short_recovery["recovery_periods"][0]["duration_seconds"], 20, delta=1)
+
     def test_result_can_feed_interval_intensity(self):
         result = analyze_fit_interval_structure(series(intervals(4, 240, 180, 4.2, 2.6, 176, 140)))
         self.assertTrue(result["work_bouts"])
