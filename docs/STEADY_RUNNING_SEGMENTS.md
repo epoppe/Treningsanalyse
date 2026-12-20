@@ -280,3 +280,23 @@ Målt responstid på filbasert SQLite med syntetiske segmenter, åtte segmenter 
 | 50 000 | 644 ms | 3 |
 
 Spørringsplanen bruker eksisterende indekser for aktivitetstype, segmenttilstand og `activity_id`. Nye indekser ble ikke lagt til. Målet under 500 ms ved 10 000 segmenter ble nådd under disse forholdene.
+
+## Aerob utvikling over tid
+
+`GET /api/analysis/personal/segment-hr-history` grupperer de samme lagrede segmentene per fullført kalendermåned. `months` kan være 3, 6, 12, 24 eller 36, standard 12. Valgfri `day` er referansedato. Inneværende måned og senere observasjoner inngår ikke. Aktivitetens lokale dato avgjør måneden.
+
+Innlesingen er den samme som for toperiodersammenligningen: én spørring for aktiviteter og én for segmenter, uten FIT, Garmin eller ny beregning. Historikken kaller ikke `segment_hr_trend` per måned. Terskler for fart, stigning, dekning, algoritmeversjon og parameterhash er uendret.
+
+Hver aktivitet gir én observasjon per hastighet. Månedens median, MAD og kvartiler beregnes på aktivitetsnivå. Manglende måneder returneres med tomme verdier, ikke nullpuls. Under 3 aktiviteter er `INSUFFICIENT_DATA`. Stor pulsspredning nedgraderer ett nivå. Temperatur og stigning returneres som kontekst og korrigerer ikke pulsen.
+
+For historikk på minst seks måneder sammenlignes median på aktivitetsnivå i de første tre fullførte månedene med de siste tre. Periodene skal ikke overlappe. Samme krav til datagrunnlag og faktisk fart som i toperiodersammenligningen gjelder. Tre måneders visning gir ingen slik oppsummering.
+
+Målt responstid for 12 måneders historikk, filbasert SQLite, åtte segmenter per aktivitet innenfor de siste 12 fullførte månedene, median av fem kjøringer etter oppvarming:
+
+| Segmenter | Median | SELECT-spørringer |
+| ---: | ---: | ---: |
+| 1 000 | 13 ms | 3 |
+| 10 000 | 146 ms | 3 |
+| 50 000 | 682 ms | 3 |
+
+Antall SQL-spørringer er uavhengig av historikklengden.

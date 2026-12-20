@@ -76,14 +76,14 @@ def _period_bounds(day: date, window_days: int) -> dict[str, date]:
     }
 
 
-def _window_filter(day: date, bounds: dict[str, date]):
-    utc_start = datetime.combine(bounds["previous_start"] - timedelta(days=1), time.min)
+def _window_filter(day: date, start: date, end: date):
+    utc_start = datetime.combine(start - timedelta(days=1), time.min)
     utc_end = datetime.combine(day + timedelta(days=1), time.min)
     return or_(
         and_(
             Activity.local_start_date.isnot(None),
-            Activity.local_start_date >= bounds["previous_start"],
-            Activity.local_start_date <= bounds["recent_end"],
+            Activity.local_start_date >= start,
+            Activity.local_start_date <= end,
         ),
         and_(
             Activity.local_start_date.is_(None),
@@ -184,14 +184,23 @@ def _interpretation(target: float, delta: Optional[float], quality: str, compara
     )
 
 
-def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_DAYS) -> dict[str, Any]:
-    if window_days not in ALLOWED_WINDOW_DAYS:
-        raise ValueError("window_days må være 28, 42, 90 eller 180")
+def _activity_observation(rows: list[Any]) -> dict[str, Any]:
+    temps = [float(item.mean_temperature) for item in rows if item.mean_temperature is not None]
+    return {
+        "hr": float(median([float(item.mean_heart_rate) for item in rows])),
+        "speed_kmh": float(median([speed_kmh(float(item.mean_speed_mps)) for item in rows])),
+        "grade": float(median([float(item.mean_grade_pct) for item in rows])),
+        "duration": float(sum(float(item.duration_seconds or 0.0) for item in rows)),
+        "segments": len(rows),
+        "temperature": float(median(temps)) if temps else None,
+    }
 
-    bounds = _period_bounds(day, window_days)
+
+def load_segment_observations(db: Session, day: date, start: date, end: date) -> dict[str, Any]:
+    """Les relevante aktiviteter og segmenter én gang for et lukket datovindu."""
     current_hash = parameter_hash()
     any_state = db.query(SteadyRunningSegmentState.activity_id).limit(1).first() is not None
-    window_filter = _window_filter(day, bounds)
+    window_filter = _window_filter(day, start, end)
 
     activity_rows = (
         db.query(
@@ -214,20 +223,14 @@ def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_D
     current_ids = set()
     stale_ids = set()
     missing_ids = set()
-    period_by_activity: dict[str, str] = {}
+    local_day_by_activity: dict[str, date] = {}
     for row in activity_rows:
         local_day = row.local_start_date or local_date_from_utc(row.start_time)
-        if local_day >= day:
-            continue
-        if bounds["previous_start"] <= local_day <= bounds["previous_end"]:
-            period = "previous"
-        elif bounds["recent_start"] <= local_day <= bounds["recent_end"]:
-            period = "recent"
-        else:
+        if local_day >= day or local_day < start or local_day > end:
             continue
         relevant.append(row)
         activity_id = str(row.activity_id)
-        period_by_activity[activity_id] = period
+        local_day_by_activity[activity_id] = local_day
         current = (
             row.status == STATUS_CALCULATED
             and row.algorithm_version == ALGORITHM_VERSION
@@ -285,7 +288,7 @@ def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_D
     activities_with_usable_segments = set()
     for row in segment_rows:
         activity_id = str(row.activity_id)
-        if activity_id not in period_by_activity or activity_id not in current_ids:
+        if activity_id not in local_day_by_activity or activity_id not in current_ids:
             continue
         if not _segment_ok(row):
             continue
@@ -295,26 +298,48 @@ def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_D
         grouped[(activity_id, target)].append(row)
         activities_with_usable_segments.add(activity_id)
 
+    observations = []
+    for (activity_id, target), rows in grouped.items():
+        observation = _activity_observation(rows)
+        observation["activity_id"] = activity_id
+        observation["target_speed_kmh"] = target
+        observation["local_day"] = local_day_by_activity[activity_id]
+        observations.append(observation)
+
+    return {
+        "any_state": any_state,
+        "current_hash": current_hash,
+        "relevant_count": len(relevant),
+        "stale_ids": stale_ids,
+        "missing_ids": missing_ids,
+        "usable_ids": activities_with_usable_segments,
+        "observations": observations,
+    }
+
+
+def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_DAYS) -> dict[str, Any]:
+    if window_days not in ALLOWED_WINDOW_DAYS:
+        raise ValueError("window_days må være 28, 42, 90 eller 180")
+
+    bounds = _period_bounds(day, window_days)
+    loaded = load_segment_observations(db, day, bounds["previous_start"], bounds["recent_end"])
+    current_hash = loaded["current_hash"]
+    any_state = loaded["any_state"]
+    stale_ids = loaded["stale_ids"]
+    missing_ids = loaded["missing_ids"]
+    activities_with_usable_segments = loaded["usable_ids"]
+
     speeds = []
     for target in TARGET_SPEEDS_KMH:
         period_obs: dict[str, list[dict[str, Any]]] = {"previous": [], "recent": []}
-        for (activity_id, bucket), rows in grouped.items():
-            if bucket != target:
+        for observation in loaded["observations"]:
+            if observation["target_speed_kmh"] != target:
                 continue
-            period = period_by_activity.get(activity_id)
-            if period is None or period not in period_obs:
-                continue
-            temps = [float(item.mean_temperature) for item in rows if item.mean_temperature is not None]
-            period_obs[period].append(
-                {
-                    "hr": float(median([float(item.mean_heart_rate) for item in rows])),
-                    "speed_kmh": float(median([speed_kmh(float(item.mean_speed_mps)) for item in rows])),
-                    "grade": float(median([float(item.mean_grade_pct) for item in rows])),
-                    "duration": float(sum(float(item.duration_seconds or 0.0) for item in rows)),
-                    "segments": len(rows),
-                    "temperature": float(median(temps)) if temps else None,
-                }
-            )
+            local_day = observation["local_day"]
+            if bounds["previous_start"] <= local_day <= bounds["previous_end"]:
+                period_obs["previous"].append(observation)
+            elif bounds["recent_start"] <= local_day <= bounds["recent_end"]:
+                period_obs["recent"].append(observation)
         speeds.append(_summarize_speed(target, period_obs["previous"], period_obs["recent"]))
 
     if not any_state:
@@ -341,7 +366,7 @@ def segment_hr_trend(db: Session, day: date, window_days: int = DEFAULT_WINDOW_D
         },
         "algorithm_version": ALGORITHM_VERSION,
         "parameter_hash": current_hash,
-        "relevant_activity_count": len(relevant),
+        "relevant_activity_count": loaded["relevant_count"],
         "activities_with_usable_segments": len(activities_with_usable_segments),
         "activities_with_stale_results": len(stale_ids),
         "activities_without_calculated_segments": len(missing_ids),
