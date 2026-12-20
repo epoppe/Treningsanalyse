@@ -127,6 +127,10 @@ def classify_running_activities(
                 "classification_confidence": None,
                 "classification_evidence": None,
                 "detected_work_repeats": None,
+                "candidate_work_laps": None,
+                "detected_recovery_segments": None,
+                "interval_structure_quality": None,
+                "interval_structure_flags": None,
                 "lap_data_available": lap_available,
                 "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
             }
@@ -152,6 +156,10 @@ def classify_running_activities(
             "classification_confidence": result.get("confidence"),
             "classification_evidence": result.get("evidence"),
             "detected_work_repeats": interval.get("work_repeats"),
+            "candidate_work_laps": interval.get("candidate_work_laps"),
+            "detected_recovery_segments": interval.get("recovery_segments"),
+            "interval_structure_quality": interval.get("interval_structure_quality"),
+            "interval_structure_flags": interval.get("interval_structure_flags"),
             "lap_data_available": lap_available,
             "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
         }

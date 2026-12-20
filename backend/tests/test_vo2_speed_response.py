@@ -209,6 +209,10 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self.assertIsNotNone(diagnostic["classification_confidence"])
         self.assertTrue(diagnostic["classification_evidence"])
         self.assertGreaterEqual(diagnostic["detected_work_repeats"], 3)
+        self.assertGreaterEqual(diagnostic["candidate_work_laps"], 3)
+        self.assertGreaterEqual(diagnostic["detected_recovery_segments"], 2)
+        self.assertIn(diagnostic["interval_structure_quality"], {"STRONG", "MODERATE"})
+        self.assertTrue(diagnostic["interval_structure_flags"])
         self.assertTrue(diagnostic["lap_data_available"])
         self.assertTrue(diagnostic["historical_thresholds_available"])
 
@@ -540,8 +544,11 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self._save_details("4102", day, [(second, 160) for second in range(0, 3001, 10)])
         self.db.commit()
         result, structure = self._classify_fixture("4102", day)
-        self.assertGreaterEqual(structure["work_repeats"], 3)
-        self.assertEqual(result["session_type"], "mixed")
+        self.assertGreaterEqual(structure["candidate_work_laps"], 3)
+        self.assertEqual(structure["work_repeats"], 1)
+        self.assertEqual(structure["interval_structure_quality"], "WEAK")
+        self.assertIn("NO_RECOVERY_PATTERN", structure["interval_structure_flags"])
+        self.assertNotEqual(result["session_type"], "vo2_intervals")
 
     def test_threshold_intervals_can_be_classified_as_vo2(self):
         day = date(2026, 6, 1)
@@ -629,8 +636,9 @@ class Vo2SpeedResponseTests(unittest.TestCase):
         self._save_details("4106", day, samples)
         self.db.commit()
         result, structure = self._classify_fixture("4106", day)
-        self.assertGreaterEqual(structure["work_repeats"], 3)
-        self.assertEqual(result["session_type"], "mixed")
+        self.assertGreaterEqual(structure["candidate_work_laps"], 3)
+        self.assertEqual(structure["work_repeats"], 1)
+        self.assertNotEqual(result["session_type"], "vo2_intervals")
 
     def test_api_defaults(self):
         self.seed_blocks([1.0])
