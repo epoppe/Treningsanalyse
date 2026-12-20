@@ -184,6 +184,18 @@ class TemperatureHrModelTests(unittest.TestCase):
         self.assertEqual(limited["matched_pair_count"], 12)
         self.assertIn("LIMITED_TEMPERATURE_SPAN", limited["quality_reasons"])
         self.assertEqual(limited["quality"], "LOW")
+        self.assertEqual(limited["observed_temperature_max"], 12.0)
+
+        self.add_activity("hot-unmatched", date(2026, 5, 1), hr=160, temperature=30)
+        self.db.commit()
+        isolated = self.speed_row(temperature_hr_model(self.db, DAY, 24))
+        self.assertEqual(isolated["matched_pair_count"], 12)
+        self.assertEqual(isolated["eligible_activity_count"], 25)
+        self.assertIn("LIMITED_TEMPERATURE_SPAN", isolated["quality_reasons"])
+        self.assertEqual(isolated["quality"], "LOW")
+        self.assertEqual(isolated["observed_temperature_max"], 12.0)
+        self.assertIsNone(isolated["expected_hr_delta_5c"])
+        self.assertAlmostEqual(isolated["coefficient_bpm_per_c"], limited["coefficient_bpm_per_c"], places=9)
 
         self.db.query(SteadyRunningSegmentRecord).delete()
         self.db.query(SteadyRunningSegmentState).delete()
@@ -256,6 +268,16 @@ class TemperatureHrModelTests(unittest.TestCase):
         blossom_used = [pair["left"]["activity_id"] for pair in blossom] + [pair["right"]["activity_id"] for pair in blossom]
         self.assertEqual(len(blossom), 2)
         self.assertEqual(len(blossom_used), len(set(blossom_used)))
+
+        replacement_rows = [
+            {"activity_id": "a", "local_day": date(2025, 9, 1), "speed_kmh": 12.0, "grade": 0.2, "temperature": 4.0, "duration": 300, "hr": 150},
+            {"activity_id": "b", "local_day": date(2025, 10, 13), "speed_kmh": 12.15, "grade": 0.2, "temperature": 14.0, "duration": 300, "hr": 155},
+            {"activity_id": "c", "local_day": date(2025, 9, 2), "speed_kmh": 12.0, "grade": 0.2, "temperature": 14.0, "duration": 300, "hr": 156},
+        ]
+        replaced = match_activity_pairs(replacement_rows)
+        self.assertEqual(len(replaced), 1)
+        replaced_ids = {replaced[0]["left"]["activity_id"], replaced[0]["right"]["activity_id"]}
+        self.assertEqual(replaced_ids, {"a", "c"})
 
     def test_matching_ignores_heart_rate_and_input_order(self):
         rows = [
@@ -351,7 +373,7 @@ class TemperatureHrModelTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(body["months"], 24)
         self.assertEqual(len(body["speeds"]), 8)
-        self.assertEqual(body["model_version"], "temperature-hr-v1")
+        self.assertEqual(body["model_version"], "temperature-hr-v2")
         bad = client.get("/api/analysis/personal/temperature-hr-model", params={"months": 9})
         self.assertEqual(bad.status_code, 400)
 

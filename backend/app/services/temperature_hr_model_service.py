@@ -27,7 +27,7 @@ from .temperature_quality import (
 
 ALLOWED_MODEL_MONTHS = (12, 24, 36)
 DEFAULT_MODEL_MONTHS = 24
-MODEL_VERSION = "temperature-hr-v1"
+MODEL_VERSION = "temperature-hr-v2"
 MAX_SPEED_DIFF_KMH = 0.15
 MAX_GRADE_DIFF_PCT = 0.3
 MAX_PAIR_DAYS = 42
@@ -50,7 +50,8 @@ METHOD = (
     "Hver aktivitet gir én observasjon per standardisert hastighet. "
     "Modellen pares bare innenfor samme hastighet og samme temperaturkilde. "
     "Matchingen maksimerer antall unike par, og velger deretter minst forskjell i fart, "
-    "stigning, tidsavstand og segmentvarighet. Puls inngår ikke i matchingen. "
+    "stigning, tidsavstand og segmentvarighet. En paret aktivitet kan byttes mot en uparet "
+    "aktivitet når antallet par er uendret og kostnaden blir lavere. Puls inngår ikke i matchingen. "
     "Temperaturkoeffisienten er medianen av parvise forskjeller i puls delt på forskjell i temperatur, "
     "regnet fra den kaldeste til den varmeste aktiviteten i paret."
 )
@@ -282,6 +283,27 @@ def match_activity_pairs(rows: list[dict[str, Any]], max_days: int = MAX_PAIR_DA
                     break
             if improved:
                 break
+        if improved:
+            continue
+
+        matched_nodes = {node for key in matched_keys for node in key}
+        unmatched = [index for index in range(len(activity_ids)) if index not in matched_nodes]
+        for pair_index, (left, right) in enumerate(matched_keys):
+            for free in unmatched:
+                for kept in (left, right):
+                    key = (min(kept, free), max(kept, free))
+                    if key not in edge_pairs:
+                        continue
+                    proposal = list(matched_keys)
+                    proposal[pair_index] = key
+                    if total_cost(proposal) < current:
+                        matched_keys = proposal
+                        improved = True
+                        break
+                if improved:
+                    break
+            if improved:
+                break
 
     selected = [edge_pairs[key] for key in matched_keys]
     selected.sort(key=lambda pair: (pair["left"]["activity_id"], pair["right"]["activity_id"]))
@@ -349,7 +371,12 @@ def _summarize_pairs(
     matched = match_activity_pairs(rows, max_days)
     pairs = [_pair_observation(pair) for pair in matched]
     coefficients = [pair["coefficient"] for pair in pairs]
-    temperatures = [float(row["temperature"]) for row in rows]
+    matched_ids = {pair["cold_id"] for pair in pairs} | {pair["warm_id"] for pair in pairs}
+    temperatures = [
+        float(row["temperature"])
+        for row in rows
+        if not pairs or row["activity_id"] in matched_ids
+    ]
     pair_days = sorted({pair["cold_day"] for pair in pairs} | {pair["warm_day"] for pair in pairs})
     seasons: dict[str, int] = {}
     for day in pair_days:
