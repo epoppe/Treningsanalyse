@@ -1,4 +1,4 @@
-"""Felles historisk klassifisering for terskel- og VO2-analyse.
+"""Felles historisk klassifisering for terskel-, VO2- og volumanalyse.
 
 Laster løpeaktiviteter, runder og terskelhistorikk samlet.
 Klassifiserer hver aktivitet én gang med lokale terskler.
@@ -6,6 +6,7 @@ Klassifiserer hver aktivitet én gang med lokale terskler.
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional
 
@@ -24,6 +25,19 @@ MIN_RUNNING_ACTIVITIES = 1
 
 def daterange_contains(day: date, start: date, end: date) -> bool:
     return start <= day <= end
+
+
+def validated_duration_minutes(duration_seconds: Any) -> Optional[float]:
+    """Gyldig varighet i minutter. Manglende eller ugyldig verdi blir ikke null."""
+    if duration_seconds is None or isinstance(duration_seconds, bool):
+        return None
+    try:
+        seconds = float(duration_seconds)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return seconds / 60.0
 
 
 def load_running_activities(db: Session, start: date, end: date) -> list[Activity]:

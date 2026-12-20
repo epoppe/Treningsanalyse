@@ -1,6 +1,6 @@
 # VO2-intervalløkter og fart ved samme puls
 
-`GET /api/analysis/personal/vo2-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom antall klassifiserte VO2-intervalløkter og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md` og `docs/THRESHOLD_SPEED_RESPONSE.md`. Felles lasting og historisk klassifisering ligger i `classified_session_basis`. Analysen skriver ingenting og kaller ikke Garmin.
+`GET /api/analysis/personal/vo2-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom antall klassifiserte VO2-intervalløkter og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md` og `docs/THRESHOLD_SPEED_RESPONSE.md`. Felles lasting og historisk klassifisering ligger i `classified_session_basis`. Samme grunnlag brukes av `docs/EASY_VOLUME_SPEED_RESPONSE.md`. Analysen skriver ingenting og kaller ikke Garmin.
 
 ## Parametere
 
