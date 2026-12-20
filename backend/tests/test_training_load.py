@@ -242,6 +242,25 @@ class TrainingLoadTests(unittest.TestCase):
         self.assertEqual(rest["form_quality"], "INSUFFICIENT_HISTORY")
         self.assertEqual(self.service.daily_load(START, rest_end)[-1]["coverage_status"], "rest")
 
+    def test_confirmed_rest_before_first_activity_ignores_view_period(self):
+        end = START + 41 * DAY
+        record_coverage(self.db, START, end)
+        self.activity("late", end, original_tss=40)
+        self.db.flush()
+        short = self.service.calculate_training_load_metrics(end - 6 * DAY, end)["data"]
+        long = self.service.calculate_training_load_metrics(START, end)["data"]
+        for field in (
+            "coverage_last_7_days", "coverage_last_42_days", "missing_days_last_7_days",
+            "missing_days_last_42_days", "longest_gap_last_42_days", "consecutive_known_days",
+            "atl_quality", "ctl_quality", "form_quality",
+        ):
+            self.assertEqual(short["summary"][field], long["summary"][field], field)
+        self.assertEqual(short["summary"]["ctl_quality"], "GOOD")
+        self.assertEqual(short["summary"]["form_quality"], "GOOD")
+        self.assertEqual(short["daily_data"][-1]["ctl"], long["daily_data"][-1]["ctl"])
+        self.assertEqual(short["daily_data"][-1]["atl"], long["daily_data"][-1]["atl"])
+        self.assertEqual(short["daily_data"][-1]["form"], long["daily_data"][-1]["form"])
+
     def test_missing_week_days_and_long_gap_reduce_quality(self):
         end = self.fill(START, 60, skip={54, 56, 58})
         summary = self.quality(end)

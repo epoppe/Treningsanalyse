@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, defer
 
 from ..database.models import Activity, ActivityLoadEstimate, DailyTrainingLoad
 from ..metrics.dependency_graph import METRIC_DEPENDENCIES
-from .activity_coverage import covered_dates
+from .activity_coverage import covered_dates, earliest_covered_day
 from .activity_time import activity_local_date, local_date_from_utc
 from .phase_timing import measure_phase
 from .metric_provenance_service import (
@@ -362,7 +362,13 @@ class TrainingStressService:
             row.day: row for row in self.db.query(DailyTrainingLoad)
             .filter(DailyTrainingLoad.day <= end).all()
         }
-        first = min(min(by_day, default=start), min(saved, default=start), start)
+        # Quality history includes confirmed rest before the first activity,
+        # even when the requested display period starts later.
+        anchors = [start, min(by_day, default=start), min(saved, default=start)]
+        covered_from = earliest_covered_day(self.db, end)
+        if covered_from is not None:
+            anchors.append(covered_from)
+        first = min(anchors)
         covered = covered_dates(self.db, first, end)
         result = []
         changed = 0

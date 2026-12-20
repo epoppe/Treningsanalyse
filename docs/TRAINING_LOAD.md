@@ -65,8 +65,8 @@ godt historikken frem til den aktuelle dagen dekker belastningen.
 `activity` og `rest` er kjent belastning. `unknown` og `incomplete` er ukjent.
 Vinduene er de siste 7 og 42 kalenderdagene, uavhengig av valgt visningsperiode,
 og bruker aldri senere dager. Historikken starter ved første dag med aktivitet,
-ufullstendig økt eller bekreftet hvile. Tidligere ukjente dager telles ikke som
-hull. Når historikken er kortere enn vinduet, er dekningsandelen basert på de
+ufullstendig økt eller bekreftet hvile, også når hvilen ligger før første økt
+og før valgt visningsperiode. Tidligere ukjente dager telles ikke som hull. Når historikken er kortere enn vinduet, er dekningsandelen basert på de
 dagene som finnes.
 
 - ATL: `GOOD` ved 7 av 7 kjente dager, `MODERATE` ved 5–6, ellers `LOW`.

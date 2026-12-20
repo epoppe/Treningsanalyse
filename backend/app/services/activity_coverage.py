@@ -40,6 +40,14 @@ def record_coverage(db: Session, start: date, end: date) -> None:
     db.flush()
 
 
+def earliest_covered_day(db: Session, end: date) -> date | None:
+    """Første bekreftede dag på eller før sluttdato. Leser intervallene én gang."""
+    starts = [left for left, _right in _intervals(
+        db.query(SyncState).filter_by(key=_KEY).one_or_none()
+    ) if left <= end]
+    return min(starts) if starts else None
+
+
 def covered_dates(db: Session, start: date, end: date) -> set[date]:
     state = db.query(SyncState).filter_by(key=_KEY).one_or_none()
     days = set()
