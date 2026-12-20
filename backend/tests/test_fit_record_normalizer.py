@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_data_storage, get_garmin_client
 from app.routers import activities
+from app.layers.raw_access import materialize_fit_series_from_raw
 from app.services.fit_record_normalizer import normalize_fit_records, normalize_timestamp
 from app.services.sync_modules.fit_sync_service import FitSyncService
 from app.storage import DataStorage
@@ -161,6 +162,42 @@ class FitRecordNormalizerTests(unittest.TestCase):
         self.assertEqual(rows[0]["distance"], 10000.0)
         self.assertEqual(diagnostics["missing_distance"], 0)
 
+    def test_legacy_aliases_are_normalized(self):
+        rows, diagnostics = normalize([
+            {
+                "time": "2026-06-01T08:00:00Z",
+                "latitude": 59.91,
+                "longitude": 10.75,
+                "enhancedSpeed": 3.1,
+                "heartrate": 142,
+                "enhanced_distance": 115,
+                "enhancedAltitude": -3.0,
+            },
+            {
+                "record_timestamp": "2026-06-01T08:00:01Z",
+                "enhancedDistance": 130.5,
+                "hr": 0.0,
+                "speed": 2.9,
+                "altitude": 0.0,
+            },
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["speed"], 3.1)
+        self.assertEqual(rows[0]["heart_rate"], 142.0)
+        self.assertEqual(rows[0]["distance"], 115.0)
+        self.assertEqual(rows[0]["altitude"], -3.0)
+        self.assertEqual(rows[1]["heart_rate"], 0.0)
+        self.assertEqual(rows[1]["distance"], 130.5)
+        self.assertEqual(rows[1]["altitude"], 0.0)
+        self.assertEqual(diagnostics["enhanced_speed"], 1)
+
+    def test_canonical_zero_is_not_replaced_by_alias(self):
+        rows, _ = normalize([
+            parsed_record(enhanced_speed=0.0, enhancedSpeed=4.2, speed=3.5, heart_rate=0.0, heartrate=150)
+        ])
+        self.assertEqual(rows[0]["speed"], 0.0)
+        self.assertEqual(rows[0]["heart_rate"], 0.0)
+
     def test_normalization_is_linear_for_twenty_thousand_records(self):
         records = [
             parsed_record(
@@ -234,6 +271,36 @@ class FitRecordStoragePathTests(unittest.TestCase):
         self.assertEqual(sync_records[0]["speed"], 0.0)
         self.assertIsNone(sync_records[0]["heart_rate"])
         self.assertEqual(sync_records[0]["distance"], 1250.5)
+
+    def test_raw_materialization_preserves_legacy_aliases(self):
+        saved = {}
+
+        class FakeStorage:
+            def get_activity_details(self, activity_id):
+                return saved.get("frame")
+
+            def save_activity_details(self, records, replace_activity_ids=None):
+                saved["records"] = records
+                saved["frame"] = pd.DataFrame(records)
+
+        frame = materialize_fit_series_from_raw(
+            ACTIVITY_ID,
+            {
+                "records": [
+                    {
+                        "timestamp": "2026-06-01T08:00:00Z",
+                        "enhancedSpeed": 3.1,
+                        "heartrate": 142,
+                        "enhanced_distance": 115,
+                    }
+                ]
+            },
+            FakeStorage(),
+        )
+        self.assertIsNotNone(frame)
+        self.assertEqual(saved["records"][0]["speed"], 3.1)
+        self.assertEqual(saved["records"][0]["heart_rate"], 142.0)
+        self.assertEqual(saved["records"][0]["distance"], 115.0)
 
     def test_parquet_roundtrip_preserves_values_and_utc(self):
         records, _ = normalize_fit_records(ACTIVITY_ID, self.details, log_diagnostics=False)
