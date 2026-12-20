@@ -141,6 +141,7 @@ test_*.py
 !backend/tests/test_metric_provenance.py
 !backend/tests/test_layer_boundaries.py
 !backend/tests/test_fit_record_normalizer.py
+!backend/tests/test_steady_running_segments.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py
@@ -174,6 +175,7 @@ test_*.py
 !docs/DATABASE_MIGRATIONS.md
 !docs/CI.md
 !docs/DATA_LAYERS.md
+!docs/STEADY_RUNNING_SEGMENTS.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md

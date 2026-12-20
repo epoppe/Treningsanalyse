@@ -18,6 +18,7 @@ DERIVED_MODULES = (
     "services/mcp_derived_metrics_service.py",
     "services/coaching_analysis_service.py",
     "services/training_stress_service.py",
+    "services/steady_running_segment_service.py",
 )
 
 # Mønstre som ikke skal forekomme i lag 3-kilde
