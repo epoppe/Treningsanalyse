@@ -42,6 +42,20 @@ class GarminClientSyncTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    async def test_training_load_is_separate_from_epoc(self):
+        summary = {"activityTrainingLoad": 80}
+        data = {"summaryDTO": summary}
+        self.auth.connectapi_hook = lambda path, **kw: data
+        self.assertIsNone(self.client._extract_activity_summary_metrics(data)["epoc"])
+        summary["epoc"] = 43.5
+        for result in (await self.client.get_activity_summary_metrics("1"),
+                       await self.client.get_activity_training_effect("1")):
+            self.assertEqual(result["epoc"], 43.5)
+            self.assertEqual(result["training_load"], 80)
+        epoc = await self.client.get_activity_epoc_data("1")
+        self.assertEqual(epoc["epoc"], 43.5)
+        self.assertEqual(epoc["activity_training_load"], 80)
+
     async def test_get_activities_returns_list(self):
         self.auth.connectapi_hook = lambda path, **kw: [{"activityId": 1}]
         result = await self.client.get_activities(

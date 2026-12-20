@@ -649,7 +649,8 @@ class GarminClient:
                 summary = activity_data['summaryDTO']
 
                 epoc_data = {
-                    "activity_training_load": summary.get('activityTrainingLoad'),  # Dette er EPOC
+                    "activity_training_load": summary.get("activityTrainingLoad"),
+                    "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
                     "training_effect": summary.get('trainingEffect'),
                     "aerobic_training_effect": summary.get('aerobicTrainingEffect'),
                     "anaerobic_training_effect": summary.get('anaerobicTrainingEffect'),
@@ -705,7 +706,8 @@ class GarminClient:
                     "aerobic_te_message": summary.get('aerobicTrainingEffectMessage'),
                     "anaerobic_te_message": summary.get('anaerobicTrainingEffectMessage'),
                     "training_effect_label": summary.get('trainingEffectLabel'),
-                    "training_load": summary.get('activityTrainingLoad')
+                    "training_load": summary.get("activityTrainingLoad"),
+                    "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
                 }
 
                 logger.info(f"Hentet Training Effect for aktivitet {activity_id}: "
@@ -812,6 +814,7 @@ class GarminClient:
             "recovery_time": self._extract_activity_recovery_time_minutes(activity_data, summary),
             "activity_body_battery_delta": summary.get("differenceBodyBattery"),
             "training_load": summary.get("activityTrainingLoad"),
+            "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
             "aerobic_training_effect": summary.get("aerobicTrainingEffect") or summary.get("trainingEffect"),
             "anaerobic_training_effect": summary.get("anaerobicTrainingEffect"),
             "training_effect_label": summary.get("trainingEffectLabel"),
