@@ -18,6 +18,8 @@ from .classified_session_basis import (
     classify_running_activities,
     load_period_classifications,
     load_running_activities,
+    manual_review_block_diagnostics,
+    manual_review_summary,
 )
 from .load_speed_response_service import (
     DEFAULT_MONTHS,
@@ -87,6 +89,16 @@ def _diagnostic(row: dict[str, Any]) -> dict[str, Any]:
         "historical_thresholds_available": row["historical_thresholds_available"],
         **(
             {
+                "automatic_session_type": row.get("automatic_session_type"),
+                "effective_session_type": row.get("effective_session_type"),
+                "classification_origin": row.get("classification_origin"),
+                "manual_review_applied": row.get("manual_review_applied"),
+            }
+            if "automatic_session_type" in row
+            else {}
+        ),
+        **(
+            {
                 "interval_structure_source": row.get("interval_structure_source"),
                 "lap_structure_quality": row.get("lap_structure_quality"),
                 "fit_structure_quality": row.get("fit_structure_quality"),
@@ -106,6 +118,7 @@ def _block_training(
     block: dict[str, Any],
     activities: list[Any],
     classifications: dict[str, dict[str, Any]],
+    use_manual_session_reviews: bool = False,
 ) -> dict[str, Any]:
     rows = load_period_classifications(block, activities, classifications)
     running_count = len(rows)
@@ -138,7 +151,7 @@ def _block_training(
         and block["speed_change_pct"] is not None
         and block["average_weekly_tss"] is not None
     )
-    return {
+    result = {
         **block,
         "running_activity_count": running_count,
         "classified_running_activity_count": classified_count,
@@ -153,6 +166,9 @@ def _block_training(
         "vo2_valid": valid,
         "vo2_exclusion_reasons": reasons,
     }
+    if use_manual_session_reviews:
+        result.update(manual_review_block_diagnostics(rows))
+    return result
 
 
 def _association(blocks: list[dict[str, Any]], exposure_key: str, outcome_key: str, flag: str) -> dict[str, Any]:
@@ -198,15 +214,24 @@ def vo2_speed_response(
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
     storage: Optional[DataStorage] = None,
     use_fit_interval_fallback: bool = False,
+    use_manual_session_reviews: bool = False,
 ) -> dict[str, Any]:
     base = load_speed_response(db, as_of, months, target_hr_bpm)
     start = date.fromisoformat(base["start_date"])
     end = date.fromisoformat(base["end_date"])
     activities = load_running_activities(db, start, end) if base["blocks"] else []
     classifications = classify_running_activities(
-        db, storage, activities, use_fit_interval_fallback=use_fit_interval_fallback
+        db,
+        storage,
+        activities,
+        use_fit_interval_fallback=use_fit_interval_fallback,
+        use_manual_session_reviews=use_manual_session_reviews,
+        as_of_date=as_of,
     )
-    blocks = [_block_training(block, activities, classifications) for block in base["blocks"]]
+    blocks = [
+        _block_training(block, activities, classifications, use_manual_session_reviews)
+        for block in base["blocks"]
+    ]
     valid_blocks = [block for block in blocks if block["vo2_valid"]]
     exclusion_counts: dict[str, int] = {}
     for block in blocks:
@@ -286,4 +311,6 @@ def vo2_speed_response(
         from .interval_structure_resolver import summarize_interval_sources
 
         payload["interval_source_summary"] = summarize_interval_sources(list(classifications.values()))
+    if use_manual_session_reviews:
+        payload["manual_session_review_summary"] = manual_review_summary(blocks, activities, classifications)
     return payload

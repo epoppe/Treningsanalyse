@@ -500,6 +500,7 @@ def get_threshold_speed_response(
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
     use_fit_interval_fallback: bool = Query(False),
+    use_manual_session_reviews: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -511,6 +512,7 @@ def get_threshold_speed_response(
             target_hr_bpm,
             storage,
             use_fit_interval_fallback,
+            use_manual_session_reviews,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -525,6 +527,7 @@ def get_vo2_speed_response(
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
     use_fit_interval_fallback: bool = Query(False),
+    use_manual_session_reviews: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -536,6 +539,7 @@ def get_vo2_speed_response(
             target_hr_bpm,
             storage,
             use_fit_interval_fallback,
+            use_manual_session_reviews,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -550,6 +554,7 @@ def get_easy_volume_speed_response(
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
     use_fit_interval_fallback: bool = Query(False),
+    use_manual_session_reviews: bool = Query(False),
 ) -> dict:
     if as_of_date is not None and day is not None and as_of_date != day:
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
@@ -561,6 +566,7 @@ def get_easy_volume_speed_response(
             target_hr_bpm,
             storage,
             use_fit_interval_fallback,
+            use_manual_session_reviews,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
