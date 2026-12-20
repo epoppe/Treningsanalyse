@@ -400,11 +400,12 @@ class AdaptiveCoachingV4Tests(unittest.TestCase):
                 with patch.object(self.ppap, "get_readiness_component", return_value=80.0):
                     with patch.object(self.ppap, "get_tsb", return_value=4.0):
                         with patch.object(self.ppap, "get_ctl", return_value=40.0):
-                            with patch.object(self.ppap, "get_atl", return_value=70.0):  # ACWR 1.75
+                            with patch.object(self.ppap, "get_acwr", return_value=1.75):
                                 with patch.object(self.ppap, "get_hrv_delta_pct", return_value=0.0):
                                     result = service.recommend(date(2026, 5, 28), engine="cascade")
         acwr_trace = [t for t in result["decision_trace"] if t.get("factor") == "acwr_diagnostic"]
         self.assertTrue(acwr_trace)
+        self.assertEqual(acwr_trace[0]["value"], 1.75)
         self.assertEqual(acwr_trace[0]["effect"], "diagnostic_only_not_primary_guardrail")
 
     def test_hot_hilly_does_not_break_intensity(self):

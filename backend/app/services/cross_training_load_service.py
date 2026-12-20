@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 
 CYCLING_KEYS = {
     "cycling",
@@ -30,8 +31,8 @@ class CrossTrainingLoadService:
         type_key = type_key.lower()
         duration_min = (float(activity.duration) / 60.0) if activity.duration else 0.0
         te = float(activity.total_training_effect or 0)
-        tss = float(activity.training_stress_score or activity.epoc or 0)
-        hard = te >= 3.5 or tss >= 70 or duration_min >= 75
+        tss = activity_tss(activity)
+        hard = te >= 3.5 or (tss is not None and tss >= 70) or duration_min >= 75
         modality = self._modality(type_key)
         if modality == "running":
             return {

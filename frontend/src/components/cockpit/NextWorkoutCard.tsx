@@ -13,6 +13,13 @@ import {
 } from "./cockpitUtils";
 import { cn } from "@/lib/utils";
 
+const INTENSITY_LABELS: Record<string, string> = {
+  adaptive_lt1: "aerob terskel (LT1)",
+  adaptive_lt2: "anaerob terskel (LT2)",
+  critical_speed: "kritisk fart",
+  rpe_fallback: "opplevd anstrengelse",
+};
+
 function TargetRow({ label, value }: { label: string; value: string | null }) {
   if (!value) return null;
   return (
@@ -31,7 +38,7 @@ function derivedMetricsIncomplete(data: TodayDashboardPayload): boolean {
 }
 
 function AlternativeCard({ option, index }: { option: Record<string, unknown>; index: number }) {
-  const type = String(option.workout_type || option.type || "easy_run");
+  const type = String(option.workout_type || option.type);
   const prescription = (option.prescription || option.workout_prescription) as
     | Record<string, unknown>
     | undefined;
@@ -53,95 +60,97 @@ function AlternativeCard({ option, index }: { option: Record<string, unknown>; i
 
 export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
   const rec = data.recommendation;
+  const advice = data.decision_explanation?.advice;
   const status = rec?.decision_status;
   const prescription = rec?.prescription;
-  const workoutType = rec?.workout_type || rec?.workout?.type;
-  const title = prescription?.title || workoutTypeLabel(workoutType);
+  const main = prescription?.main_set;
+  const workoutType = prescription?.workout_type || rec?.workout_type || rec?.workout?.type;
+  const title = workoutType ? workoutTypeLabel(workoutType) : prescription?.title;
   const mainSummary = mainSetSummary(prescription);
-  const hr =
-    formatHrRange(prescription?.target_hr || prescription?.main_set?.target_hr || rec?.workout?.target_hr) ||
-    null;
-  const pace =
-    formatPaceRange(
-      prescription?.target_pace || prescription?.main_set?.target_pace || rec?.workout?.target_pace,
-    ) || null;
-  const rpe = formatRpeRange(prescription?.target_rpe || prescription?.main_set?.target_rpe) || null;
-  const isAbstain = status === "abstain" || status === "insufficient_data";
-  const alternatives = (rec?.safe_alternatives || data.decision_explanation?.alternatives || []).slice(0, 2);
+  const duration = prescription?.total_duration_min ?? rec?.workout?.duration_min;
+  const hr = formatHrRange(main?.target_hr ?? prescription?.target_hr ?? rec?.workout?.target_hr);
+  const source = main?.intensity_source || prescription?.intensity?.source || prescription?.intensity_source;
+  const omitPace = main?.pace_omitted_reason || main?.target_pace_sec_km === null ||
+    prescription?.pace_certainty === "low" || prescription?.limitations?.includes("prefer_hr_or_rpe") ||
+    prescription?.intensity?.limitations?.includes("missing_pace_data");
+  const pace = omitPace ? null : formatPaceRange(
+    main?.target_pace_sec_km ?? main?.target_pace ?? prescription?.target_pace ?? rec?.workout?.target_pace,
+  );
+  const rpe = formatRpeRange(prescription?.target_rpe || main?.target_rpe);
+  const isAbstain = !title || status === "abstain" || status === "insufficient_data";
+  const isRest = workoutType === "rest";
+  // Rangerte kandidater kan være utelukket. Bare vis eksplisitte alternativer.
+  const alternatives = (rec?.safe_alternatives || []).filter((option) => {
+    const type = option.workout_type || option.type;
+    return type && option.eligible !== false && (isAbstain || type !== workoutType);
+  }).slice(0, 2);
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 bg-slate-900 px-4 py-3 text-white">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-300">
-          Neste økt
+          Neste økt{!isAbstain && advice ? ` · ${advice.assessment}` : ""}
         </p>
         {!isAbstain ? (
           <>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-            {mainSummary ? (
+            {!isRest && mainSummary ? (
               <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-slate-200">{mainSummary}</pre>
             ) : null}
-            {prescription?.total_duration_min ? (
+            {!isRest && duration ? (
               <p className="mt-2 text-sm text-slate-300">
-                Total ~{prescription.total_duration_min} min
+                Totalt ca. {Array.isArray(duration) ? duration.join("–") : duration} min
               </p>
-            ) : rec?.workout?.duration_min ? (
-              <p className="mt-2 text-sm text-slate-300">Total ~{rec.workout.duration_min} min</p>
             ) : null}
           </>
         ) : (
           <>
-            <h2 className="mt-1 text-xl font-semibold tracking-tight">To trygge alternativer</h2>
-            <p className="mt-1 text-sm text-slate-300">
-              Evidensten er for svak til én entydig anbefaling — velg det tryggeste alternativet.
-            </p>
+            <h2 className="mt-1 text-xl font-semibold tracking-tight">
+              {advice?.assessment || "Ingen entydig anbefaling"}
+            </h2>
           </>
         )}
       </div>
 
       <div className="space-y-3 px-4 py-4">
-        {derivedMetricsIncomplete(data) ? (
+        {advice?.limitations.length || (!advice && derivedMetricsIncomplete(data)) ? (
           <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-            Rådet bruker ferske grunndata. Avledede metrikker mangler, så konfidensen er senket.
+            {advice?.limitations[0] || "Avledede beregninger mangler. Rådet er mer usikkert."}
           </p>
         ) : null}
-        {!isAbstain ? (
+        {!isAbstain && !isRest ? (
           <>
             <div className="space-y-1.5">
               <TargetRow label="Puls" value={hr} />
               <TargetRow label="Tempo" value={pace} />
               <TargetRow label="Anstrengelse" value={rpe} />
             </div>
-            {prescription?.pace_certainty === "low" || !pace ? (
+            {prescription && !pace ? (
               <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                Bruk puls/RPE — tempomål er mindre sikkert.
+                Usikkert tempomål. Styr etter {hr ? "puls og " : ""}opplevd anstrengelse.
               </p>
             ) : null}
-            {prescription?.intensity_source ? (
+            {source && INTENSITY_LABELS[source] && (pace || source === "rpe_fallback") ? (
               <p className="text-xs text-slate-500">
-                Intensitet basert på {prescription.intensity_source}.
+                Intensitet basert på {INTENSITY_LABELS[source]}.
               </p>
             ) : null}
-            <div className="flex items-center gap-2">
-              <EvidenceBadge evidence={evidenceBand(rec?.evidence_strength)} />
-              <span className="text-[11px] text-slate-500">
-                Konfidens {rec?.confidence != null ? `${Math.round(rec.confidence * 100)}%` : "—"}
-              </span>
-            </div>
           </>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {alternatives.length > 0 ? (
-              alternatives.map((option, index) => (
-                <AlternativeCard key={index} option={option as Record<string, unknown>} index={index} />
-              ))
-            ) : (
-              <p className="text-sm text-slate-600">
-                Ingen trygge alternativer returnert — velg rolig økt eller hvile.
-              </p>
-            )}
+        ) : null}
+        {rec?.evidence_strength != null || advice?.confidence_reduced ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            {rec?.evidence_strength != null ? <EvidenceBadge evidence={evidenceBand(rec.evidence_strength)} /> : null}
+            {advice?.confidence_reduced ? "Redusert sikkerhet i rådet" : null}
           </div>
-        )}
+        ) : null}
+        {alternatives.length > 0 && (isAbstain || status === "weak_preference") ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {alternatives.map((option, index) => (
+              <AlternativeCard key={index} option={option} index={index} />
+            ))}
+          </div>
+        ) : null}
+        {advice?.adjustment ? <p className="text-sm text-slate-700">{advice.adjustment}</p> : null}
 
         <Link
           href="/plan"

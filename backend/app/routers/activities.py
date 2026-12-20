@@ -10,6 +10,7 @@ from ..services.garmin_client import GarminClient
 from ..services.power_service import PowerService
 from ..storage import DataStorage
 from ..dependencies import get_data_storage, get_garmin_client
+from ..services.training_stress_service import activity_tss
 from ..services.vo2_max_resolver import build_vo2_max_precise_lookup, resolve_vo2_max_precise
 import plotly.graph_objects as go
 import plotly.io as pio
@@ -142,7 +143,7 @@ def get_activities_by_date_range(
                 "totalTrainingEffect": act.total_training_effect,
                 "totalAnaerobicTrainingEffect": act.total_anaerobic_training_effect,
                 "epoc": act.epoc,  # Exercise Post Oxygen Consumption (kun fra juli 2021)
-                "trainingStressScore": act.training_stress_score,  # TSS - beregnet for alle aktiviteter
+                "trainingStressScore": activity_tss(act),
                 "averagePowerWatts": average_power_watts,  # Power i watt
                 "lactateThresholdSpeed": act.lactate_threshold_speed,  # Lactate threshold speed
                 "temperature": act.temperature,
@@ -277,7 +278,8 @@ def get_activities(
                     "trainingReadinessScore": act.training_readiness_score,
                     "totalTrainingEffect": act.total_training_effect,
                     "totalAnaerobicTrainingEffect": act.total_anaerobic_training_effect,
-                    "epoc": act.epoc,  # Exercise Post Oxygen Consumption (også brukt som TSS)
+                    "epoc": act.epoc,  # Exercise Post Oxygen Consumption
+                    "trainingStressScore": activity_tss(act),
                     "averagePowerWatts": average_power_watts,  # Power i watt
                     "lactateThresholdSpeed": act.lactate_threshold_speed,  # Lactate threshold speed
                     "temperature": act.temperature,
@@ -381,6 +383,7 @@ def get_new_activities(
                 "totalTrainingEffect": act.total_training_effect,
                 "totalAnaerobicTrainingEffect": act.total_anaerobic_training_effect,
                 "epoc": act.epoc,
+                "trainingStressScore": activity_tss(act),
                 "averagePowerWatts": average_power_watts,
                 "lactateThresholdSpeed": act.lactate_threshold_speed,
                 "temperature": act.temperature,
@@ -475,6 +478,8 @@ async def read_activity_details(
             # Dette skal i teorien ikke skje hvis lagring var vellykket
             raise HTTPException(status_code=500, detail="Klarte ikke å hente data etter lagring.")
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Feil under henting av aktivitetsdetaljer for {activity_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"En feil oppstod: {str(e)}")

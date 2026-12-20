@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # Algoritmeversjoner — bump ved endring i beregningslogikk
 ALGORITHM_VERSIONS = {
-    "training_stress_score": "tss-epoc-v1",
+    "training_stress_score": "tss-intensity-v2",
     "average_power": "power-estimate-v1",
     "running_economy": "re-speed-hr-v1",
     "negative_split_percent": "neg-split-v1",
@@ -124,6 +124,11 @@ def record_activity_metrics_from_results(
 
     for flag, metric_key in RESULT_FLAG_TO_METRIC.items():
         if not results.get(flag):
+            continue
+        if metric_key == "training_stress_score" and getattr(activity, "tss_source_hash", None):
+            # persist_activity_load atomically stages metric-specific inputs and
+            # quality. Other metrics' skips/errors must not overwrite them.
+            recorded.append(metric_key)
             continue
         try:
             upsert_metric_provenance(

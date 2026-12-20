@@ -1,8 +1,10 @@
 /** Delte norske etiketter for bakgrunns-synkjobber (backend job_type / status). */
+import type { ImportStatus } from '@/types/syncJob';
 
 export const JOB_TYPE_LABELS: Record<string, string> = {
   activities_sync: 'Aktiviteter (+ FIT)',
-  new_activities_sync: 'Nye aktiviteter (hel pipeline)',
+  new_activities_sync: 'Nye og endrede aktiviteter',
+  metrics_retry: 'Nytt beregningsforsøk',
   full_sync: 'Full synkronisering',
   health_sync: 'Helsedata',
   fit_download: 'FIT-nedlasting',
@@ -17,7 +19,11 @@ export function jobTypeLabel(jobType?: string): string {
   return JOB_TYPE_LABELS[jobType] ?? jobType;
 }
 
-export function syncStatusLabel(status: string): string {
+export function syncStatusLabel(status: string, outcome?: ImportStatus): string {
+  if (outcome === 'PARTIAL_SUCCESS') {
+    return status === 'failed' ? 'Delvis lagret – import avbrutt' : 'Fullført med mangler';
+  }
+  if (status === 'completed' && outcome === 'SUCCESS_EMPTY') return 'Ingen økter i perioden';
   switch (status) {
     case 'completed':
       return 'Fullført';

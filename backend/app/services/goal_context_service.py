@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, joinedload
+
+from ..database.models.activity import Activity
 
 from ..config import get_settings
 from ..storage import DataStorage
 from .adaptive_threshold_service import AdaptiveThresholdService
+from ..utils.activity_filters import is_running_activity
+from .activity_time import activity_local_date
+from .training_stress_service import activity_date_bounds
 from .ppap_metrics_service import PpapMetricsService
 
 SUPPORTED_EVENTS = ("5k", "10k", "half_marathon", "marathon")
@@ -195,3 +200,139 @@ class GoalContextService:
             return date.fromisoformat(str(value)[:10])
         except ValueError:
             return None
+
+
+PERFORMANCE_DISTANCES = {
+    "600m": 600.0,
+    "1k": 1000.0,
+    "5k": 5000.0,
+    "10k": 10000.0,
+    "half": 21097.5,
+}
+SHORT_DISTANCES = {"600m", "1k"}
+ENDURANCE_DISTANCES = {"5k", "10k"}
+
+
+def performance_history(db: Session, day: date, storage: Optional[DataStorage] = None) -> Dict[str, Any]:
+    """Distansespesifikke estimater. 600 m og 1 km bruker ikke utholdenhetsmodellen."""
+    goals = GoalContextService(db, storage)
+    rows = (
+        db.query(Activity)
+        .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+        .filter(
+            Activity.start_time.isnot(None),
+            Activity.distance.isnot(None),
+            Activity.duration.isnot(None),
+            activity_date_bounds(None, day),
+        )
+        .all()
+    )
+    distances = []
+    for key, meters in PERFORMANCE_DISTANCES.items():
+        current = _estimate_distance(goals, rows, key, meters, day)
+        history = []
+        for horizon in (30, 90, 180):
+            previous_day = day - timedelta(days=horizon)
+            previous = _estimate_distance(goals, rows, key, meters, previous_day)
+            change = None
+            if current["estimate_sec"] is not None and previous["estimate_sec"] is not None:
+                change = round(current["estimate_sec"] - previous["estimate_sec"], 1)
+            history.append({
+                "days": horizon,
+                "as_of": previous_day.isoformat(),
+                "estimate_sec": previous["estimate_sec"],
+                "change_sec": change,
+            })
+        current["history"] = history
+        distances.append(current)
+    return {
+        "as_of": day.isoformat(),
+        "distances": distances,
+        "note": "Negative endring betyr raskere estimat. Modellene er distansespesifikke og ikke en løpsgaranti.",
+    }
+
+
+def _estimate_distance(
+    goals: GoalContextService,
+    rows: List[Activity],
+    key: str,
+    meters: float,
+    day: date,
+) -> Dict[str, Any]:
+    efforts = []
+    for activity in rows:
+        if activity_local_date(activity) > day:
+            continue
+        if not is_running_activity(activity, include_treadmill=False):
+            continue
+        observed = _observed_time(float(activity.distance), float(activity.duration), meters, key)
+        if observed is None:
+            continue
+        efforts.append({
+            "activity_id": activity.activity_id,
+            "date": activity_local_date(activity).isoformat(),
+            "distance_m": activity.distance,
+            "time_sec": round(observed, 1),
+        })
+    efforts.sort(key=lambda item: item["time_sec"])
+    model = "observed_near_distance"
+    estimate = efforts[0]["time_sec"] if efforts else None
+    confidence = 0.0
+    limitations: List[str] = []
+    if efforts:
+        confidence = 0.45 if len(efforts) < 3 else 0.7
+    elif key in SHORT_DISTANCES:
+        limitations.append("short_distance_requires_observed_effort")
+        model = "unavailable"
+    elif key in ENDURANCE_DISTANCES:
+        predicted, source, conf = goals._predicted_time("5k" if key == "5k" else "10k", day)
+        estimate, model, confidence = predicted, source or "unavailable", conf
+        limitations.append("no_near_distance_effort")
+    else:
+        lt2 = goals._thresholds.latest_lt2(day)
+        speed = lt2.get("lt2_speed_mps")
+        if speed and float(speed) > 0:
+            estimate = round(meters / (float(speed) * LT2_SPEED_FACTOR["half_marathon"]), 1)
+            model = "lt2_speed_heuristic"
+            confidence = 0.25 if lt2.get("stale") else 0.4
+            limitations.append("half_marathon_not_estimated_from_critical_speed")
+        else:
+            model = "unavailable"
+            limitations.append("no_half_marathon_basis")
+    interval = _interval(efforts, estimate, confidence)
+    return {
+        "distance": key,
+        "distance_m": meters,
+        "estimate_sec": estimate,
+        "model": model,
+        "confidence": round(confidence, 2),
+        "uncertainty_sec": interval,
+        "sample_count": len(efforts),
+        "efforts": efforts[:8],
+        "limitations": limitations,
+    }
+
+
+def _observed_time(distance_m: float, duration_s: float, target_m: float, key: str) -> Optional[float]:
+    if distance_m <= 0 or duration_s <= 0 or target_m <= 0:
+        return None
+    ratio = distance_m / target_m
+    if 0.97 <= ratio <= 1.03:
+        return duration_s * (target_m / distance_m)
+    if key in SHORT_DISTANCES:
+        return None
+    if key in ENDURANCE_DISTANCES and 0.95 <= ratio <= 1.05:
+        return duration_s * (target_m / distance_m)
+    if key == "half" and 0.95 <= ratio <= 1.05:
+        return duration_s * (target_m / distance_m)
+    return None
+
+
+def _interval(efforts: List[Dict[str, Any]], estimate: Optional[float], confidence: float) -> Optional[Dict[str, float]]:
+    if estimate is None:
+        return None
+    if len(efforts) >= 3:
+        times = sorted(item["time_sec"] for item in efforts)
+        return {"low_sec": times[0], "high_sec": times[min(len(times) - 1, max(2, len(times) // 2))]}
+    spread = max(8.0, estimate * (0.18 if confidence < 0.5 else 0.08))
+    return {"low_sec": round(max(1.0, estimate - spread), 1), "high_sec": round(estimate + spread, 1)}

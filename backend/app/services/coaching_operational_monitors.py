@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..database.models.coaching_v5 import (
     RecommendationExecution,
     RecommendationRecord,
@@ -594,7 +595,7 @@ class DataQualityTrendService:
             .all()
         }
         acts = db.query(Activity).filter(Activity.start_time >= start.isoformat()).all()
-        tss_n = sum(1 for a in acts if a.training_stress_score is not None or a.epoc is not None)
+        tss_n = sum(1 for a in acts if activity_tss(a) is not None)
 
         def coverage(present: set) -> float:
             return round(len([d for d in days if d in present]) / max(len(days), 1), 3)
@@ -604,7 +605,7 @@ class DataQualityTrendService:
             "hrv_coverage": coverage(hrv),
             "sleep_coverage": coverage(sleep),
             "rhr_coverage": coverage(rhr),
-            "tss_epoc_activity_share": round(tss_n / max(len(acts), 1), 3) if acts else 0.0,
+            "tss_activity_share": round(tss_n / max(len(acts), 1), 3) if acts else 0.0,
             "activity_count": len(acts),
             "note": "Separates input-data degradation from model degradation.",
         }

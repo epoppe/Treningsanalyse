@@ -28,6 +28,9 @@ import { RelationshipMatrixView } from "@/components/analysis/RelationshipMatrix
 import { TrainingResponsePanel } from "@/components/analysis/TrainingResponsePanel";
 import { TrendSummaryCard } from "@/components/analysis/TrendSummaryCard";
 import { CoachingEvidencePanel } from "@/components/analysis/CoachingEvidencePanel";
+import AdviceHistory from "@/components/analysis/AdviceHistory";
+import GoalHistory from "@/components/analysis/GoalHistory";
+import PersonalBaselines from "@/components/analysis/PersonalBaselines";
 import {
   AnalysisEmpty,
   AnalysisError,
@@ -410,14 +413,21 @@ export default function AnalyseWorkspace() {
         </p>
       </header>
 
-      {state.tab === "coaching" ? null : <AnalysisFiltersBar />}
-      {state.tab === "coaching" ? null : <SavedAnalysisViews />}
+      {state.tab === "coaching" || state.tab === "personlig" ? null : <AnalysisFiltersBar />}
+      {state.tab === "coaching" || state.tab === "personlig" ? null : <SavedAnalysisViews />}
       <AnalysisTabs />
 
       {state.tab === "utvikling" ? <UtviklingPanel /> : null}
       {state.tab === "sammenhenger" ? <SammenhengerPanel /> : null}
       {state.tab === "historikk" ? <HistorikkPanel /> : null}
       {state.tab === "coaching" ? <CoachingEvidencePanel /> : null}
+      {state.tab === "personlig" ? (
+        <div className="space-y-3">
+          <PersonalBaselines />
+          <GoalHistory />
+          <AdviceHistory />
+        </div>
+      ) : null}
     </div>
   );
 }

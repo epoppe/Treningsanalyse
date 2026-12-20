@@ -1,8 +1,8 @@
-"""Today cockpit HTTP wrappers — composes CoachingOrchestrator only."""
+"""HTTP-endepunkter for dagens råd, datagrunnlag og plan."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,9 +14,12 @@ from ..database.models.coaching_v5 import RecommendationRecord
 from ..database.models.activity import Activity
 from ..services.coaching_orchestrator import CoachingOrchestrator
 from ..services.comparable_session_service import ComparableSessionService
+from ..services.dashboard_advice import explain_advice
+from ..services.dashboard_data_quality import dashboard_data_quality
 from ..services.decision_historical_support_service import DecisionHistoricalSupportService
 from ..services.goal_context_service import GoalContextService
 from ..services.mesocycle_planner import MesocyclePlanner
+from ..services.phase_timing import measure_phase
 from ..services.plan_adaptation_service import PlanAdaptationService
 from ..services.plan_stability import PlanStabilityService
 from ..services.plan_vs_actual_service import PlanVsActualService
@@ -173,6 +176,15 @@ def compose_today_payload(brief: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+@router.get("/data-quality")
+def get_data_quality(
+    target_date: Optional[date] = Query(None, description="Siste dato i målevinduet"),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Datadekning til og med valgt dato og nåværende synkstatus."""
+    return dashboard_data_quality(db, target_date or date.today())
+
+
 @router.get("/today")
 def get_today_dashboard(
     target_date: Optional[date] = Query(None, description="Dato (YYYY-MM-DD), standard er i dag"),
@@ -186,13 +198,22 @@ def get_today_dashboard(
     """Single summary payload for the Today cockpit."""
     day = target_date or date.today()
     try:
-        orchestrator = CoachingOrchestrator(db, storage)
-        brief = orchestrator.training_decision_brief(
-            day,
-            persist=persist,
-            detail="standard",
-        )
-        return compose_today_payload(brief)
+        with measure_phase("coaching"):
+            brief = CoachingOrchestrator(db, storage).training_decision_brief(
+                day, persist=persist, detail="standard",
+            )
+        payload = compose_today_payload(brief)
+        quality = dashboard_data_quality(db, day)
+        payload["data_quality_overview"] = quality
+        if brief.get("status") == "ok":
+            previous = RecommendationLedgerService(db).get_latest_active_recommendation(
+                as_of_date=day - timedelta(days=1),
+            )
+            payload["decision_explanation"] = {
+                **(brief.get("decision_explanation") or {}),
+                "advice": explain_advice(brief, quality, previous),
+            }
+        return payload
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

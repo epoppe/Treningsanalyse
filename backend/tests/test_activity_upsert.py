@@ -69,6 +69,18 @@ class ApplyActivityFieldUpdatesTests(unittest.TestCase):
         self.assertFalse(changed)
         self.assertEqual(fields, [])
 
+    def test_same_utc_instant_roundtrips_sqlite_without_false_update(self):
+        activity = self._activity(start_time=datetime(2026, 7, 1, 22, 30))
+        same = datetime.fromisoformat("2026-07-02T00:30:00+02:00")
+        for overwrite in (True, False):
+            self.assertEqual(apply_activity_field_updates(
+                activity, {"start_time": same}, overwrite=overwrite
+            ), (False, []))
+        corrected = datetime(2026, 7, 1, 22, 31, tzinfo=timezone.utc)
+        self.assertEqual(apply_activity_field_updates(
+            activity, {"start_time": corrected}
+        ), (True, ["start_time"]))
+
     def test_updates_when_garmin_value_differs(self):
         activity = self._activity(vo2_max=48.0, epoc=None)
         changed, fields = apply_activity_field_updates(

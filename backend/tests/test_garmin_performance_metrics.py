@@ -7,7 +7,7 @@ from unittest.mock import patch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.database.models import Base
+from app.database.models import Base, SyncState
 from app.database.models.activity import Activity, ActivityType, GarminPerformanceMetric
 from app.services.garmin_client import GarminClient
 from app.utils.body_battery_timeseries import enrich_body_battery_day_data
@@ -47,6 +47,7 @@ class FakeGarminClient:
             "min_available_stamina": 44.0,
             "activity_body_battery_delta": -18.0,
             "training_load": 180.0,
+            "epoc": 74.0,
             "aerobic_training_effect": 4.2,
             "anaerobic_training_effect": 1.1,
             "training_effect_label": "TEMPO",
@@ -165,7 +166,8 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity.end_potential_stamina, 61.0)
         self.assertEqual(activity.min_available_stamina, 44.0)
         self.assertEqual(activity.activity_body_battery_delta, -18.0)
-        self.assertEqual(activity.epoc, 180.0)
+        self.assertEqual(activity.garmin_training_load, 180.0)
+        self.assertEqual(activity.epoc, 74.0)
         self.assertEqual(activity.total_training_effect, 4.2)
         self.assertEqual(activity.total_anaerobic_training_effect, 1.1)
         self.assertEqual(activity.training_effect_label, "TEMPO")
@@ -173,6 +175,31 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity.elapsed_duration, 2900.0)
         self.assertEqual(activity.min_elevation, 10.0)
         self.assertEqual(activity.max_elevation, 95.0)
+
+    async def test_partial_refresh_keeps_prior_measurements_and_checkpoint(self):
+        from unittest.mock import AsyncMock
+
+        day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        self.db.add(GarminPerformanceMetric(date=day, vo2_max=42, hill_score=50))
+        self.db.commit()
+        self.service.garmin_client.get_daily_garmin_performance_metrics = AsyncMock(
+            return_value={"_incomplete": ["maxmet"], "vo2_max": None, "hill_score": 52}
+        )
+        result = await self.service.sync_garmin_performance_metrics(day, day, force_refresh_recent=True)
+        self.assertEqual(result["failed_count"], 1)
+        row = self.db.query(GarminPerformanceMetric).one()
+        self.assertEqual((row.vo2_max, row.hill_score), (42, 52))
+        self.assertIsNone(self.db.query(SyncState).filter_by(key="garmin_performance_metrics").first())
+
+    async def test_fit_scan_matches_string_ids_and_only_requests_missing_rows(self):
+        day = datetime(2026, 6, 2, 12)
+        for key in ("1", "2", "3"):
+            self.db.add(Activity(activity_id=key, start_time=day, duration=1800,
+                                 detailed_metrics={"records": [] if key == "2" else [{"speed": 3}]}))
+        self.db.commit()
+        self.storage.save_activity_details([{"activity_id": i, "timestamp": day, "speed": 3} for i in (1, 2)])
+        missing = await self.service.fit_sync._missing_fit_ids(day, day)
+        self.assertCountEqual(missing, [2, 3])
 
     def test_enrich_body_battery_day_data_derives_charge_fields_from_timeseries(self):
         values_array = [
@@ -322,11 +349,7 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity.stride_length, 1.2)
         self.assertEqual(activity.ground_contact_time, 250.0)
 
-    @patch("app.services.training_stress_service.TrainingStressService")
-    async def test_training_effect_sync_triggers_tss_refresh_when_epoc_differs(
-        self, mock_tss_cls
-    ):
-        mock_tss_cls.return_value.calculate_tss_for_activity.return_value = 180.0
+    async def test_training_effect_sync_preserves_original_tss(self):
         self.db.add(
             Activity(
                 activity_id="23032886496",
@@ -334,7 +357,7 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
                 start_time=datetime(2026, 5, 27, 14, 39, tzinfo=timezone.utc),
                 distance=5000,
                 duration=1800,
-                training_stress_score=55.0,
+                original_tss=55.0,
             )
         )
         self.db.commit()
@@ -351,9 +374,11 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 5, 28, tzinfo=timezone.utc),
         )
         activity = self.db.query(Activity).filter_by(activity_id="23032886496").one()
-        self.assertEqual(activity.epoc, 180.0)
+        self.assertEqual(activity.garmin_training_load, 180.0)
+        self.assertEqual(activity.epoc, 74.0)
         self.assertEqual(refreshed["tss_refreshed"], 1)
-        self.assertEqual(activity.training_stress_score, 180.0)
+        self.assertEqual(activity.training_stress_score, 55.0)
+        self.assertEqual(activity.original_tss, 55.0)
 
 
 if __name__ == "__main__":

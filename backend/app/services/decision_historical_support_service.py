@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from ..database.models.coaching_v5 import RecommendationRecord
 from ..storage import DataStorage
-from .recommendation_ledger_service import RecommendationLedgerService
 from .training_response_service import TrainingResponseService
 
 WORKOUT_OUTCOME_HINTS = {
@@ -21,12 +20,17 @@ WORKOUT_OUTCOME_HINTS = {
     "race_pace": ("high_intensity_volume", "threshold_pace"),
 }
 
+_LABELS = {
+    "threshold_volume": "Terskelmengde", "high_intensity_volume": "Mengde høyintensiv trening",
+    "easy_volume": "Rolig treningsmengde", "threshold_pace": "terskelfart", "vo2max": "VO₂maks",
+    "easy_efficiency": "effektivitet på rolige økter", "durability": "utholdenhet", "hrv": "HRV",
+}
+
 
 class DecisionHistoricalSupportService:
     def __init__(self, db: Session, storage: Optional[DataStorage] = None):
         self.db = db
         self.storage = storage
-        self._ledger = RecommendationLedgerService(db)
         self._training = TrainingResponseService(db, storage)
 
     def build(
@@ -44,6 +48,8 @@ class DecisionHistoricalSupportService:
             .filter(
                 RecommendationRecord.recommended_workout_type == workout_type,
                 RecommendationRecord.is_shadow.is_(False),
+                RecommendationRecord.is_active.is_(True),
+                RecommendationRecord.as_of_date < day,
             )
             .count()
         )
@@ -52,23 +58,9 @@ class DecisionHistoricalSupportService:
                 {
                     "kind": "ledger",
                     "label": "Tidligere anbefalinger",
-                    "detail": f"{rec_count} lagrede anbefalinger av {workout_type.replace('_', ' ')}",
-                    "evidence": "supported" if rec_count >= 12 else "emerging" if rec_count >= 5 else "insufficient",
+                    "detail": f"Tidligere lagrede råd med denne økttypen: {rec_count}.",
                 }
             )
-
-        latest = self._ledger.get_latest_active_recommendation(as_of_date=day)
-        if latest and latest.get("recommended_workout_type") == workout_type:
-            conf = latest.get("decision_confidence")
-            if conf is not None:
-                items.append(
-                    {
-                        "kind": "decision",
-                        "label": "Dagens beslutning",
-                        "detail": f"Modell-konfidens {round(float(conf) * 100)}% for denne anbefalingen",
-                        "evidence": "supported" if conf >= 0.65 else "emerging" if conf >= 0.45 else "insufficient",
-                    }
-                )
 
         hints = WORKOUT_OUTCOME_HINTS.get(workout_type)
         if hints:
@@ -88,10 +80,7 @@ class DecisionHistoricalSupportService:
                     {
                         "kind": "training_response",
                         "label": "Historisk responsmønster",
-                        "detail": (
-                            f"{stimulus_hint.replace('_', ' ')} har vært assosiert med "
-                            f"{outcome_hint.replace('_', ' ')} (lag {hit.get('lag_days')}d)"
-                        ),
+                        "detail": f"{_LABELS[stimulus_hint]} og {_LABELS[outcome_hint]} er sammenlignet i historikken.",
                         "evidence": {
                             "strong": "strong",
                             "moderate": "supported",
@@ -107,5 +96,5 @@ class DecisionHistoricalSupportService:
             "as_of": day.isoformat(),
             "workout_type": workout_type,
             "items": items,
-            "disclaimer": "Historical support describes past patterns — not proof this workout is optimal today.",
+            "disclaimer": "Tidligere mønstre viser ikke at en bestemt økt er best i dag.",
         }

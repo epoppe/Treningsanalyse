@@ -39,16 +39,17 @@ class DependencyGraphTests(unittest.TestCase):
         self.assertIn("decoupling_percent", affected)
         self.assertIn("avg_efficiency_factor", affected)
 
-    def test_epoc_change_affects_tss(self):
-        affected = dependents_of(["epoc"])
-        self.assertEqual(affected, {"training_stress_score"})
+    def test_epoc_change_is_independent_of_tss(self):
+        self.assertNotIn("training_stress_score", dependents_of(["epoc"]))
+        for name in ("original_tss", "intensity_factor", "lactate_threshold_heart_rate"):
+            self.assertIn("training_stress_score", dependents_of([name]))
 
     def test_power_change_cascades_to_ef(self):
         affected = dependents_of(["average_power"])
         self.assertIn("avg_efficiency_factor", affected)
 
     def test_invalidate_plan(self):
-        plan = invalidate_plan_for_changed_inputs(["epoc", "fit_series"])
+        plan = invalidate_plan_for_changed_inputs(["original_tss", "fit_series"])
         self.assertIn("training_stress_score", plan["metrics_to_recompute"])
         self.assertIn("tss", plan["cache_types_to_invalidate"])
         self.assertIn("power", plan["cache_types_to_invalidate"])

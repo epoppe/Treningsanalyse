@@ -16,6 +16,9 @@ import type {
   WeekExplorerPayload,
   YoYPayload,
   PerformanceRecoveryPayload,
+  PersonalAdvicePayload,
+  PersonalBaselinesPayload,
+  PersonalGoalsPayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -116,6 +119,9 @@ export const analysisApi = {
     ),
   historyAnnotations: (limit = 24) =>
     getJson<HistoryAnnotationsPayload>(`/api/analysis/history/annotations?limit=${limit}`),
+  personalBaselines: () => getJson<PersonalBaselinesPayload>(`/api/analysis/personal/baselines`),
+  personalGoals: () => getJson<PersonalGoalsPayload>(`/api/analysis/personal/goals`),
+  personalAdvice: () => getJson<PersonalAdvicePayload>(`/api/analysis/personal/advice`),
   dependencyCheck: (x: string, y: string, advanced = false) =>
     getJson<{
       x: string;

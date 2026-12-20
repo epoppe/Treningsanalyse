@@ -8,6 +8,7 @@ from ..storage import DataStorage
 from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 from ..database.models import Activity
+from .training_stress_service import activity_tss
 from .hrv_service import HRVService
 from .body_battery_service import BodyBatteryService
 from ..utils.activity_filters import is_running_activity
@@ -751,42 +752,6 @@ class AnalysisService:
             "economy_timeseries": economy_data.to_dict(orient='records')
         }
 
-    def get_training_load(self) -> dict:
-        """Beregner ukentlig Training Stress Score (TSS)."""
-        activities_df = self.storage.activities
-        if activities_df.empty:
-            return {"weekly_tss": [], "avg_weekly_tss": 0}
-
-        # Sørg for at 'start_time' er datetime
-        activities_df['start_time'] = pd.to_datetime(activities_df['start_time'])
-        
-        # Beregn en forenklet TSS (dette er ikke en nøyaktig formel)
-        activities_df['tss'] = activities_df['duration'] / 60 * (activities_df['average_hr'] / 150) ** 2
-        
-        # Grupper etter uke
-        weekly_tss = activities_df.set_index('start_time').resample('W-Mon', label='left', closed='left')['tss'].sum().reset_index()
-        weekly_tss.rename(columns={'start_time': 'week', 'tss': 'total_tss'}, inplace=True)
-        
-        avg_weekly_tss = weekly_tss['total_tss'].mean()
-
-        if weekly_tss.empty:
-            return {"weekly_tss": [], "avg_weekly_tss": 0}
-
-        # Konverter til liste av dictionaries for JSON-respons
-        # Erstatt NaN-verdier med None for JSON-kompatibilitet
-        tss_clean = weekly_tss.replace({np.nan: None})
-        
-        # Konverter datetime-kolonner til strenger for JSON-serialisering
-        if 'week' in tss_clean.columns:
-            tss_clean['week'] = tss_clean['week'].dt.strftime('%Y-%m-%d')
-        
-        tss_list = tss_clean.to_dict(orient='records')
-        
-        return {
-            "weekly_tss": tss_list,
-            "avg_weekly_tss": avg_weekly_tss if pd.notna(avg_weekly_tss) else None
-        }
-
     def get_hrv_for_activity_date(self, activity_id: int, db: Session) -> Optional[Dict[str, Any]]:
         """Henter HRV-data for datoen en spesifikk aktivitet ble utført."""
         try:
@@ -1017,8 +982,8 @@ class AnalysisService:
                     hours_since = (activity.start_time - previous_activity.start_time).total_seconds() / 3600
                     
                     # Bruk faktisk TSS hvis tilgjengelig
-                    if previous_activity.training_stress_score:
-                        tss = previous_activity.training_stress_score
+                    tss = activity_tss(previous_activity)
+                    if tss is not None:
                         
                         # Beregn recovery basert på TSS og tid
                         if tss >= 300:  # Meget høy belastning
@@ -1127,7 +1092,7 @@ class AnalysisService:
 
             # Legg til informasjon om FIT-data som ble brukt
             fit_data_used = {
-                "tss": activity.training_stress_score if hasattr(activity, 'training_stress_score') else None,
+                "tss": activity_tss(activity),
                 "aerobic_effect": activity.total_training_effect if hasattr(activity, 'total_training_effect') else None,
                 "anaerobic_effect": activity.total_anaerobic_training_effect if hasattr(activity, 'total_anaerobic_training_effect') else None
             }

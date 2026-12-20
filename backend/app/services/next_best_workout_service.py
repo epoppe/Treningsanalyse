@@ -251,7 +251,7 @@ class NextBestWorkoutService:
         phase = self._phase.determine(day, goal=goal or self._goal_override)
         race = self._race.assess(day, goal=goal or self._goal_override)
 
-        acwr = (float(atl) / float(ctl)) if ctl and atl and float(ctl) > 0 else None
+        acwr = self._ppap.get_acwr(day)
         load_ratio = acwr
         rapid_ratio = load_variability.get("rapid_load_ratio_vs_prior_window")
 

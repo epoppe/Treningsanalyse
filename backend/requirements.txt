@@ -6,6 +6,8 @@ alembic>=1.14,<2
 pydantic>=2.10,<3
 pydantic-settings>=2.6,<3
 python-dotenv>=1.0,<2
+# IANA-soner for zoneinfo, også på Windows uten systemdatabase.
+tzdata>=2026.6
 garminconnect>=0.3.0,<0.4
 # garth beholdes kun som legacy: appen bruker det IKKE for innlogging/token-fornyelse
 # (se app/services/garmin_auth.py). Enkelte gamle toppnivå-skript importerer det fortsatt.

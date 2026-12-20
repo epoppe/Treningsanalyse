@@ -46,6 +46,12 @@ export function ComparableSessionsCard({
       ) : (
         <p className="mt-2 text-sm text-slate-600">For få sammenlignbare økter til percentil.</p>
       )}
+      {data.uncertainty ? (
+        <p className="mt-1 text-xs text-slate-500">
+          Usikkerhet: {data.uncertainty}
+          {data.surface ? ` · ${data.surface === "treadmill" ? "mølle" : "utendørs"}` : ""}
+        </p>
+      ) : null}
       {data.limitations?.length ? (
         <p className="mt-1 text-xs text-amber-700">{data.limitations.join(" · ")}</p>
       ) : null}

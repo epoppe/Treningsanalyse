@@ -1,572 +1,332 @@
-import numpy as np
-import pandas as pd
+"""One TSS policy for activity, sync, daily load and historical recomputation."""
 
-try:
-    import polars as pl
-except ImportError:  # pragma: no cover
-    pl = None
+from __future__ import annotations
 
-from datetime import datetime, date, timedelta
-from typing import Dict, List, Optional, Any
-from sqlalchemy.orm import Session
-from sqlalchemy import func, and_
-import logging
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta, timezone
+from math import isfinite
+from typing import Any, Literal
 
-from ..database.models.activity import Activity
-from ..database.session import get_db
-from ..cache.cache_manager import get_cache_manager
+from sqlalchemy import func
+from sqlalchemy.orm import Session, defer
 
-logger = logging.getLogger(__name__)
+from ..database.models import Activity, ActivityLoadEstimate, DailyTrainingLoad
+from ..metrics.dependency_graph import METRIC_DEPENDENCIES
+from .activity_coverage import covered_dates
+from .activity_time import activity_local_date, local_date_from_utc
+from .phase_timing import measure_phase
+from .metric_provenance_service import (
+    ALGORITHM_VERSIONS,
+    compute_source_hash,
+    upsert_metric_provenance,
+)
+
+TSS_VERSION = ALGORITHM_VERSIONS["training_stress_score"]
+LOAD_VERSION = f"ema-42-7-v1:{TSS_VERSION}"
+LEGACY_LOAD_VERSION = f"legacy-span-42-7-v1:{TSS_VERSION}"
+Smoothing = Literal["tau-v1", "legacy-span-v1"]
+TSS_INPUTS = sorted(METRIC_DEPENDENCIES["training_stress_score"])
+DAY = timedelta(days=1)
+CONFIDENCE = {"original_tss": 1.0, "intensity_factor": 0.8, "heart_rate_ratio": 0.5, "unavailable": 0.0}
+
+
+def activity_date_bounds(start: date | None, end: date):
+    """Sargable UTC superset. Apply the exact watch-local filter after reading."""
+    stop = datetime.combine(end, time.max)
+    if end < date.max:
+        stop += DAY
+    if not start:
+        return Activity.start_time <= stop
+    begin = datetime.combine(start, time.min)
+    return Activity.start_time.between(begin - DAY if start > date.min else begin, stop)
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and isfinite(value) and value >= 0:
+        return float(value)
+    return None
+
+
+def _score(inputs: dict) -> tuple[float | None, str, str]:
+    """Prefer explicit TSS, then duration × IF². No synthetic default intensity."""
+    if inputs["original_tss"] is not None:
+        return inputs["original_tss"], "original_tss", "original"
+    duration = inputs["duration"]
+    if duration:
+        factor = inputs["intensity_factor"]
+        method = "intensity_factor"
+        if not factor and inputs["average_heart_rate"] and inputs["lactate_threshold_heart_rate"]:
+            factor = inputs["average_heart_rate"] / inputs["lactate_threshold_heart_rate"]
+            method = "heart_rate_ratio"
+        if factor:
+            score = _number(duration / 36 * factor * factor)
+            if score is not None:
+                return round(score, 1), method, "estimated"
+    return None, "unavailable", "missing"
+
+
+def _inputs(activity: Activity) -> dict:
+    return {name: _number(getattr(activity, name, None)) for name in TSS_INPUTS}
+
+
+def activity_tss(activity: Activity) -> float | None:
+    """Return only comparable TSS, never legacy scores or Garmin training load."""
+    return _score(_inputs(activity))[0]
+
+
+def activity_load(activity: Activity) -> dict:
+    inputs = _inputs(activity)
+    tss, method, quality = _score(inputs)
+    fingerprint = compute_source_hash(inputs)
+    load = {
+        "tss": tss,
+        "type": "estimated_tss" if quality == "estimated" else "tss",
+        "source": "activity.original_tss" if quality == "original" else "normalized_activity",
+        "unit": "TSS",
+        "epoc": _number(getattr(activity, "epoc", None)),
+        "garmin_training_load": _number(getattr(activity, "garmin_training_load", None)),
+        "original_tss": inputs["original_tss"],
+        "calculation_method": method,
+        "algorithm_version": TSS_VERSION,
+        "quality_status": quality,
+        "source_hash": fingerprint,
+        "input_fingerprint": fingerprint,
+        "confidence": CONFIDENCE[method],
+    }
+    stamp = activity.tss_calculated_at if _is_current(activity, load) else datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    load["calculated_at"] = stamp.isoformat()
+    return load
+
+
+def _is_current(activity: Activity, load: dict) -> bool:
+    return (
+        getattr(activity, "tss_algorithm_version", None) == TSS_VERSION
+        and activity.tss_source_hash == load["source_hash"]
+        and activity.tss_method == load["calculation_method"]
+        and activity.tss_quality_status == load["quality_status"]
+        and activity.training_stress_score == load["tss"]
+        and activity.tss_calculated_at is not None
+    )
+
+
+def tss_needs_refresh(activity: Activity) -> bool:
+    return not _is_current(activity, activity_load(activity))
+
+
+def persist_activity_load(db: Session, activity: Activity) -> bool:
+    """Stage score and provenance together. Transaction belongs to the caller."""
+    load = activity_load(activity)
+    if _is_current(activity, load):
+        return False
+    now = datetime.fromisoformat(load["calculated_at"])
+    upsert_metric_provenance(
+        db,
+        entity_type="activity",
+        entity_id=str(activity.activity_id),
+        metric_key="training_stress_score",
+        algorithm_version=TSS_VERSION,
+        source_hash=load["source_hash"],
+        quality_status=load["quality_status"],
+        calculated_at=now,
+    )
+    if activity.tss_algorithm_version is None and activity.legacy_training_stress_score is None:
+        activity.legacy_training_stress_score = activity.training_stress_score
+    db.add(ActivityLoadEstimate(
+        activity_id=str(activity.activity_id),
+        value=load["tss"],
+        metric_type=load["type"],
+        source=load["source"],
+        calculation_method=load["calculation_method"],
+        algorithm_version=TSS_VERSION,
+        input_fingerprint=load["input_fingerprint"],
+        inputs=_inputs(activity),
+        quality_status=load["quality_status"],
+        confidence=load["confidence"],
+        calculated_at=now,
+        unit=load["unit"],
+    ))
+    activity.training_stress_score = load["tss"]
+    activity.tss_method = load["calculation_method"]
+    activity.tss_quality_status = load["quality_status"]
+    activity.tss_source_hash = load["source_hash"]
+    activity.tss_algorithm_version = TSS_VERSION
+    activity.tss_calculated_at = now
+    return True
+
+
+def _day_inputs(activities: list, covered: bool) -> tuple[float | None, str]:
+    if not activities:
+        return (0.0, "rest") if covered else (None, "unknown")
+    scores = [activity_tss(row) for row in activities]
+    if None in scores:
+        return None, "incomplete"
+    return sum(scores), "activity"
+
+
+def _daily_row(day: date, tss: float | None, status: str, ctl: float, atl: float, version: str) -> dict:
+    form = round(ctl - atl, 1) if tss is not None else None
+    return {
+        "date": day.isoformat(),
+        "tss": tss,
+        "coverage_status": status,
+        "ctl": round(ctl, 1) if tss is not None else None,
+        "atl": round(atl, 1) if tss is not None else None,
+        "form": form,
+        "tsb": form,
+        "algorithm_version": version,
+    }
+
 
 class TrainingStressService:
-    """
-    Service for å beregne Training Stress Score (TSS) basert på TrainingPeaks-metodikken.
-    
-    TSS beregnes basert på:
-    - Varighet av aktiviteten
-    - Intensitet (basert på Training Effect eller estimert fra puls)
-    - FTP (Functional Threshold Power) eller LTHR (Lactate Threshold Heart Rate)
-    """
-    
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, smoothing: Smoothing = "tau-v1"):
         self.db = db
-        self.cache = get_cache_manager()
-    
-    def calculate_tss_for_activity(self, activity: Activity) -> float:
-        """
-        Beregn TSS for en enkelt aktivitet basert på EPOC (Exercise Post Oxygen Consumption).
-        
-        TSS er det samme som EPOC-verdien fra Garmin Connect.
-        """
-        try:
-            # Sjekk cache — hopp over hvis EPOC nå tilsier annen TSS (typisk etter TE-sync)
-            cached_tss = self.cache.get_tss(str(activity.activity_id))
-            if cached_tss is not None:
-                if activity.epoc and float(activity.epoc) > 0:
-                    if abs(round(float(cached_tss), 1) - round(float(activity.epoc), 1)) <= 0.05:
-                        logger.debug(f"TSS cache hit for activity {activity.activity_id}")
-                        return cached_tss
-                else:
-                    logger.debug(f"TSS cache hit for activity {activity.activity_id}")
-                    return cached_tss
-            
-            if not activity.duration or activity.duration <= 0:
-                return 0.0
-            
-            # Prioritet 1: Bruk EPOC hvis tilgjengelig
-            if activity.epoc and activity.epoc > 0:
-                # TSS er det samme som EPOC-verdien fra Garmin
-                epoc_value = activity.epoc
-                
-                logger.debug(f"EPOC-basert TSS for aktivitet {activity.activity_id}: "
-                          f"EPOC={epoc_value}")
-                tss = round(epoc_value, 1)
-                # Cache resultatet
-                self.cache.set_tss(str(activity.activity_id), tss)
-                return tss  # TSS = EPOC
-            
-            # Prioritet 2: Fallback til estimert beregning hvis ingen EPOC
-            logger.info(f"Ingen EPOC-data for aktivitet {activity.activity_id}, bruker estimert TSS")
-            
-            # Konverter varighet til timer
-            duration_hours = activity.duration / 3600
-            
-            # Beregn Intensity Factor (IF) basert på tilgjengelige data
-            intensity_factor = self._calculate_intensity_factor(activity)
-            
-            # Estimer FTP (Functional Threshold Power) eller bruk standard
-            ftp_equivalent = self._estimate_ftp_equivalent(activity)
-            
-            # Beregn estimert TSS
-            # TSS = timer * IF² * 100
-            # Dette gir et fornuftig estimat: 1 time ved IF=1.0 => TSS=100
-            tss = duration_hours * intensity_factor * intensity_factor * 100
-            
-            # Begrens estimert TSS til realistiske verdier
-            tss = max(0, min(200, tss))
-            
-            logger.info(f"Estimert TSS beregnet for aktivitet {activity.activity_id}: {tss:.1f}")
-            tss_rounded = round(tss, 1)
-            # Cache resultatet
-            self.cache.set_tss(str(activity.activity_id), tss_rounded)
-            return tss_rounded
-            
-        except Exception as e:
-            logger.error(f"Feil ved beregning av TSS for aktivitet {activity.activity_id}: {e}")
-            return 0.0
-    
-    def _calculate_intensity_factor(self, activity: Activity) -> float:
-        """
-        Beregn Intensity Factor basert på tilgjengelige data.
-        Prioriterer Training Effect, deretter puls-basert estimat.
-        """
-        # Prioritet 1: Bruk Training Effect hvis tilgjengelig
-        if activity.total_training_effect and activity.total_training_effect > 0:
-            # Training Effect 1.0-5.0 mappes til IF 0.6-1.2
-            te = activity.total_training_effect
-            if te <= 1.0:
-                return 0.6
-            elif te <= 2.0:
-                return 0.7 + (te - 1.0) * 0.1  # 0.7-0.8
-            elif te <= 3.0:
-                return 0.8 + (te - 2.0) * 0.1  # 0.8-0.9
-            elif te <= 4.0:
-                return 0.9 + (te - 3.0) * 0.15  # 0.9-1.05
-            else:  # te > 4.0
-                return 1.05 + (te - 4.0) * 0.15  # 1.05-1.2
-        
-        # Prioritet 2: Bruk puls-basert estimat
-        if activity.average_heart_rate and activity.average_heart_rate > 0:
-            # Estimer basert på gjennomsnittlig puls
-            # Dette er en forenklet tilnærming - i praksis trenger man LTHR
-            avg_hr = activity.average_heart_rate
-            
-            # Estimert LTHR (kan justeres basert på alder/erfaring)
-            estimated_lthr = 180  # Standard estimat
-            
-            # Beregn IF basert på puls
-            hr_ratio = avg_hr / estimated_lthr
-            
-            if hr_ratio < 0.7:
-                return 0.6
-            elif hr_ratio < 0.8:
-                return 0.7
-            elif hr_ratio < 0.85:
-                return 0.8
-            elif hr_ratio < 0.9:
-                return 0.9
-            elif hr_ratio < 0.95:
-                return 1.0
-            else:
-                return 1.1
-        
-        # Prioritet 3: Bruk hastighet-basert estimat for løping
-        if activity.average_speed and activity.average_speed > 0:
-            # For løping, estimer basert på hastighet
-            speed_kmh = activity.average_speed * 3.6  # m/s til km/h
-            
-            # Forenklet hastighet-basert IF (kan justeres)
-            if speed_kmh < 8:
-                return 0.6
-            elif speed_kmh < 10:
-                return 0.7
-            elif speed_kmh < 12:
-                return 0.8
-            elif speed_kmh < 14:
-                return 0.9
-            elif speed_kmh < 16:
-                return 1.0
-            else:
-                return 1.1
-        
-        # Fallback: Standard IF basert på aktivitetstype
-        if activity.activity_type:
-            activity_type = activity.activity_type.type_key if hasattr(activity.activity_type, 'type_key') else str(activity.activity_type)
-            
-            # Standard IF for forskjellige aktivitetstyper
-            default_if = {
-                'running': 0.8,
-                'treadmill_running': 0.8,
-                'trail_running': 0.85,
-                'cycling': 0.75,
-                'indoor_cycling': 0.75,
-                'swimming': 0.7,
-                'walking': 0.5,
-                'hiking': 0.6
-            }
-            
-            return default_if.get(activity_type, 0.7)
-        
-        # Endelig fallback
-        return 0.7
-    
-    def _estimate_ftp_equivalent(self, activity: Activity) -> float:
-        """
-        Estimere FTP-ekvivalent for aktiviteten.
-        For løping bruker vi VO2max eller standard estimat.
-        """
-        # For løping, bruk VO2max hvis tilgjengelig
-        if activity.vo2_max and activity.vo2_max > 0:
-            # Konverter VO2max til FTP-ekvivalent
-            # Dette er en forenklet tilnærming
-            vo2max = activity.vo2_max
-            if vo2max < 40:
-                return 200
-            elif vo2max < 50:
-                return 250
-            elif vo2max < 60:
-                return 300
-            else:
-                return 350
-        
-        # Standard FTP-ekvivalent basert på aktivitetstype
-        if activity.activity_type:
-            activity_type = activity.activity_type.type_key if hasattr(activity.activity_type, 'type_key') else str(activity.activity_type)
-            
-            default_ftp = {
-                'running': 300,
-                'treadmill_running': 300,
-                'trail_running': 320,
-                'cycling': 250,
-                'indoor_cycling': 250,
-                'swimming': 200,
-                'walking': 150,
-                'hiking': 180
-            }
-            
-            return default_ftp.get(activity_type, 250)
-        
-        return 250  # Standard fallback
-    
-    def calculate_training_load_metrics(self, start_date: date, end_date: date) -> Dict[str, Any]:
-        """
-        Beregn CTL, ATL og Form for en periode.
-        
-        CTL = Chronic Training Load (42-dagers EMA)
-        ATL = Acute Training Load (7-dagers EMA)
-        Form = CTL - ATL
-        """
-        try:
-            if pl is None:
-                logger.warning(
-                    "Polars ikke installert — bruker calculate_training_load_metrics_simple"
-                )
-                return self.calculate_training_load_metrics_simple(start_date, end_date)
+        self.legacy = smoothing == "legacy-span-v1"
+        self.version = LEGACY_LOAD_VERSION if self.legacy else LOAD_VERSION
+        # Discrete time constant: alpha = 1/tau. EMA span instead uses
+        # 2/(span+1), a faster decay retained only for comparison.
+        self.alpha_ctl, self.alpha_atl = (2 / 43, 2 / 8) if self.legacy else (1 / 42, 1 / 7)
 
-            logger.info(f"Starter beregning av Training Load metrics fra {start_date} til {end_date}")
-            
-            # Hent aktiviteter for perioden
-            activities = self.db.query(Activity).filter(
-                and_(
-                    func.date(Activity.start_time) >= start_date,
-                    func.date(Activity.start_time) <= end_date
-                )
-            ).order_by(Activity.start_time).all()
-            
-            logger.info(f"Fant {len(activities)} aktiviteter for perioden")
-            
-            if not activities:
-                return {
-                    "message": "Ingen aktiviteter funnet for perioden",
-                    "data": None
-                }
-            
-            # Beregn TSS for hver aktivitet
-            tss_data = []
-            for activity in activities:
-                try:
-                    tss = self.calculate_tss_for_activity(activity)
-                    if tss > 0:
-                        tss_data.append({
-                            'date': activity.start_time.date(),
-                            'tss': tss,
-                            'activity_id': activity.activity_id,
-                            'activity_name': activity.activity_name,
-                            'duration': activity.duration,
-                            'distance': activity.distance
-                        })
-                except Exception as e:
-                    logger.warning(f"Kunne ikke beregne TSS for aktivitet {activity.activity_id}: {e}")
-                    continue
-            
-            logger.info(f"Beregnet TSS for {len(tss_data)} aktiviteter")
-            
-            if not tss_data:
-                return {
-                    "message": "Ingen aktiviteter med TSS > 0",
-                    "data": None
-                }
-            
-            # Opprett Polars DataFrame for beregninger (5-10x raskere enn pandas!)
-            df = pl.DataFrame(tss_data)
-            df = df.with_columns([
-                pl.col('date').str.strptime(pl.Date, '%Y-%m-%d').alias('date')
-            ])
-            
-            # Grupper etter dato og summer TSS
-            daily_tss = df.group_by('date').agg([
-                pl.col('tss').sum().alias('tss')
-            ]).sort('date')
-            
-            # Fyll manglende dager med 0 TSS
-            # Generer full datoperiode
-            date_range = pl.date_range(
-                start_date,
-                end_date,
-                interval='1d',
-                eager=True
-            ).to_frame('date')
-            
-            # Left join for å fylle manglende dager
-            daily_tss = date_range.join(daily_tss, on='date', how='left')
-            daily_tss = daily_tss.with_columns([
-                pl.col('tss').fill_null(0)
-            ])
-            
-            logger.info(f"Beregner CTL, ATL og Form for {len(daily_tss)} dager")
-            
-            # Beregn CTL, ATL og Form med exponential weighted moving average
-            # Polars har ikke innebygd ewm, så vi bruker rolling mean som approksimering
-            # For CTL (42 dager) og ATL (7 dager)
-            daily_tss = daily_tss.with_columns([
-                pl.col('tss').rolling_mean(window_size=42, min_periods=1).alias('CTL'),
-                pl.col('tss').rolling_mean(window_size=7, min_periods=1).alias('ATL'),
-            ])
-            
-            daily_tss = daily_tss.with_columns([
-                (pl.col('CTL') - pl.col('ATL')).alias('Form')
-            ])
-            
-            # Konverter til dictionary for JSON-respons
-            result_data = []
-            for row in daily_tss.iter_rows(named=True):
-                result_data.append({
-                    'date': row['date'].strftime('%Y-%m-%d'),
-                    'tss': round(row['tss'], 1),
-                    'ctl': round(row['CTL'], 1),
-                    'atl': round(row['ATL'], 1),
-                    'form': round(row['Form'], 1)
-                })
-            
-            # Beregn sammendrag (bruker siste rad)
-            latest = daily_tss.row(-1, named=True)
-            summary = {
-                'current_ctl': round(latest['CTL'], 1),
-                'current_atl': round(latest['ATL'], 1),
-                'current_form': round(latest['Form'], 1),
-                'total_tss_period': round(daily_tss['tss'].sum(), 1),
-                'avg_daily_tss': round(daily_tss['tss'].mean(), 1),
-                'max_daily_tss': round(daily_tss['tss'].max(), 1),
-                'days_with_activity': len(daily_tss.filter(pl.col('tss') > 0)),
-                'total_days': len(daily_tss)
-            }
-            
-            logger.info(f"Training Load metrics beregnet: CTL={summary['current_ctl']}, ATL={summary['current_atl']}, Form={summary['current_form']}")
-            
-            return {
-                "message": "Training Load metrics beregnet",
-                "data": {
-                    "daily_data": result_data,
-                    "summary": summary,
-                    "activities": tss_data
-                }
-            }
-            
-        except Exception as e:
-            logger.error(f"Feil ved beregning av Training Load metrics: {e}", exc_info=True)
-            return {
-                "message": f"Feil ved beregning: {str(e)}",
-                "data": None
-            }
-    
-    def calculate_training_load_metrics_simple(self, start_date: date, end_date: date) -> Dict[str, Any]:
-        """
-        Enkel versjon av calculate_training_load_metrics uten pandas.
-        """
-        try:
-            logger.info(f"Starter enkel beregning av Training Load metrics fra {start_date} til {end_date}")
-            
-            # Hent aktiviteter for perioden
-            activities = self.db.query(Activity).filter(
-                and_(
-                    func.date(Activity.start_time) >= start_date,
-                    func.date(Activity.start_time) <= end_date
-                )
-            ).order_by(Activity.start_time).all()
-            
-            logger.info(f"Fant {len(activities)} aktiviteter for perioden")
-            
-            if not activities:
-                return {
-                    "message": "Ingen aktiviteter funnet for perioden",
-                    "data": None
-                }
-            
-            # Bruk lagret TSS fra database i stedet for å beregne på nytt
-            tss_data = []
-            for activity in activities:
-                try:
-                    # Prioritet 1: Bruk lagret TSS fra database
-                    if activity.training_stress_score and activity.training_stress_score > 0:
-                        tss_data.append({
-                            'date': activity.start_time.date(),
-                            'tss': round(activity.training_stress_score, 1),
-                            'activity_id': activity.activity_id,
-                            'activity_name': activity.activity_name,
-                            'duration': activity.duration,
-                            'distance': activity.distance,
-                            'calculation_method': 'database'
-                        })
-                        logger.debug(f"Bruker lagret TSS for aktivitet {activity.activity_id}: {activity.training_stress_score}")
-                        
-                    # Prioritet 2: Beregn TSS hvis ikke lagret
-                    elif activity.duration and activity.duration > 0:
-                        # Beregn TSS med riktig metode
-                        calculated_tss = self.calculate_tss_for_activity(activity)
-                        if calculated_tss > 0:
-                            tss_data.append({
-                                'date': activity.start_time.date(),
-                                'tss': round(calculated_tss, 1),
-                                'activity_id': activity.activity_id,
-                                'activity_name': activity.activity_name,
-                                'duration': activity.duration,
-                                'distance': activity.distance,
-                                'calculation_method': 'calculated'
-                            })
-                            logger.info(f"Beregnet TSS for aktivitet {activity.activity_id}: {calculated_tss}")
-                        
-                except Exception as e:
-                    logger.warning(f"Kunne ikke hente/beregne TSS for aktivitet {activity.activity_id}: {e}")
-                    continue
-            
-            logger.info(f"Beregnet TSS for {len(tss_data)} aktiviteter")
-            
-            if not tss_data:
-                return {
-                    "message": "Ingen aktiviteter med TSS > 0",
-                    "data": None
-                }
-            
-            # Grupper TSS etter dato
-            daily_tss = {}
-            for item in tss_data:
-                date_str = item['date'].isoformat()
-                if date_str not in daily_tss:
-                    daily_tss[date_str] = 0
-                daily_tss[date_str] += item['tss']
-            
-            # Generer alle datoer i perioden
-            all_dates = []
-            current_date = start_date
-            while current_date <= end_date:
-                all_dates.append(current_date)
-                current_date += timedelta(days=1)
-            
-            # Beregn EMA for CTL og ATL for hver dag
-            ctl_values = {}
-            atl_values = {}
-            
-            # EMA-parametere
-            ctl_span = 42  # 42-dagers EMA for CTL
-            atl_span = 7   # 7-dagers EMA for ATL
-            
-            # Beregn EMA-koeffisienter
-            ctl_alpha = 2.0 / (ctl_span + 1)
-            atl_alpha = 2.0 / (atl_span + 1)
-            
-            # Initialiser EMA-verdier
-            current_ctl = 0
-            current_atl = 0
-            
-            for date_obj in all_dates:
-                date_str = date_obj.isoformat()
-                daily_tss_value = daily_tss.get(date_str, 0)
-                
-                # Oppdater EMA-verdier
-                if current_ctl == 0 and daily_tss_value > 0:
-                    # Første dag med aktivitet - sett initial verdi
-                    current_ctl = daily_tss_value
-                    current_atl = daily_tss_value
-                elif current_ctl > 0:
-                    # Oppdater EMA
-                    current_ctl = (ctl_alpha * daily_tss_value) + ((1 - ctl_alpha) * current_ctl)
-                    current_atl = (atl_alpha * daily_tss_value) + ((1 - atl_alpha) * current_atl)
-                
-                ctl_values[date_str] = round(current_ctl, 1)
-                atl_values[date_str] = round(current_atl, 1)
-            
-            # Konverter til liste med alle verdier
-            daily_data = []
-            for date_obj in all_dates:
-                date_str = date_obj.isoformat()
-                daily_tss_value = daily_tss.get(date_str, 0)
-                ctl_value = ctl_values.get(date_str, 0)
-                atl_value = atl_values.get(date_str, 0)
-                form_value = ctl_value - atl_value
-                
-                daily_data.append({
-                    'date': date_str,
-                    'tss': round(daily_tss_value, 1),
-                    'ctl': ctl_value,
-                    'atl': atl_value,
-                    'form': round(form_value, 1)
-                })
-            
-            # Sammendrag basert på siste dag
-            last_date = all_dates[-1].isoformat()
-            final_ctl = ctl_values.get(last_date, 0)
-            final_atl = atl_values.get(last_date, 0)
-            final_form = final_ctl - final_atl
-            
-            total_tss = sum(daily_tss.values())
-            avg_tss = total_tss / len(daily_tss) if daily_tss else 0
-            max_tss = max(daily_tss.values()) if daily_tss else 0
-            
-            summary = {
-                'current_ctl': round(final_ctl, 1),
-                'current_atl': round(final_atl, 1),
-                'current_form': round(final_form, 1),
-                'total_tss_period': round(total_tss, 1),
-                'avg_daily_tss': round(avg_tss, 1),
-                'max_daily_tss': round(max_tss, 1),
-                'days_with_activity': len(daily_tss),
-                'total_days': len(all_dates)
-            }
-            
-            logger.info(f"Training Load metrics beregnet: CTL={summary['current_ctl']}, ATL={summary['current_atl']}, Form={summary['current_form']}")
-            
-            return {
-                "message": "Training Load metrics beregnet",
-                "data": {
-                    "daily_data": daily_data,
-                    "summary": summary,
-                    "activities": tss_data
-                }
-            }
-            
-        except Exception as e:
-            logger.error(f"Feil ved beregning av Training Load metrics: {e}", exc_info=True)
-            return {
-                "message": f"Feil ved beregning: {str(e)}",
-                "data": None
-            }
-    
-    def get_training_load_summary(self, days: int = 30) -> Dict[str, Any]:
-        """
-        Hent sammendrag av Training Load for siste N dager.
-        """
-        try:
-            end_date = date.today()
-            start_date = end_date - timedelta(days=days)
-            
-            logger.info(f"Beregner Training Load summary for {days} dager fra {start_date} til {end_date}")
-            
-            # Bruk den oppdaterte calculate_training_load_metrics_simple metoden
-            result = self.calculate_training_load_metrics_simple(start_date, end_date)
-            
-            if result["data"] is None:
-                return {
-                    "message": "Test respons",
-                    "data": {
-                        "daily_data": [],
-                        "summary": {
-                            "current_ctl": 0,
-                            "current_atl": 0,
-                            "current_form": 0,
-                            "total_tss_period": 0,
-                            "avg_daily_tss": 0,
-                            "max_daily_tss": 0,
-                            "days_with_activity": 0,
-                            "total_days": days
-                        }
-                    }
-                }
-            
-            return result
-            
-        except Exception as e:
-            logger.error(f"Feil ved beregning av Training Load summary: {e}", exc_info=True)
-            return {
-                "message": f"Feil ved beregning: {str(e)}",
-                "data": None
-            } 
+    calculate_tss_for_activity = staticmethod(activity_tss)
+
+    def daily_load(self, start_date: date, end_date: date) -> list[dict]:
+        """Read-only view. Changing the requested start never changes the EMA seed."""
+        return self._series(start_date, end_date, persist=False)[0]
+
+    def refresh_daily_load(self, end_date: date) -> int:
+        """Stage only the changed suffix, including already stored subsequent days."""
+        if self.legacy:
+            raise ValueError("Historisk utjevning er kun for sammenligning")
+        self.db.flush()
+        last_saved = self.db.query(func.max(DailyTrainingLoad.day)).scalar()
+        through = max(end_date, last_saved or end_date)
+        with measure_phase("training_load.incremental"):
+            return self._series(through, through, persist=True)[1]
+
+    def _series(self, start: date, end: date, *, persist: bool) -> tuple[list[dict], int]:
+        if end < start:
+            raise ValueError("Sluttdato må være på eller etter startdato")
+        # Validate the input chain even for out-of-order imports, deletions and
+        # retroactive coverage changes. Never load FIT/JSON or lazy relationships.
+        rows = (
+            self.db.query(Activity.activity_id, Activity.start_time, Activity.local_start_date,
+                          *(getattr(Activity, name) for name in TSS_INPUTS))
+            .filter(activity_date_bounds(None, end))
+            .order_by(Activity.start_time, Activity.activity_id)
+        )
+        by_day = defaultdict(list)
+        for row in rows:
+            local_day = activity_local_date(row)
+            if local_day <= end:
+                by_day[local_day].append(row)
+        saved = {
+            row.day: row for row in self.db.query(DailyTrainingLoad)
+            .filter(DailyTrainingLoad.day <= end).all()
+        }
+        first = min(min(by_day, default=start), min(saved, default=start), start)
+        covered = covered_dates(self.db, first, end)
+        result = []
+        changed = 0
+        ctl = atl = 0.0
+        now = datetime.now(timezone.utc)
+        previous = None
+        for offset in range((end - first).days + 1):
+            day = first + timedelta(days=offset)
+            activities = by_day.get(day, [])
+            # Start the chain at the first activity, not at the first day shown.
+            if previous is None and not activities:
+                tss, status = _day_inputs([], day in covered)
+                if day >= start:
+                    result.append(_daily_row(day, tss, status, ctl, atl, self.version))
+                if persist and day in saved:
+                    self.db.delete(saved[day])
+                    changed += 1
+                continue
+            digest = compute_source_hash({
+                "previous": previous, "day": day, "covered": day in covered,
+                "activities": [tuple(a) for a in activities],
+            })
+            previous = digest
+            point = saved.get(day)
+            if point and point.algorithm_version == self.version and point.source_hash == digest:
+                ctl, atl = point.ctl_state, point.atl_state
+                tss, status = point.tss, point.coverage_status
+            else:
+                tss, status = _day_inputs(activities, day in covered)
+                # Unknown days do not supply evidence for detraining or recovery.
+                if tss is not None:
+                    if self.legacy and ctl == 0:
+                        ctl = atl = tss
+                    else:
+                        ctl += self.alpha_ctl * (tss - ctl)
+                        atl += self.alpha_atl * (tss - atl)
+                if persist:
+                    if point is None:
+                        point = DailyTrainingLoad(day=day)
+                        self.db.add(point)
+                    point.tss, point.coverage_status = tss, status
+                    point.ctl_state, point.atl_state = ctl, atl
+                    point.source_hash = digest
+                    point.algorithm_version = LOAD_VERSION
+                    point.calculated_at = now
+                    changed += 1
+            if day >= start:
+                result.append(_daily_row(day, tss, status, ctl, atl, self.version))
+        return result, changed
+
+    def calculate_training_load_metrics(self, start_date: date, end_date: date) -> dict:
+        daily = self.daily_load(start_date, end_date)
+        observed = [row["tss"] for row in daily if row["tss"] is not None]
+        active = [row["tss"] for row in daily if row["coverage_status"] == "activity"]
+        avg_daily = round(sum(observed) / len(observed), 2) if observed else None
+        latest = daily[-1]
+        summary = {
+            "current_ctl": latest["ctl"],
+            "current_atl": latest["atl"],
+            "current_form": latest["form"],
+            "total_tss_period": round(sum(observed), 1) if observed else None,
+            "avg_daily_tss": avg_daily,
+            "avg_daily_load": avg_daily,
+            "avg_active_day_load": round(sum(active) / len(active), 2) if active else None,
+            "max_daily_tss": max(observed, default=None),
+            "days_with_activity": sum(r["coverage_status"] in ("activity", "incomplete") for r in daily),
+            "total_days": len(daily),
+            "total_calendar_days": len(daily),
+            "rest_days": sum(r["coverage_status"] == "rest" for r in daily),
+            "missing_days": len(daily) - len(observed),
+            "data_coverage_pct": round(100 * len(observed) / len(daily), 2),
+            "known_days": len(observed),
+            "unknown_days": sum(r["coverage_status"] == "unknown" for r in daily),
+            "incomplete_days": sum(r["coverage_status"] == "incomplete" for r in daily),
+            "coverage_ratio": len(observed) / len(daily),
+            "algorithm_version": self.version,
+            "ctl_alpha": self.alpha_ctl,
+            "atl_alpha": self.alpha_atl,
+        }
+        activities = (
+            self.db.query(Activity).options(defer(Activity.detailed_metrics))
+            .filter(activity_date_bounds(start_date, end_date))
+            .order_by(Activity.start_time, Activity.activity_id)
+        )
+        return {
+            "message": "Treningsbelastning beregnet",
+            "data": {
+                "daily_data": daily,
+                "summary": summary,
+                "activities": [{
+                    "date": activity_local_date(row).isoformat(),
+                    "activity_id": row.activity_id,
+                    "activity_name": row.activity_name,
+                    "duration": row.duration,
+                    "distance": row.distance,
+                    **activity_load(row),
+                } for row in activities if start_date <= activity_local_date(row) <= end_date],
+            },
+        }
+
+    calculate_training_load_metrics_simple = calculate_training_load_metrics
+
+    def get_training_load_summary(self, days: int = 30) -> dict:
+        end = local_date_from_utc(datetime.now(timezone.utc))
+        return self.calculate_training_load_metrics(end - (days - 1) * DAY, end)

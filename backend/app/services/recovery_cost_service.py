@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from ..database.models.activity import Activity
+from .training_stress_service import activity_tss
 from ..database.models.coaching_v5 import AthleteFeedback, RecommendationExecution, RecommendationRecord
 from .athlete_feedback_service import feedback_on_or_before
 from .outcome_maturity import SHORT_TERM_LAG_DAYS
@@ -207,7 +208,7 @@ class RecoveryCostService:
         if exec_row.analysis_json and isinstance(exec_row.analysis_json, dict):
             dose = exec_row.analysis_json.get("session_dose")
         if dose is None and activity is not None:
-            load = activity.training_stress_score or activity.epoc
+            load = activity_tss(activity)
             if load is not None:
                 dose = {"cardiovascular_load": float(load)}
 

@@ -1,6 +1,7 @@
 from sqlalchemy import (
     Boolean,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -50,6 +51,7 @@ class Activity(Base):
     activity_name = Column(String(255))
     description = Column(Text, nullable=True)
     start_time = Column(DateTime, index=True)
+    local_start_date = Column(Date, nullable=True, index=True)
     end_time = Column(DateTime, nullable=True)
     
     # Målinger
@@ -91,15 +93,24 @@ class Activity(Base):
     max_power = Column(Float, nullable=True)  # watt
     normalized_power = Column(Float, nullable=True)  # watt
     
-    # Treningsbelastning
+    # Uklassifiserte historiske tall er ikke det samme som original TSS fra kilden.
+    legacy_training_stress_score = Column(Float, nullable=True)
+    original_tss = Column(Float, nullable=True)
     training_stress_score = Column(Float, nullable=True)
+    tss_algorithm_version = Column(String(64), nullable=True)
+    tss_method = Column(String(64), nullable=True)
+    tss_quality_status = Column(String(32), nullable=True)
+    tss_source_hash = Column(String(64), nullable=True)
+    tss_calculated_at = Column(DateTime(timezone=True), nullable=True)
     intensity_factor = Column(Float, nullable=True)
     total_training_effect = Column(Float, nullable=True)  # Aerobic Training Effect (1.0-5.0)
     total_anaerobic_training_effect = Column(Float, nullable=True)  # Anaerobic Training Effect (1.0-5.0)
     training_effect_label = Column(String(100), nullable=True)
     aerobic_training_effect_message = Column(String(255), nullable=True)
     anaerobic_training_effect_message = Column(String(255), nullable=True)
-    epoc = Column(Float, nullable=True)  # Exercise Post Oxygen Consumption (Training Load)
+    legacy_epoc = Column(Float, nullable=True)  # Eldre felt med ukjent kilde/enhet
+    epoc = Column(Float, nullable=True)  # Kun eksplisitt EPOC
+    garmin_training_load = Column(Float, nullable=True)  # activityTrainingLoad
     
     # Fysiologiske målinger
     vo2_max = Column(Float, nullable=True)

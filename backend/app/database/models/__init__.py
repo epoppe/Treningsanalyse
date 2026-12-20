@@ -18,6 +18,7 @@ from .sync_job import SyncJob
 from .sync_run import SyncRun
 from .sync_lock import SyncLock
 from .metric_provenance import MetricProvenance
+from .training_load import ActivityLoadEstimate, DailyTrainingLoad
 from .lactate_threshold_history import LactateThresholdHistory
 from .coaching_v5 import (
     RecommendationRecord,
@@ -60,6 +61,8 @@ __all__ = [
     'SyncRun',
     'SyncLock',
     'MetricProvenance',
+    'ActivityLoadEstimate',
+    'DailyTrainingLoad',
     'LactateThresholdHistory',
     'RecommendationRecord',
     'TrainingPlan',

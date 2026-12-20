@@ -17,6 +17,7 @@ from ..database.models.activity import Activity, ActivityType
 from ..database.models.sleep import HRV, Sleep
 from ..database.models.body_battery import BodyBattery
 from ..database.models.stress import Stress
+from ..services.training_stress_service import activity_tss
 
 router = APIRouter(tags=["Factor Relationships"])
 
@@ -439,7 +440,7 @@ def get_factor_relationships(
         if metric == "average_power":
             return _safe_float(activity.average_power)
         if metric == "training_stress_score":
-            return _safe_float(activity.training_stress_score)
+            return _safe_float(activity_tss(activity))
         if metric == "epoc":
             return _safe_float(activity.epoc)
         if metric == "total_training_effect":

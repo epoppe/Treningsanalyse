@@ -96,7 +96,7 @@ class AdaptiveCoachingV5Tests(unittest.TestCase):
             average_heart_rate=hr,
             average_speed=3.0,
             total_training_effect=te,
-            training_stress_score=tss,
+            original_tss=tss,
             activity_type_id=type_obj.id,
         )
         activity.activity_type = type_obj

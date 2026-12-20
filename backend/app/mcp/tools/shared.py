@@ -22,6 +22,7 @@ from ...database.models.activity import (
 from ...database.models.lactate_threshold_history import LactateThresholdHistory
 from ...database.session import SessionLocal
 from ...services.coaching_analysis_service import CoachingAnalysisService
+from ...services.training_stress_service import activity_tss
 from ...services.mcp_derived_metrics_service import DERIVED_METRIC_CATALOG, McpDerivedMetricsService
 from ...services.metric_source_audit import (
     activity_summary_not_ingested_reason,
@@ -832,7 +833,7 @@ def activity_deep_dive(activity_id: Optional[str] = None) -> Dict[str, Any]:
                 "anaerobic_training_effect": activity.total_anaerobic_training_effect,
                 "training_effect_label": activity.training_effect_label,
                 "epoc": activity.epoc,
-                "training_stress_score": activity.training_stress_score,
+                "training_stress_score": activity_tss(activity),
                 "vo2_max": activity.vo2_max,
                 "vo2_max_precise": activity.vo2_max_precise,
                 "decoupling_percent": activity.decoupling_percent,
@@ -1345,6 +1346,8 @@ def _metric_point(row: Any, definition: Dict[str, Any], metric_key: str) -> Dict
         value = _activity_pace(row)
     elif definition.get("derived") == "grade_adjusted_pace":
         value = _grade_adjusted_pace(row)
+    elif metric_key == "activity.training_stress_score":
+        value = activity_tss(row)
     else:
         value = getattr(row, definition["column"])
 
@@ -1379,7 +1382,7 @@ def _activity_summary(activity: Activity) -> Dict[str, Any]:
         "average_heart_rate": activity.average_heart_rate,
         "max_heart_rate": activity.max_heart_rate,
         "average_speed_mps": activity.average_speed,
-        "training_stress_score": activity.training_stress_score,
+        "training_stress_score": activity_tss(activity),
         "epoc": activity.epoc,
         "recovery": _activity_recovery_fields(activity),
     }

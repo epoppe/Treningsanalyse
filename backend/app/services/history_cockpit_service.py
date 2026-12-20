@@ -17,6 +17,7 @@ from ..database.models.summaries import MonthlySummary
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .ppap_metrics_service import PpapMetricsService
+from .training_stress_service import activity_tss
 from .temporal_metric_contract import percentile_rank
 
 
@@ -176,18 +177,23 @@ class HistoryCockpitService:
         duration = 0.0
         count = 0
         tss = 0.0
+        tss_complete = True
         for activity in activities:
             if activity.start_time is None or activity.start_time.date() > end:
                 continue
             count += 1
             distance += float(activity.distance or 0)
             duration += float(activity.duration or 0)
-            tss += float(activity.training_stress_score or 0)
+            score = activity_tss(activity)
+            if score is None:
+                tss_complete = False
+            else:
+                tss += float(score)
         return {
             "activities": count,
             "distance_m": round(distance, 1),
             "duration_s": round(duration, 1),
-            "tss": round(tss, 1),
+            "tss": round(tss, 1) if tss_complete else None,
         }
 
     def performance_recovery_history(

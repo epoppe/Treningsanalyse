@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from alembic import command
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app.database.migrations import (
+    get_alembic_config,
     get_head_revision,
     get_schema_version,
     run_migrations,
@@ -24,6 +26,46 @@ from tests.sqlite_test_utils import (
 
 
 class AlembicMigrationTests(unittest.TestCase):
+    def test_upgrade_preserves_both_ambiguous_scores_and_legacy_provenance(self):
+        for stamped in (True, False):
+            with self.subTest(stamped=stamped), make_memory_engine().connect() as conn:
+                engine = conn.engine
+                self.addCleanup(engine.dispose)
+                cfg = get_alembic_config()
+                cfg.attributes["connection"] = conn
+                command.upgrade(cfg, "a71c2e8f0b03")
+                conn.execute(text(
+                    "INSERT INTO activities(activity_id, training_stress_score, epoc) "
+                    "VALUES ('1', 190, 190), ('2', 0, 80), ('3', 42, NULL)"
+                ))
+                if not stamped:
+                    conn.execute(text("DELETE FROM alembic_version"))
+                    conn.execute(text("DROP TABLE metric_provenance"))
+                else:
+                    conn.execute(text(
+                        "INSERT INTO metric_provenance(entity_type, entity_id, metric_key, "
+                        "algorithm_version, quality_status, calculated_at) VALUES "
+                        "('activity','1','training_stress_score','tss-epoc-v1','ok','2020-01-01')"
+                    ))
+                conn.commit()
+                for _ in range(2):
+                    run_migrations(engine, "sqlite:///:memory:")
+                with engine.connect() as check:
+                    self.assertIn("daily_training_load", inspect(check).get_table_names())
+                    rows = check.execute(text(
+                        "SELECT legacy_training_stress_score, legacy_epoc, epoc, garmin_training_load, "
+                        "original_tss, training_stress_score FROM activities ORDER BY activity_id"
+                    )).all()
+                    self.assertEqual(rows, [
+                        (190, 190, None, None, None, None), (0, 80, None, None, None, None),
+                        (42, None, None, None, None, None),
+                    ])
+                    entries = check.execute(text(
+                        "SELECT value, algorithm_version FROM activity_load_estimates ORDER BY activity_id"
+                    )).all()
+                    self.assertEqual(len(entries), 3)
+                    self.assertEqual(entries[0], (190, "tss-epoc-v1" if stamped else "legacy-unversioned"))
+
     def test_fresh_database_upgrade_head(self):
         """Ny database kan opprettes med alembic upgrade head."""
         with tempfile.TemporaryDirectory() as tmp:

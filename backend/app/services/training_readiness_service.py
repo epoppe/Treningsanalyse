@@ -12,7 +12,8 @@ from sqlalchemy import func, and_
 from app.database.models.activity import Activity
 from app.database.models.sleep import Sleep, HRV
 from app.database.session import SessionLocal
-from app.services.training_stress_service import TrainingStressService
+from app.services.activity_time import activity_local_date
+from app.services.training_stress_service import TrainingStressService, activity_date_bounds, activity_tss
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class TrainingReadinessService:
     """Service for å beregne training readiness score."""
     
     def __init__(self, db: Optional[Session] = None):
+        self._owns_session = db is None
         self.db = db if db is not None else SessionLocal()
         self.tss_service = TrainingStressService(self.db)
 
@@ -203,7 +205,11 @@ class TrainingReadinessService:
             # 5. Beregn komponenter
             sleep_score, sleep_baseline = self._calculate_sleep_score(sleep_data, target_date)
             hrv_score, hrv_baseline = self._calculate_hrv_score(hrv_data, target_date)
-            form_score = self._calculate_form_score(form_score_value, form_baseline)
+            # Neutral display fallback, never report this as observed TSB.
+            form_score = (
+                self._calculate_form_score(form_score_value, form_baseline)
+                if form_score_value is not None else 50.0
+            )
             
             # 6. Beregn total score
             total_score = self._calculate_total_score(sleep_score, hrv_score, form_score)
@@ -226,7 +232,7 @@ class TrainingReadinessService:
                     "sleep_data": sleep_data,
                     "hrv_data": hrv_data,
                     "activity_data": activity_data,
-                    "form_value": form_score_value,
+                    **({"form_value": form_score_value} if form_score_value is not None else {}),
                     "has_trained_on_date": has_trained_on_date,
                     "sleep_baseline": sleep_baseline,
                     "hrv_baseline": hrv_baseline,
@@ -236,7 +242,7 @@ class TrainingReadinessService:
             result["is_robust"] = is_robust_training_readiness(result)
             
             # 7. Logger info
-            logger.info(f"Beregnet readiness for {target_date}: {total_score:.1f} (søvn:{sleep_score:.1f}, hrv:{hrv_score:.1f}, form:{form_score:.1f}, raw form:{form_score_value:.1f})")
+            logger.info(f"Beregnet readiness for {target_date}: {total_score:.1f} (søvn:{sleep_score:.1f}, hrv:{hrv_score:.1f}, form:{form_score:.1f}, raw form:{form_score_value})")
             
             return result
             
@@ -297,27 +303,25 @@ class TrainingReadinessService:
     def _get_activity_data(self, start_date: date, end_date: date) -> List[Dict[str, Any]]:
         """Hent aktivitetsdata for perioden."""
         activities = self.db.query(Activity).filter(
-            and_(
-                func.date(Activity.start_time) >= start_date,
-                func.date(Activity.start_time) <= end_date
-            )
+            activity_date_bounds(start_date, end_date)
         ).order_by(Activity.start_time.desc()).all()
         
         return [
             {
                 "activity_id": activity.activity_id,
-                "date": activity.start_time.date().isoformat(),
+                "date": activity_local_date(activity).isoformat(),
                 "start_time": activity.start_time.isoformat(),
                 "duration": activity.duration,
                 "distance": activity.distance,
                 "calories": activity.calories,
                 "average_heart_rate": activity.average_heart_rate,
-                "training_stress_score": activity.training_stress_score,
+                "training_stress_score": activity_tss(activity),
                 "total_training_effect": activity.total_training_effect,
                 "total_anaerobic_training_effect": activity.total_anaerobic_training_effect,
                 "recovery_time": activity.recovery_time
             }
             for activity in activities
+            if start_date <= activity_local_date(activity) <= end_date
         ]
     
     def _calculate_sleep_score(
@@ -505,7 +509,7 @@ class TrainingReadinessService:
         else:
             return 30.0  # Trenger mer recovery
     
-    def _get_form_score(self, target_date: date) -> Tuple[float, Dict[str, Any]]:
+    def _get_form_score(self, target_date: date) -> Tuple[Optional[float], Dict[str, Any]]:
         """
         Hent Training Stress Balance (Form) for en gitt dato.
         Form = CTL - ATL (Chronic Training Load - Acute Training Load)
@@ -516,16 +520,9 @@ class TrainingReadinessService:
             start_date = target_date - timedelta(days=60)
             end_date = target_date
             
-            metrics_response = self.tss_service.calculate_training_load_metrics_simple(start_date, end_date)
-            metrics = metrics_response.get('data', {})
-            
-            if not metrics:
-                logger.warning(f"Ingen metrics data returnert for {target_date}")
-                return 0.0, {"method": "fallback_no_metrics"}
-            
-            # Bruk sammendrag fra siste dag (som tilsvarer end_date = target_date)
-            summary = metrics.get('summary', {})
-            daily_data = metrics.get('daily_data', [])
+            daily_data = self.tss_service.daily_load(start_date, end_date)
+            if not daily_data or daily_data[-1]["form"] is None:
+                return None, {"method": "fallback_no_metrics"}
             history_values = [
                 float(day.get('form', 0))
                 for day in daily_data[:-1]
@@ -544,30 +541,10 @@ class TrainingReadinessService:
                         "high": round(p90, 1),
                         "sample_count": len(history_values),
                     }
-            if summary and summary.get('current_form') is not None:
-                current_ctl = summary.get('current_ctl', 0)
-                current_atl = summary.get('current_atl', 0)
-                current_form = summary.get('current_form', 0)
-                
-                logger.debug(f"Form-score for {target_date}: {current_form} (CTL: {current_ctl}, ATL: {current_atl})")
-                return current_form, form_baseline
-            
-            # Fallback: Prøv å finne i daily_data
-            target_date_str = target_date.isoformat()
-            
-            for day in reversed(daily_data):  # Start fra slutten (nyeste først)
-                if day['date'] == target_date_str:
-                    form_value = day.get('form', 0)
-                    logger.debug(f"Form-score for {target_date}: {form_value} (CTL: {day.get('ctl', 0)}, ATL: {day.get('atl', 0)})")
-                    return form_value, form_baseline
-            
-            # Hvis ingen data for denne dagen, returner 0 (balanced)
-            logger.warning(f"Ingen form-data funnet for {target_date}, bruker 0 (balanced)")
-            return 0.0, form_baseline
-            
+            return daily_data[-1]["form"], form_baseline
         except Exception as e:
             logger.error(f"Feil ved henting av form-score: {e}", exc_info=True)
-            return 0.0, {"method": "fallback_error", "low": -40.0, "mid": 0.0, "high": 40.0}
+            return None, {"method": "fallback_error"}
     
     def _calculate_form_score(self, form_value: float, baseline: Optional[Dict[str, Any]] = None) -> float:
         """
@@ -706,5 +683,5 @@ class TrainingReadinessService:
     
     def __del__(self):
         """Cleanup database connection."""
-        if hasattr(self, 'db'):
+        if self._owns_session and hasattr(self, 'db'):
             self.db.close() 

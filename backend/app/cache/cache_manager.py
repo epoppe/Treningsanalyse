@@ -2,7 +2,7 @@
 Cache Manager for Treningsanalyse
 Provides hybrid caching: Redis (persistent) + in-memory (fast fallback)
 """
-from functools import lru_cache
+from copy import deepcopy
 from typing import Dict, Any, Iterable, Optional
 import hashlib
 import json
@@ -19,7 +19,7 @@ class CacheManager:
         self.use_redis = use_redis
         
         # In-memory cache (fallback)
-        self._tss_cache: Dict[str, float] = {}
+        self._tss_cache: Dict[str, Dict[str, Any]] = {}
         self._power_cache: Dict[str, Dict[str, Any]] = {}
         self._summary_cache: Dict[str, Any] = {}
         
@@ -45,71 +45,55 @@ class CacheManager:
             'args': args,
             'kwargs': sorted(kwargs.items())
         }
-        # Generer MD5 hash for konsistent cache key
         key_string = json.dumps(data, sort_keys=True, default=str)
-        return hashlib.md5(key_string.encode()).hexdigest()
-    
-    def get_tss(self, activity_id: str) -> Optional[float]:
-        """Hent TSS fra cache (Redis først, deretter in-memory)"""
-        # Prøv Redis først
+        return hashlib.sha256(key_string.encode()).hexdigest()
+
+    @staticmethod
+    def _activity_key(kind: str, activity_id: str) -> str:
+        # Ett spor per metrikk/aktivitet: presis sletting uten Redis KEYS/SCAN.
+        # Eget navnerom hindrer at eldre klienter tolker metadata som verdier.
+        return f"metrics:v2:{kind}:{activity_id}"
+
+    def _get_metric(self, kind: str, activity_id: str, fingerprint: Optional[str]) -> Any:
+        memory = self._tss_cache if kind == "tss" else self._power_cache
+        key = self._activity_key(kind, activity_id)
         if self.redis and self.redis.is_available():
-            key = f"tss:{activity_id}"
-            value = self.redis.get(key)
-            if value is not None:
-                logger.debug(f"TSS cache hit (Redis) for activity {activity_id}")
-                return value
-        
-        # Fallback til in-memory
-        value = self._tss_cache.get(activity_id)
-        if value is not None:
-            logger.debug(f"TSS cache hit (memory) for activity {activity_id}")
-        return value
-    
-    def set_tss(self, activity_id: str, tss_value: float):
-        """Lagre TSS i cache (både Redis og in-memory)"""
-        # Lagre i Redis
+            # Et Redis-miss kan bety at en annen prosess har invalidert verdien.
+            entry = self.redis.get(key)
+            if entry != memory.get(key):
+                memory.pop(key, None)
+        else:
+            entry = memory.get(key)
+        if not isinstance(entry, dict) or "fingerprint" not in entry:
+            return None
+        if entry["fingerprint"] != fingerprint:
+            return None
+        return deepcopy(entry.get("value"))
+
+    def _set_metric(self, kind: str, activity_id: str, value: Any, fingerprint: Optional[str]) -> None:
+        memory = self._tss_cache if kind == "tss" else self._power_cache
+        key = self._activity_key(kind, activity_id)
+        entry = {"fingerprint": fingerprint, "value": deepcopy(value)}
         if self.redis and self.redis.is_available():
-            key = f"tss:{activity_id}"
-            self.redis.set(key, tss_value, ttl=86400)  # 24 timer TTL
-        
-        # Lagre i in-memory cache
-        if len(self._tss_cache) >= self.max_size:
-            # Fjern eldste entry hvis cache er full (FIFO)
-            first_key = next(iter(self._tss_cache))
-            del self._tss_cache[first_key]
-        self._tss_cache[activity_id] = tss_value
-        logger.debug(f"Cached TSS for activity {activity_id}: {tss_value}")
-    
-    def get_power(self, activity_id: str) -> Optional[Dict[str, Any]]:
-        """Hent power-beregning fra cache (Redis først, deretter in-memory)"""
-        # Prøv Redis først
-        if self.redis and self.redis.is_available():
-            key = f"power:{activity_id}"
-            value = self.redis.get(key)
-            if value is not None:
-                logger.debug(f"Power cache hit (Redis) for activity {activity_id}")
-                return value
-        
-        # Fallback til in-memory
-        value = self._power_cache.get(activity_id)
-        if value is not None:
-            logger.debug(f"Power cache hit (memory) for activity {activity_id}")
-        return value
-    
-    def set_power(self, activity_id: str, power_data: Dict[str, Any]):
-        """Lagre power-beregning i cache (både Redis og in-memory)"""
-        # Lagre i Redis
-        if self.redis and self.redis.is_available():
-            key = f"power:{activity_id}"
-            self.redis.set(key, power_data, ttl=86400)  # 24 timer TTL
-        
-        # Lagre i in-memory cache
-        if len(self._power_cache) >= self.max_size:
-            # Fjern eldste entry hvis cache er full (FIFO)
-            first_key = next(iter(self._power_cache))
-            del self._power_cache[first_key]
-        self._power_cache[activity_id] = power_data
-        logger.debug(f"Cached power for activity {activity_id}")
+            self.redis.set(key, entry, ttl=86400)
+        if self.max_size > 0:
+            if key not in memory and len(memory) >= self.max_size:
+                memory.pop(next(iter(memory)), None)
+            memory[key] = entry
+
+    def get_tss(self, activity_id: str, *, fingerprint: Optional[str] = None) -> Optional[float]:
+        return self._get_metric("tss", activity_id, fingerprint)
+
+    def set_tss(self, activity_id: str, tss_value: float, *, fingerprint: Optional[str] = None) -> None:
+        self._set_metric("tss", activity_id, tss_value, fingerprint)
+
+    def get_power(self, activity_id: str, *, fingerprint: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        return self._get_metric("power", activity_id, fingerprint)
+
+    def set_power(
+        self, activity_id: str, power_data: Dict[str, Any], *, fingerprint: Optional[str] = None
+    ) -> None:
+        self._set_metric("power", activity_id, power_data, fingerprint)
     
     def get_summary(self, cache_key: str) -> Optional[Any]:
         """Hent summary fra cache"""
@@ -151,27 +135,16 @@ class CacheManager:
         types = set(cache_types) if cache_types is not None else {"tss", "power"}
         result = {"tss": False, "power": False}
 
-        if "tss" in types:
-            if activity_id in self._tss_cache:
-                del self._tss_cache[activity_id]
-                result["tss"] = True
+        for kind, memory in (("tss", self._tss_cache), ("power", self._power_cache)):
+            if kind not in types:
+                continue
+            key = self._activity_key(kind, activity_id)
+            result[kind] = memory.pop(key, None) is not None
             if self.redis and self.redis.is_available():
                 try:
-                    self.redis.delete(f"tss:{activity_id}")
-                    result["tss"] = True
+                    result[kind] = self.redis.delete(key) or result[kind]
                 except Exception as exc:
-                    logger.debug("Redis TSS-invalidation feilet for %s: %s", activity_id, exc)
-
-        if "power" in types:
-            if activity_id in self._power_cache:
-                del self._power_cache[activity_id]
-                result["power"] = True
-            if self.redis and self.redis.is_available():
-                try:
-                    self.redis.delete(f"power:{activity_id}")
-                    result["power"] = True
-                except Exception as exc:
-                    logger.debug("Redis power-invalidation feilet for %s: %s", activity_id, exc)
+                    logger.debug("Redis-invalidation feilet for %s: %s", key, exc)
 
         logger.debug("Invaliderte cache for aktivitet %s: %s", activity_id, result)
         return result

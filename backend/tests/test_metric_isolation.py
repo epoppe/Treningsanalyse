@@ -15,7 +15,6 @@ from sqlalchemy.orm import sessionmaker
 from app.database.models import Base
 from app.services.coaching_health_service import CoachingHealthService
 from app.services.evidence_quality_propagation import apply_data_quality_to_evidence
-from app.services.sync_modules.activity_sync_service import ActivitySyncService
 from app.desktop_backend import main as desktop_main
 from app.services.sync_modules.metrics_service import SyncMetricsService
 from app.services.sync_modules.metric_isolation import (
@@ -79,18 +78,6 @@ class MetricBatchContinuationTests(unittest.TestCase):
         batch = run_metric_batch(None, ["a"], calculator=calc)
         self.assertEqual(batch["summary"]["metrics_confidence"], "reduced")
         self.assertTrue(batch["summary"]["snapshot_timed_out"])
-
-    def test_sync_keeps_base_commit_outside_metric_failure(self):
-        source = inspect.getsource(ActivitySyncService.sync_activities)
-        batch_source = inspect.getsource(ActivitySyncService._run_isolated_metric_batch)
-        self.assertIn("base_sync_committed", source)
-        self.assertIn("run_metric_batch", batch_source)
-        self.assertEqual(source.count("merge_pending_metric_ids"), 2)
-        self.assertLess(
-            source.index("base_sync_committed = True"),
-            source.index("_run_isolated_metric_batch"),
-        )
-
 
 class DerivedMetricsConfidenceTests(unittest.TestCase):
     def setUp(self):

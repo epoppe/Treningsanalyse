@@ -20,8 +20,10 @@ from app.database.models import Base  # noqa: F401 — importerer alle modeller 
 # Alembic Config-objekt
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Ved programmatisk oppstart eier FastAPI/PyInstaller loggingen. fileConfig
+# ville ellers deaktivert både synkfeil og fasemålinger etter migrering.
+if config.config_file_name is not None and config.attributes.get("connection") is None:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Alltid bruk app-settings (respekterer DATABASE_URL miljøvariabel / .env)
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

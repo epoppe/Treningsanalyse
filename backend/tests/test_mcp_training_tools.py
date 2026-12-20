@@ -54,6 +54,7 @@ class McpTrainingToolsTests(unittest.TestCase):
                 distance=5000,
                 average_heart_rate=145,
                 average_speed=2.78,
+                original_tss=55,
                 training_stress_score=55,
                 activity_type_id=self.running_type_id,
             )

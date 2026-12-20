@@ -71,7 +71,7 @@ def _has_application_tables(connection: Connection) -> bool:
 
 
 def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
-    """Stemple head på eksisterende DB uten alembic_version (uten datatap).
+    """Start oppgradering fra kjent skjema i eldre DB uten alembic_version.
 
     Returnerer True hvis stamp ble utført.
     """
@@ -88,14 +88,23 @@ def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
         logger.warning("Ingen Alembic head-revisjon funnet — hopper over stamp.")
         return False
 
+    # Databaser laget med create_all før versjonert belastning må også få
+    # feltene. Å stemple dem direkte til head ville hoppet over migreringen.
+    columns = {c["name"] for c in inspect(connection).get_columns("activities")}
+    target = head
+    if "garmin_training_load" not in columns:
+        from .models import MetricProvenance
+
+        MetricProvenance.__table__.create(connection, checkfirst=True)
+        target = "b2485dfd8319" if "tss_algorithm_version" in columns else "a71c2e8f0b03"
     logger.info(
         "Eksisterende database uten alembic_version funnet. "
-        "Stempler schema til head (%s) uten å endre data.",
-        head,
+        "Stempler schema til %s før oppgradering.",
+        target,
     )
     # Stamp via samme connection
     cfg.attributes["connection"] = connection
-    command.stamp(cfg, "head")
+    command.stamp(cfg, target)
     return True
 
 
@@ -103,7 +112,7 @@ def run_migrations(engine: Engine, database_url: str, *, backup_before: bool = T
     """Kjør alembic upgrade head på den gitte engine.
 
     For eksisterende databaser opprettet med create_all/migrate_*:
-    stemples head først (schema antas å matche modellene), deretter upgrade.
+    stemples kjent revisjon først, deretter upgrade.
 
     Gjenbruker engine-connection slik at sqlite:///:memory: med StaticPool fungerer.
 

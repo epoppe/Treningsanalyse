@@ -11,7 +11,7 @@ from datetime import datetime
 from ..database.models.activity import Activity
 from ..storage import DataStorage
 from .power_service import PowerService
-from .training_stress_service import TrainingStressService
+from .training_stress_service import TSS_VERSION, persist_activity_load
 from .analysis_service import AnalysisService
 from .performance_metrics_service import PerformanceMetricsService
 from ..utils.activity_filters import is_running_activity
@@ -27,7 +27,6 @@ class CacheCalculationService:
         self.db = db
         self.storage = storage
         self.power_service = PowerService(storage)
-        self.tss_service = TrainingStressService(db)
         self.analysis_service = AnalysisService(storage)
         self.performance_metrics_service = PerformanceMetricsService(db, storage)
     
@@ -52,18 +51,13 @@ class CacheCalculationService:
             "calculations": {}
         }
         
-        # 1. TSS (Training Stress Score) - bruker EPOC hvis tilgjengelig
-        if force_recalculate or activity.training_stress_score is None:
-            try:
-                tss = self.tss_service.calculate_tss_for_activity(activity)
-                activity.training_stress_score = tss
-                results["calculations"]["tss"] = {"value": tss, "status": "calculated"}
-                logger.debug(f"Beregnet TSS for {activity_id}: {tss}")
-            except Exception as e:
-                logger.error(f"Feil ved beregning av TSS for {activity_id}: {e}")
-                results["calculations"]["tss"] = {"status": "error", "message": str(e)}
-        else:
-            results["calculations"]["tss"] = {"value": activity.training_stress_score, "status": "cached"}
+        # Uversjonerte cacheverdier kan være kopiert fra Garmin-belastning.
+        changed = persist_activity_load(self.db, activity)
+        results["calculations"]["tss"] = {
+            "value": activity.training_stress_score,
+            "quality_status": activity.tss_quality_status,
+            "status": "calculated" if changed else "cached",
+        }
         
         # 2. Power (kun for løpeaktiviteter)
         if is_running_activity(activity):
@@ -242,7 +236,7 @@ class CacheCalculationService:
         if only_missing and not force_recalculate:
             # Kun aktiviteter som mangler minst én beregnet verdi
             query = query.filter(
-                (Activity.training_stress_score == None) |
+                (Activity.tss_algorithm_version.is_distinct_from(TSS_VERSION)) |
                 (Activity.running_economy == None) |
                 (Activity.negative_split_percent == None) |
                 (Activity.avg_efficiency_factor == None) |

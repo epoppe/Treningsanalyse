@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from copy import copy
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -30,6 +31,8 @@ from garminconnect.exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+
+ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
 
 # Filnavn for garminconnect sin native token-cache (di_token/di_refresh_token).
 NATIVE_TOKEN_FILENAME = "garmin_tokens.json"
@@ -369,7 +372,13 @@ class GarminAuthManager:
         """GET mot Garmin connectapi med auto-refresh og typede unntak."""
         self.ensure_session()
         try:
-            return self.client.connectapi(path, **kwargs)
+            client = self.client
+            if path == ACTIVITY_LIST_PATH and getattr(client, "retry_attempts", 0):
+                # Aktivitetslisten håndterer Retry-After og forsøk asynkront.
+                # Del HTTP-sesjonen, men ikke endre policy for parallelle kall.
+                client = copy(client)
+                client.retry_attempts = 0
+            return client.connectapi(path, **kwargs)
         except (
             GarminConnectAuthenticationError,
             GarminConnectTooManyRequestsError,

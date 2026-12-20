@@ -1,0 +1,169 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import TrainingStressPage from './page';
+
+jest.mock('@/components/charts/TrainingStressCharts', () => ({
+  TrainingLoadChart: () => <div>Belastningsgraf</div>,
+  TrainingFormChart: () => <div>Balansegraf</div>,
+}));
+
+const fetchMock = jest.fn();
+const originalFetch = global.fetch;
+const activity = {
+  date: '2026-03-31',
+  distance: null,
+  duration: null,
+  epoc: 123,
+  garmin_training_load: 245,
+};
+const data = {
+  daily_data: [],
+  summary: {
+    current_ctl: null,
+    current_atl: null,
+    current_form: null,
+    total_tss_period: 41,
+    avg_daily_load: 10.25,
+    avg_active_day_load: 20.5,
+    max_daily_tss: 41,
+    days_with_activity: 3,
+    total_calendar_days: 6,
+    known_days: 4,
+    rest_days: 2,
+    missing_days: 2,
+    unknown_days: 1,
+    incomplete_days: 1,
+    data_coverage_pct: 66.67,
+  },
+  activities: [
+    { ...activity, activity_id: '1', activity_name: 'Tur', tss: 0, quality_status: 'original', calculation_method: 'original_tss' },
+    { ...activity, activity_id: '2', activity_name: 'Løp', tss: 11, quality_status: 'estimated', calculation_method: 'heart_rate_ratio' },
+    { ...activity, activity_id: '3', activity_name: 'Sykkel', duration: 3600, distance: 15500, tss: 30, quality_status: 'estimated', calculation_method: 'intensity_factor' },
+    { ...activity, activity_id: '4', activity_name: 'Styrke', tss: null, quality_status: 'missing', calculation_method: 'unavailable' },
+  ],
+};
+
+function showPage() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrainingStressPage />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date(2026, 2, 31, 0, 15) });
+  global.fetch = fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ data }) });
+});
+
+afterEach(() => {
+  global.fetch = originalFetch;
+  jest.useRealTimers();
+});
+
+it('skiller mellom kalenderdager, aktivitetsdager, hvile og manglende data', async () => {
+  showPage();
+  const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
+  expect(within(panel).getAllByRole('definition').map((node) => [
+    node.previousElementSibling?.textContent, node.textContent,
+  ])).toMatchInlineSnapshot(`
+    [
+      [
+        "Langsiktig (CTL)",
+        "—",
+      ],
+      [
+        "Kortsiktig (ATL)",
+        "—",
+      ],
+      [
+        "Balanse (CTL − ATL)",
+        "—",
+      ],
+      [
+        "Sum for kjente dager",
+        "41",
+      ],
+      [
+        "Snitt per kjent kalenderdag",
+        "10,25",
+      ],
+      [
+        "Snitt per aktiv dag",
+        "20,5",
+      ],
+      [
+        "Høyeste dagsbelastning",
+        "41",
+      ],
+    ]
+  `);
+  expect(panel).toHaveTextContent('Datadekning: 4 av 6 dager (66,67 %)');
+  expect(panel).toHaveTextContent('Bekreftede hviledager: 2');
+  expect(panel).toHaveTextContent('Dager med manglende data: 2. Uten mottatte data: 1. Med økter som mangler TSS: 1.');
+  expect(screen.getByText('Belastningsgraf')).toBeInTheDocument();
+});
+
+it('viser kilde og metode for hver økt uten å fylle inn TSS fra andre skalaer', async () => {
+  showPage();
+  const rows = await screen.findAllByRole('listitem');
+  expect(within(rows[0]).getByText('31. mars 2026')).toBeInTheDocument();
+  expect(within(rows[0]).getByText('—')).toBeInTheDocument();
+  expect(rows[0]).toHaveTextContent('Mangler grunnlag for TSS');
+  expect(rows[1]).toHaveTextContent('15,5 km · 1 t');
+  expect(rows[1]).toHaveTextContent('Estimert fra varighet og intensitetsfaktor');
+  expect(rows[2]).toHaveTextContent('Estimert fra varighet, snittpuls og terskelpuls');
+  expect(within(rows[3]).getByText('0 TSS')).toBeInTheDocument();
+  expect(rows[3]).toHaveTextContent('Importert fra økten');
+  expect(screen.queryByText(/123|245|Svært lav|Svært høy|NaN/)).not.toBeInTheDocument();
+});
+
+it('viser ingen kunstige nuller eller grafer når hele perioden mangler', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        daily_data: [],
+        activities: [],
+        summary: {
+          ...data.summary,
+          total_tss_period: null, avg_daily_load: null, avg_active_day_load: null, max_daily_tss: null,
+          days_with_activity: 0, known_days: 0, rest_days: 0, missing_days: 6, unknown_days: 6,
+          incomplete_days: 0, data_coverage_pct: 0,
+        },
+      },
+    }),
+  });
+  showPage();
+  expect(await screen.findByText(/ikke nok data til å vise grafer/)).toBeInTheDocument();
+  expect(screen.getAllByText('—')).toHaveLength(7);
+  expect(screen.getByText(/Bekreftede hviledager: 0/)).toBeInTheDocument();
+  expect(screen.queryByText('Belastningsgraf')).not.toBeInTheDocument();
+});
+
+it('bruker lokal dato ved månedsslutt og viser hele historikken fra 2008', async () => {
+  showPage();
+  expect(screen.getByLabelText('Fra')).toHaveValue('2025-09-30');
+  expect(screen.getByLabelText('Til')).toHaveValue('2026-03-31');
+  fireEvent.click(screen.getByRole('button', { name: 'Hittil i år' }));
+  expect(screen.getByLabelText('Fra')).toHaveValue('2026-01-01');
+  fireEvent.click(screen.getByRole('button', { name: 'All historikk' }));
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    '/api/training-stress/metrics?start_date=2008-01-01&end_date=2026-03-31',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  fireEvent.change(screen.getByLabelText('Til'), { target: { value: '' } });
+  expect(screen.getByRole('button', { name: 'Oppdater' })).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  fireEvent.change(screen.getByLabelText('Til'), { target: { value: '2008-01-01' } });
+  expect(await screen.findByText('Belastning 1. jan. 2008')).toBeInTheDocument();
+});
+
+it('beholder periodevalget ved feil og lar brukeren prøve på nytt', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ detail: 'Velg en kortere periode' }) });
+  showPage();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Velg en kortere periode');
+  fireEvent.click(screen.getByRole('button', { name: 'Oppdater' }));
+  expect(await screen.findByText('Belastningsgraf')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
