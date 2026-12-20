@@ -150,43 +150,31 @@ def materialize_fit_series_from_raw(
     if existing is not None and not getattr(existing, "empty", True):
         return existing
 
-    df = parse_raw_fit_records_to_dataframe(detailed_metrics)
-    if df is None or df.empty:
-        return None
+    details = _coerce_dict(detailed_metrics)
+    records_source = _extract_records(details) if details else None
+    from ..services.fit_record_normalizer import normalize_fit_records
+
+    records, _diagnostics = normalize_fit_records(int(activity_id), records_source or [])
+    if not records:
+        df = parse_raw_fit_records_to_dataframe(detailed_metrics)
+        return df
 
     try:
-        records = []
-        for _, row in df.iterrows():
-            records.append(
-                {
-                    "activity_id": int(activity_id),
-                    "timestamp": row.get("timestamp"),
-                    "latitude": row.get("latitude"),
-                    "longitude": row.get("longitude"),
-                    "distance": row.get("distance"),
-                    "speed": row.get("speed"),
-                    "heart_rate": row.get("heart_rate"),
-                    "cadence": row.get("cadence"),
-                    "temperature": row.get("temperature"),
-                    "altitude": row.get("altitude"),
-                }
-            )
-        if records:
-            storage.save_activity_details(records, replace_activity_ids=[int(activity_id)])
-            logger.info(
-                "Materialiserte %s FIT-records fra raw JSON → parquet for aktivitet %s",
-                len(records),
-                activity_id,
-            )
+        storage.save_activity_details(records, replace_activity_ids=[int(activity_id)])
+        logger.info(
+            "Materialiserte %s FIT-records fra raw JSON → parquet for aktivitet %s",
+            len(records),
+            activity_id,
+        )
     except Exception as exc:
         logger.warning(
             "Kunne ikke materialisere FIT-JSON til parquet for %s: %s",
             activity_id,
             exc,
         )
-        return df
+        return parse_raw_fit_records_to_dataframe(detailed_metrics)
 
     refreshed = storage.get_activity_details(activity_id)
     if refreshed is not None and not getattr(refreshed, "empty", True):
         return refreshed
-    return df
+    return parse_raw_fit_records_to_dataframe(detailed_metrics)

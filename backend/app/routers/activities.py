@@ -445,24 +445,9 @@ async def read_activity_details(
         if not parsed_data or 'records' not in parsed_data:
             raise HTTPException(status_code=500, detail="Kunne ikke parse FIT-data.")
 
-        # 4. Konverter til parquet-format
-        parquet_records = []
-        for record in parsed_data['records']:
-            parquet_record = {
-                'activity_id': activity_id,
-                'timestamp': record.get('timestamp'),
-                'latitude': record.get('position_lat'),
-                'longitude': record.get('position_long'),
-                'speed': record.get('speed'),
-                'heart_rate': record.get('heart_rate'),
-                'cadence': record.get('cadence'),
-                'temperature': record.get('temperature'),
-                'altitude': record.get('enhanced_altitude') or record.get('altitude')
-            }
-            
-            # Kun legg til record hvis den har nødvendige data
-            if parquet_record['timestamp'] is not None:
-                parquet_records.append(parquet_record)
+        # 4. Konverter til parquet-format med samme normalisering som FIT-synk
+        from ..services.fit_record_normalizer import normalize_fit_records
+        parquet_records, _diagnostics = normalize_fit_records(activity_id, parsed_data)
 
         # 5. Lagre dataene lokalt
         if parquet_records:
