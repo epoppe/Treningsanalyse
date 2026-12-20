@@ -6,6 +6,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from sqlalchemy import or_
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from ..database.models.sync_lock import SyncLock
@@ -35,6 +37,7 @@ def try_acquire_lock(
     owner: str,
     *,
     ttl_seconds: int = DEFAULT_LOCK_TTL_SECONDS,
+    commit: bool = True,
 ) -> bool:
     """Forsøk å ta lås. Returnerer True ved suksess.
 
@@ -42,45 +45,17 @@ def try_acquire_lock(
     """
     now = _utcnow()
     expires = now + timedelta(seconds=ttl_seconds)
-    row = db.query(SyncLock).filter_by(lock_name=lock_name).first()
-
-    if row is None:
-        db.add(
-            SyncLock(
-                lock_name=lock_name,
-                owner=owner,
-                heartbeat=now,
-                expires=expires,
-            )
-        )
-        db.commit()
-        logger.info("Sync-lås '%s' tatt av %s", lock_name, owner)
-        return True
-
-    row_expires = _as_aware(row.expires)
-    if row.owner == owner or (row_expires is not None and row_expires <= now):
-        previous = row.owner
-        row.owner = owner
-        row.heartbeat = now
-        row.expires = expires
-        db.commit()
-        if previous != owner:
-            logger.info(
-                "Sync-lås '%s' overtatt av %s (forrige=%s, utløpt=%s)",
-                lock_name,
-                owner,
-                previous,
-                row_expires is not None and row_expires <= now,
-            )
-        return True
-
-    logger.info(
-        "Sync-lås '%s' opptatt av %s (expires=%s)",
-        lock_name,
-        row.owner,
-        row.expires,
+    # Én betinget skriving: to prosesser kan begge ha lest «ledig» eller «utløpt».
+    values = dict(owner=owner, heartbeat=now, expires=expires)
+    statement = insert(SyncLock).values(lock_name=lock_name, **values).on_conflict_do_update(
+        index_elements=[SyncLock.lock_name],
+        set_=values,
+        where=or_(SyncLock.owner == owner, SyncLock.expires <= now),
     )
-    return False
+    acquired = db.execute(statement).rowcount == 1
+    if commit:
+        db.commit()
+    return acquired
 
 
 def heartbeat_lock(
@@ -92,24 +67,18 @@ def heartbeat_lock(
 ) -> bool:
     """Forny heartbeat hvis caller eier låsen."""
     now = _utcnow()
-    row = db.query(SyncLock).filter_by(lock_name=lock_name, owner=owner).first()
-    if row is None:
-        return False
-    row.heartbeat = now
-    row.expires = now + timedelta(seconds=ttl_seconds)
+    updated = db.query(SyncLock).filter_by(lock_name=lock_name, owner=owner).update(
+        {"heartbeat": now, "expires": now + timedelta(seconds=ttl_seconds)}
+    )
     db.commit()
-    return True
+    return bool(updated)
 
 
 def release_lock(db: Session, lock_name: str, owner: str) -> bool:
     """Frigi lås hvis eid av owner. Returnerer True hvis frigitt."""
-    row = db.query(SyncLock).filter_by(lock_name=lock_name, owner=owner).first()
-    if row is None:
-        return False
-    db.delete(row)
+    deleted = db.query(SyncLock).filter_by(lock_name=lock_name, owner=owner).delete()
     db.commit()
-    logger.info("Sync-lås '%s' frigitt av %s", lock_name, owner)
-    return True
+    return bool(deleted)
 
 
 def get_lock(db: Session, lock_name: str = GLOBAL_SYNC_LOCK) -> Optional[SyncLock]:
@@ -130,30 +99,14 @@ def cleanup_stale_sync_lock(db: Session, lock_name: str = GLOBAL_SYNC_LOCK) -> b
     if row is None:
         return False
 
-    expires = _as_aware(row.expires)
-    now = _utcnow()
-    if expires is not None and expires <= now:
-        db.delete(row)
-        db.commit()
-        logger.info("Sync-lås '%s' fjernet (utløpt, owner=%s)", lock_name, row.owner)
-        return True
+    from ..database.models.sync_job import SyncJob
+    from .sync_job_store import ACTIVE_JOB_STATUSES
 
-    try:
-        from .sync_job_store import ACTIVE_JOB_STATUSES, get_job
-
-        holder = get_job(row.owner)
-        if holder is None or holder.get("status") not in ACTIVE_JOB_STATUSES:
-            owner = row.owner
-            db.delete(row)
-            db.commit()
-            logger.info(
-                "Sync-lås '%s' fjernet (ingen aktiv jobb for owner=%s, status=%s)",
-                lock_name,
-                owner,
-                holder.get("status") if holder else "missing",
-            )
-            return True
-    except Exception as exc:
-        logger.warning("Kunne ikke vurdere stale sync-lås '%s': %s", lock_name, exc)
-
-    return False
+    active = db.query(SyncJob.job_id).filter(
+        SyncJob.job_id == row.owner, SyncJob.status.in_(ACTIVE_JOB_STATUSES)
+    ).exists()
+    deleted = db.query(SyncLock).filter_by(lock_name=lock_name, owner=row.owner).filter(
+        or_(SyncLock.expires <= _utcnow(), ~active)
+    ).delete(synchronize_session=False)
+    db.commit()
+    return bool(deleted)

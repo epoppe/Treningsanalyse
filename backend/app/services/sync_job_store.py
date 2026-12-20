@@ -18,6 +18,20 @@ logger = logging.getLogger(__name__)
 ACTIVE_JOB_STATUSES = frozenset({"queued", "processing"})
 
 _job_slot_lock = threading.RLock()
+_LEASE_SECONDS = 180
+
+
+def _renew_lease(job_id: str, stop: threading.Event) -> None:
+    """Lang historikk kan ta timer. Egen sesjon; stopp også når låsen er overtatt."""
+    from .sync_lock_service import GLOBAL_SYNC_LOCK, heartbeat_lock
+
+    while not stop.wait(_LEASE_SECONDS / 3):
+        try:
+            with SessionLocal() as db:
+                if not heartbeat_lock(db, GLOBAL_SYNC_LOCK, job_id, ttl_seconds=_LEASE_SECONDS):
+                    break
+        except Exception:
+            logger.warning("Kunne ikke fornye synklåsen", exc_info=True)
 
 
 class SyncInfrastructureError(RuntimeError):
@@ -48,7 +62,7 @@ class PersistedSyncJobs(dict):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._suppress_side_effects = False
+        self._leases: dict[str, threading.Event] = {}
 
     def _persist(self, job_id: str) -> None:
         if job_id not in self:
@@ -119,16 +133,20 @@ class PersistedSyncJobs(dict):
         *,
         previous_status: Optional[str],
     ) -> None:
-        if self._suppress_side_effects:
-            return
         self._persist(job_id)
         status = payload.get("status")
         if status == previous_status:
             return
 
         if status == "processing" and previous_status != "processing":
+            stop = threading.Event()
+            self._leases[job_id] = stop
+            threading.Thread(target=_renew_lease, args=(job_id, stop), daemon=True).start()
             self._start_sync_run(job_id, payload)
         elif status in {"completed", "failed"} and previous_status not in {"completed", "failed"}:
+            stop = self._leases.pop(job_id, None)
+            if stop is not None:
+                stop.set()
             self._finish_sync_run(job_id, payload, status=status)
             self._release_sync_lock(job_id)
 
@@ -185,21 +203,16 @@ def get_sync_jobs_store() -> PersistedSyncJobs:
 
 
 def _hydrate_from_database(store: PersistedSyncJobs) -> None:
-    """Last inn aktive jobber fra DB ved oppstart (overlever backend-restart)."""
+    """Ikke legg andre prosessers jobber i minnet: de må leses på nytt fra DB."""
     try:
         from ..database.models.sync_job import SyncJob
-        from .sync_lock_service import GLOBAL_SYNC_LOCK, get_lock, _as_aware, _utcnow
+        from ..database.models.sync_run import SyncRun
+        from ..database.models.sync_lock import SyncLock
+        from .sync_lock_service import GLOBAL_SYNC_LOCK, _utcnow
 
         db = SessionLocal()
         try:
             # Marker stuck jobber uten gyldig lås som failed (restartbart utgangspunkt)
-            lock = get_lock(db, GLOBAL_SYNC_LOCK)
-            lock_owner = None
-            if lock is not None:
-                expires = _as_aware(lock.expires)
-                lock_valid = expires is not None and expires > _utcnow()
-                lock_owner = lock.owner if lock_valid else None
-
             rows = (
                 db.query(SyncJob)
                 .filter(SyncJob.status.in_(list(ACTIVE_JOB_STATUSES)))
@@ -207,34 +220,23 @@ def _hydrate_from_database(store: PersistedSyncJobs) -> None:
                 .limit(20)
                 .all()
             )
-            store._suppress_side_effects = True
-            try:
-                for row in rows:
-                    if lock_owner and row.job_id == lock_owner:
-                        store[row.job_id] = {
-                            "status": row.status,
-                            "message": row.message,
-                            "job_type": row.job_type,
-                            "created_at": row.created_at,
-                            "start_time": row.start_time,
-                            "end_time": row.end_time,
-                            "progress": row.progress,
-                            "result": row.result,
-                            "error": row.error,
-                        }
-                    else:
-                        # Stuck uten lås — marker failed så ny synk kan starte
-                        row.status = "failed"
-                        row.error = row.error or "Jobb markert failed ved oppstart (mangler gyldig sync-lås)"
-                        row.end_time = datetime.now(timezone.utc)
-                        db.commit()
-                        logger.warning(
-                            "Synk-jobb %s (%s) markert failed ved hydrering — klar for restart",
-                            row.job_id,
-                            row.job_type,
-                        )
-            finally:
-                store._suppress_side_effects = False
+            for row in rows:
+                if row.job_id in store:
+                    continue
+                error = "Synkroniseringen ble avbrutt. Start på nytt fra siste bekreftede periode."
+                now = _utcnow()
+                live = db.query(SyncLock).filter(
+                    SyncLock.lock_name == GLOBAL_SYNC_LOCK, SyncLock.owner == row.job_id, SyncLock.expires > now
+                ).exists()
+                changed = db.query(SyncJob).filter(
+                    SyncJob.job_id == row.job_id, SyncJob.status.in_(ACTIVE_JOB_STATUSES), ~live
+                ).update({"status": "failed", "error": error, "end_time": now}, synchronize_session=False)
+                if not changed:
+                    continue
+                db.query(SyncRun).filter(
+                    SyncRun.job_id == row.job_id, SyncRun.status.in_(ACTIVE_JOB_STATUSES)
+                ).update({"status": "failed", "last_error": error, "completed_at": now})
+            db.commit()
             if rows:
                 logger.info("Hydrerte synk-jobber fra database (%s aktive rader sjekket)", len(rows))
         finally:
@@ -289,11 +291,17 @@ def acquire_job_slot(
 
         # Global sync-lås: umulig å kjøre to synker samtidig (på tvers av job_type)
         if acquire_sync_lock:
+            from ..database.models.sync_job import SyncJob
+
             db = SessionLocal()
             try:
-                cleanup_stale_sync_lock(db, GLOBAL_SYNC_LOCK)
+                if cleanup_stale_sync_lock(db, GLOBAL_SYNC_LOCK):
+                    _hydrate_from_database(get_sync_jobs_store())
                 provisional_id = str(uuid.uuid4())
-                if not try_acquire_lock(db, GLOBAL_SYNC_LOCK, provisional_id):
+                if not try_acquire_lock(
+                    db, GLOBAL_SYNC_LOCK, provisional_id, ttl_seconds=_LEASE_SECONDS, commit=False
+                ):
+                    db.rollback()
                     lock = get_lock(db, GLOBAL_SYNC_LOCK)
                     if lock is not None:
                         holder = get_job(lock.owner)
@@ -302,8 +310,12 @@ def acquire_job_slot(
                     owner = lock.owner if lock else "ukjent"
                     raise RuntimeError(f"Synk-lås opptatt av {owner} — prøv igjen senere")
 
+                payload = _new_job_payload(job_type, message)
+                db.add(SyncJob(job_id=provisional_id, job_type=job_type, status="queued",
+                               message=message, created_at=payload["created_at"]))
+                db.commit()
                 store = get_sync_jobs_store()
-                store[provisional_id] = _new_job_payload(job_type, message)
+                dict.__setitem__(store, provisional_id, JobRecord(store, provisional_id, payload))
                 return provisional_id, store[provisional_id], False
             except RuntimeError:
                 raise
@@ -335,6 +347,9 @@ def reset_sync_jobs_store_for_tests() -> None:
     global _store
     with _job_slot_lock:
         if _store is not None:
+            for stop in _store._leases.values():
+                stop.set()
+            _store._leases.clear()
             _store.clear()
         _store = None
         try:
@@ -428,10 +443,7 @@ def get_job(job_id: str) -> Optional[Dict[str, Any]]:
     job = store.get(job_id)
     if job is not None:
         return job
-    job = load_job_from_db(job_id)
-    if job is not None:
-        store[job_id] = job
-    return job
+    return load_job_from_db(job_id)
 
 
 def iter_jobs_reversed() -> Iterator[tuple[str, Dict[str, Any]]]:
