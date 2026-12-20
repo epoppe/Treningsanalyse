@@ -33,6 +33,25 @@ class DashboardAdviceTests(unittest.TestCase):
         self.assertTrue(comparison["changed"])
         self.assertEqual(comparison["changes"], [])
 
+    def test_empty_database_does_not_turn_defaults_into_fatigue_or_readiness(self):
+        self.quality["activity"]["with_load"] = 0
+        self.brief["recommendation"]["decision_status"] = "abstain"
+        self.brief["decision_trace"] = [
+            {"factor": "readiness", "effect": "limits_intensity", "value": 50},
+            {"factor": "tsb", "effect": "supports_quality", "value": 0},
+            {"factor": "easy_volume_priority", "effect": "supports_quality"},
+        ]
+        previous = {
+            "recommended_workout_type": "rest", "decision_status": "abstain",
+            "decision_trace": {"items": [{"factor": "readiness", "effect": "supports_training"}]},
+        }
+        advice = explain_advice(self.brief, self.quality, previous)
+        self.assertEqual(advice["supporting"], [])
+        self.assertEqual(advice["cautions"], [])
+        self.assertIn("Belastningsdata mangler", advice["limitations"][0])
+        self.assertFalse(advice["since_yesterday"]["changed"])
+        self.assertEqual(advice["since_yesterday"]["changes"], [])
+
     def test_material_change_can_occur_without_changing_workout(self):
         previous = {
             "recommended_workout_type": "threshold", "decision_status": "recommend",

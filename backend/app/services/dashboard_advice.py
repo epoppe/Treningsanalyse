@@ -9,8 +9,6 @@ _SUPPORT = {
     ("tsb", "supports_quality"): "Balansen mellom form og belastning gir rom for en kvalitetsøkt.",
     ("hard_session_spacing", "allows_quality"): "Det er gått nok tid siden siste registrerte harde økt.",
     ("easy_volume_7d", "supports_easy_volume"): "Du har fått mindre rolig trening enn planlagt den siste uken.",
-    ("easy_volume_priority", "supports_easy_volume"): "Rolig mengdetrening er prioritert nå.",
-    ("easy_volume_priority", "supports_quality"): "En kvalitetsøkt er prioritert nå.",
 }
 _CAUTION = {
     ("readiness", "requires_rest"): "Dagsformen tilsier hvile.",
@@ -32,7 +30,7 @@ _QUALITY = {
 _STATE = {"missing": "mangler", "aging": "er noe eldre", "stale": "er utdatert"}
 
 
-def _comparison(brief: dict, previous: dict | None) -> dict | None:
+def _comparison(brief: dict, previous: dict | None, excluded: set[str]) -> dict | None:
     if not previous:
         return None
     rec = brief.get("recommendation") or {}
@@ -40,7 +38,8 @@ def _comparison(brief: dict, previous: dict | None) -> dict | None:
     current = {
         "recommended_workout_type": rec.get("workout_type"),
         "input_context": {
-            "context_summary": {item.get("metric"): item.get("value") for item in inputs},
+            "context_summary": {item["metric"]: item.get("value") for item in inputs
+                                if item.get("metric") and item["metric"] not in excluded},
             "training_phase": brief.get("training_phase"),
         },
     }
@@ -52,7 +51,7 @@ def _comparison(brief: dict, previous: dict | None) -> dict | None:
     changes = []
     for item in brief.get("decision_trace") or []:
         key, effect = item.get("factor"), item.get("effect")
-        if key not in previous_effects or previous_effects[key] == effect:
+        if key in excluded or key not in previous_effects or previous_effects[key] == effect:
             continue
         reason = _CAUTION.get((key, effect)) or _SUPPORT.get((key, effect))
         if reason:
@@ -66,10 +65,13 @@ def _comparison(brief: dict, previous: dict | None) -> dict | None:
                          "hrv_delta_pct": "HRV sammenlignet med normalen"}[change["metric"]]
                 direction = "høyere" if change["after"] > change["before"] else "lavere"
                 changes.append(f"{label} er {direction} enn i går.")
+    abstentions = {"abstain", "insufficient_data"}
+    both_abstain = previous.get("decision_status") in abstentions and rec.get("decision_status") in abstentions
+    status_changed = previous.get("decision_status") and previous["decision_status"] != rec.get("decision_status")
     return {
         "previous_workout": previous.get("recommended_workout_type"),
         "previous_status": previous.get("decision_status"),
-        "changed": bool(delta["recommendation_changed"] or previous.get("decision_status") != rec.get("decision_status")),
+        "changed": not both_abstain and bool(delta["recommendation_changed"] or status_changed),
         "changes": changes[:2],
     }
 
@@ -79,9 +81,23 @@ def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> 
     status = rec.get("decision_status")
     evidence = brief.get("evidence") or {}
     support, caution, limitations = [], [], []
+    # TSB=0 og dagsform=50 kan være standardverdier uten underliggende data.
+    # Ikke tilskriv fysiologisk effekt til disse, heller ikke i sammenligningen.
+    excluded = set()
+    if quality["activity"].get("with_load") == 0:
+        excluded.update(("tsb", "readiness", "rapid_load_change", "load_variability"))
+        limitations.append("Belastningsdata mangler i perioden. Dagsformen er usikker.")
+    elif quality.get("sources") and not any(
+        s["key"] in {"sleep", "hrv"} and s["age_days"] is not None and s["age_days"] <= 7
+        for s in quality["sources"]
+    ):
+        excluded.add("readiness")
+        limitations.append("Uten nyere søvn- eller HRV-målinger er dagsformen usikker.")
     # Prioriter krav og sperrer foran svakere signaler, behold ellers modellens rekkefølge.
     priority = {"requires_rest": 0, "requires_recovery": 0, "blocks_hard_session": 1}
     for item in sorted(brief.get("decision_trace") or [], key=lambda i: priority.get(i.get("effect"), 2)):
+        if item.get("factor") in excluded:
+            continue
         pair = (item.get("factor"), item.get("effect"))
         if pair in _CAUTION:
             caution.append(_CAUTION[pair])
@@ -140,6 +156,6 @@ def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> 
         "supporting": list(dict.fromkeys(support)),
         "cautions": list(dict.fromkeys(caution)),
         "limitations": list(dict.fromkeys(limitations)),
-        "since_yesterday": _comparison(brief, previous),
+        "since_yesterday": _comparison(brief, previous, excluded),
         "adjustment": adjustment,
     }
