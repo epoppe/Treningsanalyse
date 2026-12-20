@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import ActivityAnalytics from "@/components/ActivityAnalytics";
 import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
+import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
 import type { AsyncLoadState } from "@/utils/metricState";
 
@@ -103,11 +104,8 @@ const ActivityDetailPage = () => {
         </p>
       </header>
 
-      <InterpretationBlock eyebrow="What was this session?" title="Klassifisering">
-        <p>
-          Session type og struktur vurderes av coaching-/analysebackend. Frontend lager ikke egne
-          anbefalinger.
-        </p>
+      <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">
+        <SessionClassificationReview activityId={String(id)} />
       </InterpretationBlock>
 
       <InterpretationBlock eyebrow="Hvordan føltes økten?" title="Subjektiv feedback">

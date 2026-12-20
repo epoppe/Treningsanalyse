@@ -20,6 +20,8 @@ alembic revision --autogenerate -m "beskrivelse"
 Ved app-oppstart kjøres `alembic upgrade head` automatisk
 (se `app/database/migrations.py` og `app/main.py`).
 
+Manuell øktvurdering ligger i `session_type_reviews` (revisjon `a4c8e2b91f70`). Se `docs/SESSION_TYPE_REVIEW.md`.
+
 ## Ny database
 
 ```bash

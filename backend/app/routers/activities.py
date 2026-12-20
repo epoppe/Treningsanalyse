@@ -776,6 +776,83 @@ def put_activity_feedback(
     return {"status": "ok", "feedback": saved, **feedback_scales()}
 
 
+class SessionTypeReviewBody(BaseModel):
+    decision: str
+    session_type: Optional[str] = None
+    expected_automatic_session_type: Optional[str] = None
+    expected_classifier_version: Optional[str] = None
+
+
+def _classification_error(exc: Exception):
+    from ..services.session_type_review_service import SessionTypeReviewError
+
+    if isinstance(exc, SessionTypeReviewError):
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    raise exc
+
+
+@router.get("/activities/{activity_id}/classification")
+def read_activity_classification(
+    activity_id: str,
+    use_fit_interval_fallback: bool = Query(False),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    from ..services.session_type_review_service import SessionTypeReviewService
+
+    try:
+        return SessionTypeReviewService(db, storage).get(
+            activity_id,
+            use_fit_interval_fallback=use_fit_interval_fallback,
+        )
+    except Exception as exc:
+        _classification_error(exc)
+        raise
+
+
+@router.put("/activities/{activity_id}/classification")
+def put_activity_classification(
+    activity_id: str,
+    body: SessionTypeReviewBody,
+    use_fit_interval_fallback: bool = Query(False),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    from ..services.session_type_review_service import SessionTypeReviewService
+
+    try:
+        return SessionTypeReviewService(db, storage).save(
+            activity_id,
+            decision=body.decision,
+            session_type=body.session_type,
+            expected_automatic_session_type=body.expected_automatic_session_type,
+            expected_classifier_version=body.expected_classifier_version,
+            use_fit_interval_fallback=use_fit_interval_fallback,
+        )
+    except Exception as exc:
+        _classification_error(exc)
+        raise
+
+
+@router.delete("/activities/{activity_id}/classification")
+def delete_activity_classification(
+    activity_id: str,
+    use_fit_interval_fallback: bool = Query(False),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    from ..services.session_type_review_service import SessionTypeReviewService
+
+    try:
+        return SessionTypeReviewService(db, storage).reset(
+            activity_id,
+            use_fit_interval_fallback=use_fit_interval_fallback,
+        )
+    except Exception as exc:
+        _classification_error(exc)
+        raise
+
+
 @router.get("/activities/{activity_id}/feedback-prompt")
 def read_activity_feedback_prompt(activity_id: str, db: Session = Depends(get_db)) -> dict:
     from ..services.feedback_prompt_service import FeedbackPromptService

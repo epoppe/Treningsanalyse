@@ -21,6 +21,7 @@ from .metric_provenance import MetricProvenance
 from .training_load import ActivityLoadEstimate, DailyTrainingLoad
 from .steady_running_segment import SteadyRunningSegmentRecord, SteadyRunningSegmentState
 from .lactate_threshold_history import LactateThresholdHistory
+from .session_type_review import SessionTypeReview
 from .coaching_v5 import (
     RecommendationRecord,
     TrainingPlan,
@@ -67,6 +68,7 @@ __all__ = [
     'SteadyRunningSegmentState',
     'SteadyRunningSegmentRecord',
     'LactateThresholdHistory',
+    'SessionTypeReview',
     'RecommendationRecord',
     'TrainingPlan',
     'TrainingPlanVersion',
