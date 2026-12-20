@@ -195,6 +195,120 @@ class TrainingLoadTests(unittest.TestCase):
         self.assertEqual(rebuild(self.db, START, END, apply=True)["changes"], 0)
         self.assertEqual(self.db.query(ActivityLoadEstimate).count(), 3)
 
+    def quality(self, end, start=None):
+        return self.service.calculate_training_load_metrics(start or end, end)["data"]["summary"]
+
+    def fill(self, start, days, *, tss=40, skip=()):
+        end = start + (days - 1) * DAY
+        segment_start = None
+        for offset in range(days):
+            day = start + offset * DAY
+            if offset in skip:
+                if segment_start is not None:
+                    record_coverage(self.db, segment_start, day - DAY)
+                    segment_start = None
+                continue
+            if segment_start is None:
+                segment_start = day
+            self.activity(f"{start.isoformat()}-{offset}", day, original_tss=tss)
+        if segment_start is not None:
+            record_coverage(self.db, segment_start, end)
+        self.db.flush()
+        return end
+
+    def test_complete_history_is_good_when_windows_are_full(self):
+        end = self.fill(START, 60)
+        summary = self.quality(end)
+        self.assertEqual(summary["atl_quality"], "GOOD")
+        self.assertEqual(summary["ctl_quality"], "GOOD")
+        self.assertEqual(summary["form_quality"], "GOOD")
+        self.assertEqual(summary["coverage_last_7_days"], 1)
+        self.assertEqual(summary["coverage_last_42_days"], 1)
+        self.assertEqual(summary["missing_days_last_7_days"], 0)
+        self.assertEqual(summary["consecutive_known_days"], 60)
+        row = self.service.daily_load(end, end)[0]
+        self.assertEqual(row["ctl"], summary["current_ctl"])
+        self.assertEqual(row["atl"], summary["current_atl"])
+        self.assertEqual(row["form"], summary["current_form"])
+
+    def test_seven_confirmed_rest_days_are_known_load(self):
+        rest_end = START + 6 * DAY
+        record_coverage(self.db, START, rest_end)
+        rest = self.quality(rest_end, START)
+        self.assertEqual(rest["atl_quality"], "GOOD")
+        self.assertEqual(rest["missing_days_last_7_days"], 0)
+        self.assertEqual(rest["coverage_last_7_days"], 1)
+        self.assertEqual(rest["ctl_quality"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(rest["form_quality"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(self.service.daily_load(START, rest_end)[-1]["coverage_status"], "rest")
+
+    def test_missing_week_days_and_long_gap_reduce_quality(self):
+        end = self.fill(START, 60, skip={54, 56, 58})
+        summary = self.quality(end)
+        self.assertEqual(summary["missing_days_last_7_days"], 3)
+        self.assertEqual(summary["atl_quality"], "LOW")
+        self.assertEqual(summary["ctl_quality"], "MODERATE")
+        self.assertEqual(summary["form_quality"], "LOW")
+        gap_start = START + 80 * DAY
+        self.fill(gap_start, 60, skip=set(range(45, 55)))
+        gap = self.quality(gap_start + 54 * DAY)
+        self.assertEqual(gap["longest_gap_last_42_days"], 10)
+        self.assertEqual(gap["atl_quality"], "LOW")
+        self.assertEqual(gap["ctl_quality"], "LOW")
+        first_after = self.quality(gap_start + 55 * DAY)
+        self.assertNotEqual(first_after["atl_quality"], "GOOD")
+        self.assertNotEqual(first_after["ctl_quality"], "GOOD")
+        self.assertNotEqual(first_after["form_quality"], "GOOD")
+
+    def test_quality_recovers_gradually_and_ignores_later_days_and_view_period(self):
+        gap_start = START
+        end = self.fill(gap_start, 50, skip=set(range(30, 40)))
+        first_after = self.quality(gap_start + 40 * DAY)
+        self.assertNotEqual(first_after["atl_quality"], "GOOD")
+        self.assertNotEqual(first_after["ctl_quality"], "GOOD")
+        later = self.quality(end)
+        self.assertEqual(later["consecutive_known_days"], 10)
+        self.assertEqual(later["atl_quality"], "GOOD")
+        self.assertNotEqual(later["ctl_quality"], "GOOD")
+        short = self.service.calculate_training_load_metrics(end - 6 * DAY, end)["data"]["summary"]
+        long = self.service.calculate_training_load_metrics(gap_start, end)["data"]["summary"]
+        for field in (
+            "coverage_last_7_days", "coverage_last_42_days", "missing_days_last_7_days",
+            "missing_days_last_42_days", "longest_gap_last_42_days", "consecutive_known_days",
+            "atl_quality", "ctl_quality", "form_quality",
+        ):
+            self.assertEqual(short[field], long[field], field)
+        historical = self.quality(gap_start + 20 * DAY)
+        self.activity("later", end + DAY, original_tss=90)
+        record_coverage(self.db, end + DAY, end + DAY)
+        self.db.flush()
+        self.assertEqual(self.quality(gap_start + 20 * DAY)["form_quality"], historical["form_quality"])
+        self.assertEqual(self.quality(gap_start + 20 * DAY)["ctl_quality"], historical["ctl_quality"])
+        before = self.service.daily_load(end, end)[0]
+        self.assertEqual(before["ctl"], later["current_ctl"])
+        self.assertEqual(before["atl"], later["current_atl"])
+        self.assertEqual(before["form"], later["current_form"])
+
+    def test_short_history_and_unscored_activity_are_not_good(self):
+        end = self.fill(START, 5)
+        summary = self.quality(end)
+        self.assertEqual(summary["atl_quality"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(summary["ctl_quality"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(summary["form_quality"], "INSUFFICIENT_HISTORY")
+        self.activity("missing-tss", START + 5 * DAY, duration=3600)
+        record_coverage(self.db, START + 5 * DAY, START + 5 * DAY)
+        self.db.flush()
+        incomplete = self.quality(START + 5 * DAY)
+        self.assertEqual(incomplete["missing_days_last_7_days"], 1)
+        self.assertEqual(incomplete["atl_quality"], "INSUFFICIENT_HISTORY")
+        established = self.fill(START + 20 * DAY, 42)
+        self.activity("no-tss", established, duration=1800)
+        self.db.flush()
+        scored = self.quality(established)
+        self.assertEqual(scored["missing_days_last_7_days"], 1)
+        self.assertNotEqual(scored["atl_quality"], "GOOD")
+        self.assertIsNone(self.service.daily_load(established, established)[0]["tss"])
+
     def test_nullable_api_and_exact_summary_length(self):
         app = FastAPI()
         app.include_router(router)

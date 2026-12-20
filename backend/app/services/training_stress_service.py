@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime, time, timedelta, timezone
 from math import isfinite
 from typing import Any, Literal
@@ -28,6 +28,21 @@ Smoothing = Literal["tau-v1", "legacy-span-v1"]
 TSS_INPUTS = sorted(METRIC_DEPENDENCIES["training_stress_score"])
 DAY = timedelta(days=1)
 CONFIDENCE = {"original_tss": 1.0, "intensity_factor": 0.8, "heart_rate_ratio": 0.5, "unavailable": 0.0}
+# Operative heuristikker, ikke kalibrerte sannsynligheter.
+ATL_WINDOW_DAYS = 7
+CTL_WINDOW_DAYS = 42
+ATL_GOOD_KNOWN_DAYS = 7
+ATL_MODERATE_KNOWN_DAYS = 5
+CTL_GOOD_COVERAGE = 0.95
+CTL_MODERATE_COVERAGE = 0.80
+CTL_GAP_DOWNGRADE_DAYS = 7
+KNOWN_LOAD = frozenset({"activity", "rest"})
+QUALITY_RANK = {"INSUFFICIENT_HISTORY": 0, "LOW": 1, "MODERATE": 2, "GOOD": 3}
+QUALITY_FIELDS = (
+    "coverage_last_7_days", "coverage_last_42_days", "missing_days_last_7_days",
+    "missing_days_last_42_days", "longest_gap_last_42_days", "consecutive_known_days",
+    "atl_quality", "ctl_quality", "form_quality", "quality_reasons",
+)
 
 
 def activity_date_bounds(start: date | None, end: date):
@@ -165,6 +180,129 @@ def _day_inputs(activities: list, covered: bool) -> tuple[float | None, str]:
     return sum(scores), "activity"
 
 
+def _coverage_ratio(known: int, length: int) -> float | None:
+    if length <= 0:
+        return None
+    return round(known / length, 4)
+
+
+def _longest_gap(flags: list[bool]) -> int:
+    longest = current = 0
+    for known in flags:
+        current = 0 if known else current + 1
+        longest = max(longest, current)
+    return longest
+
+
+def _downgrade(quality: str) -> str:
+    if quality == "GOOD":
+        return "MODERATE"
+    if quality == "MODERATE":
+        return "LOW"
+    return quality
+
+
+def _atl_quality(history_days: int, known_days: int) -> str:
+    if history_days < ATL_WINDOW_DAYS:
+        return "INSUFFICIENT_HISTORY"
+    if known_days >= ATL_GOOD_KNOWN_DAYS:
+        return "GOOD"
+    if known_days >= ATL_MODERATE_KNOWN_DAYS:
+        return "MODERATE"
+    return "LOW"
+
+
+def _ctl_quality(history_days: int, coverage: float | None, longest_gap: int) -> str:
+    if history_days < CTL_WINDOW_DAYS or coverage is None:
+        return "INSUFFICIENT_HISTORY"
+    if coverage >= CTL_GOOD_COVERAGE:
+        quality = "GOOD"
+    elif coverage >= CTL_MODERATE_COVERAGE:
+        quality = "MODERATE"
+    else:
+        quality = "LOW"
+    if longest_gap >= CTL_GAP_DOWNGRADE_DAYS:
+        return _downgrade(quality)
+    return quality
+
+
+def _quality_reasons(
+    history_days: int,
+    missing_7: int,
+    missing_42: int,
+    longest_gap: int,
+    atl_quality: str,
+    ctl_quality: str,
+) -> list[str]:
+    reasons = []
+    if history_days < ATL_WINDOW_DAYS:
+        reasons.append(f"Historikken er {history_days} dager, kortere enn ATL-vinduet på 7 dager.")
+    elif missing_7:
+        reasons.append(
+            f"Kortsiktig belastning er usikker fordi {missing_7} av de siste 7 dagene mangler belastningsdata."
+        )
+    if history_days < CTL_WINDOW_DAYS:
+        reasons.append(f"Historikken er {history_days} dager, kortere enn CTL-vinduet på 42 dager.")
+    elif missing_42:
+        reasons.append(
+            f"Langsiktig belastning er usikker fordi {missing_42} av de siste 42 dagene mangler belastningsdata."
+        )
+    if history_days >= CTL_WINDOW_DAYS and longest_gap >= CTL_GAP_DOWNGRADE_DAYS:
+        reasons.append(
+            f"CTL-kvaliteten er redusert fordi et sammenhengende hull på {longest_gap} dager finnes i de siste 42 dagene."
+        )
+    if atl_quality != "GOOD" or ctl_quality != "GOOD":
+        reasons.append("Form følger den laveste kvaliteten av CTL og ATL.")
+    return reasons
+
+
+class _LoadQuality:
+    """Rullerende dekning frem til aktuell dag. Leser aldri senere dager."""
+
+    def __init__(self):
+        self.history_days = 0
+        self.recent: deque[bool] = deque(maxlen=CTL_WINDOW_DAYS)
+        self.consecutive_known_days = 0
+
+    def observe(self, status: str) -> dict:
+        known = status in KNOWN_LOAD
+        if self.history_days == 0 and status == "unknown":
+            return self.snapshot()
+        self.history_days += 1
+        self.recent.append(known)
+        self.consecutive_known_days = self.consecutive_known_days + 1 if known else 0
+        return self.snapshot()
+
+    def snapshot(self) -> dict:
+        flags = list(self.recent)
+        window_7 = flags[-ATL_WINDOW_DAYS:]
+        window_42 = flags[-CTL_WINDOW_DAYS:]
+        known_7 = sum(window_7)
+        known_42 = sum(window_42)
+        coverage_7 = _coverage_ratio(known_7, len(window_7))
+        coverage_42 = _coverage_ratio(known_42, len(window_42))
+        missing_7 = len(window_7) - known_7
+        missing_42 = len(window_42) - known_42
+        longest_gap = _longest_gap(window_42)
+        atl_quality = _atl_quality(self.history_days, known_7)
+        ctl_quality = _ctl_quality(self.history_days, coverage_42, longest_gap)
+        form_quality = min((atl_quality, ctl_quality), key=QUALITY_RANK.get)
+        return {
+            "coverage_last_7_days": coverage_7,
+            "coverage_last_42_days": coverage_42,
+            "missing_days_last_7_days": missing_7,
+            "missing_days_last_42_days": missing_42,
+            "longest_gap_last_42_days": longest_gap,
+            "consecutive_known_days": self.consecutive_known_days,
+            "atl_quality": atl_quality,
+            "ctl_quality": ctl_quality,
+            "form_quality": form_quality,
+            "quality_reasons": _quality_reasons(
+                self.history_days, missing_7, missing_42, longest_gap, atl_quality, ctl_quality,
+            ),
+        }
+
+
 def _daily_row(day: date, tss: float | None, status: str, ctl: float, atl: float, version: str) -> dict:
     form = round(ctl - atl, 1) if tss is not None else None
     return {
@@ -231,14 +369,16 @@ class TrainingStressService:
         ctl = atl = 0.0
         now = datetime.now(timezone.utc)
         previous = None
+        quality = _LoadQuality()
         for offset in range((end - first).days + 1):
             day = first + timedelta(days=offset)
             activities = by_day.get(day, [])
             # Start the chain at the first activity, not at the first day shown.
             if previous is None and not activities:
                 tss, status = _day_inputs([], day in covered)
+                day_quality = quality.observe(status)
                 if day >= start:
-                    result.append(_daily_row(day, tss, status, ctl, atl, self.version))
+                    result.append({**_daily_row(day, tss, status, ctl, atl, self.version), **day_quality})
                 if persist and day in saved:
                     self.db.delete(saved[day])
                     changed += 1
@@ -271,8 +411,9 @@ class TrainingStressService:
                     point.algorithm_version = LOAD_VERSION
                     point.calculated_at = now
                     changed += 1
+            day_quality = quality.observe(status)
             if day >= start:
-                result.append(_daily_row(day, tss, status, ctl, atl, self.version))
+                result.append({**_daily_row(day, tss, status, ctl, atl, self.version), **day_quality})
         return result, changed
 
     def calculate_training_load_metrics(self, start_date: date, end_date: date) -> dict:
@@ -303,6 +444,7 @@ class TrainingStressService:
             "algorithm_version": self.version,
             "ctl_alpha": self.alpha_ctl,
             "atl_alpha": self.alpha_atl,
+            **{field: latest[field] for field in QUALITY_FIELDS},
         }
         activities = (
             self.db.query(Activity).options(defer(Activity.detailed_metrics))

@@ -104,6 +104,33 @@ it('skiller mellom kalenderdager, aktivitetsdager, hvile og manglende data', asy
   expect(screen.getByText('Belastningsgraf')).toBeInTheDocument();
 });
 
+it('viser kvalitetsforklaring når belastningsgrunnlaget er redusert', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      data: {
+        ...data,
+        summary: {
+          ...data.summary,
+          current_ctl: 42,
+          current_atl: 38,
+          current_form: 4,
+          atl_quality: 'LOW',
+          ctl_quality: 'MODERATE',
+          form_quality: 'LOW',
+          missing_days_last_7_days: 4,
+          quality_reasons: ['Kortsiktig belastning er usikker fordi 4 av de siste 7 dagene mangler belastningsdata.'],
+        },
+      },
+    }),
+  });
+  showPage();
+  const panel = await screen.findByRole('region', { name: 'Belastning og datadekning' });
+  expect(within(panel).getAllByText('Svakt datagrunnlag')).toHaveLength(2);
+  expect(within(panel).getByText('Noe usikkert datagrunnlag')).toBeInTheDocument();
+  expect(panel).toHaveTextContent('Treningsformen er usikker fordi 4 av de siste 7 dagene mangler belastningsdata.');
+});
+
 it('viser kilde og metode for hver økt uten å fylle inn TSS fra andre skalaer', async () => {
   showPage();
   const rows = await screen.findAllByRole('listitem');
