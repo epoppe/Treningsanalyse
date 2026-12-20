@@ -392,6 +392,17 @@ export interface SegmentHrHistoryPoint {
   adjustment_quality_reasons?: string[];
   adjustment_exclusion_counts?: Record<string, number>;
   adjustment_message?: string | null;
+  temperature_adjusted_median_hr?: number | null;
+  grade_adjusted_median_hr?: number | null;
+  combined_adjusted_median_hr?: number | null;
+  median_temperature_effect_bpm?: number | null;
+  median_grade_effect_bpm?: number | null;
+  median_combined_effect_bpm?: number | null;
+  eligible_activity_count?: number;
+  adjusted_activity_count?: number;
+  eligible_segment_count?: number;
+  adjusted_segment_count?: number;
+  segment_coverage_pct?: number | null;
 }
 
 export interface SegmentHrHistorySummary {
@@ -432,6 +443,23 @@ export interface SegmentHrHistorySeries {
       median_abs_hr_delta_after?: number | null;
     };
   } | null;
+  combined_adjustment?: {
+    qualified: boolean;
+    status: string;
+    message: string;
+    temperature_coefficient_bpm_per_c?: number | null;
+    grade_coefficient_bpm_per_grade_pct?: number | null;
+    temperature_quality?: string | null;
+    grade_quality?: string | null;
+    combined_validation?: {
+      validation_status: string;
+      validation_pair_count: number;
+      median_absolute_error_observed?: number | null;
+      median_absolute_error_temperature?: number | null;
+      median_absolute_error_grade?: number | null;
+      median_absolute_error_combined?: number | null;
+    };
+  } | null;
 }
 
 export interface SegmentHrHistoryPayload {
@@ -451,6 +479,7 @@ export interface SegmentHrHistoryPayload {
   series: SegmentHrHistorySeries[];
   method: string;
   limitations: string;
+  adjustment_mode?: "none" | "temperature" | "combined";
   temperature_adjustment?: {
     enabled: boolean;
     retrospective: boolean;
@@ -460,6 +489,14 @@ export interface SegmentHrHistoryPayload {
     model_months: number;
     start_date: string;
     end_date: string;
+    method: string;
+    limitations: string;
+  };
+  combined_adjustment?: {
+    enabled: boolean;
+    retrospective: boolean;
+    reference_temperature_c: number;
+    reference_grade_pct: number;
     method: string;
     limitations: string;
   };

@@ -83,7 +83,7 @@ function payload(overrides: Partial<SegmentHrHistoryPayload> = {}): SegmentHrHis
 }
 
 const historyCalls: number[] = [];
-const adjustmentCalls: boolean[] = [];
+const adjustmentCalls: string[] = [];
 const historyQuery = {
   isLoading: false,
   isError: false,
@@ -98,10 +98,10 @@ const adjustedQuery = {
 };
 
 jest.mock("@/hooks/useAnalysisWorkspace", () => ({
-  useSegmentHrHistory: (months: number, temperatureAdjustment = false) => {
+  useSegmentHrHistory: (months: number, adjustmentMode = "none") => {
     historyCalls.push(months);
-    adjustmentCalls.push(temperatureAdjustment);
-    return temperatureAdjustment ? adjustedQuery : historyQuery;
+    adjustmentCalls.push(adjustmentMode);
+    return adjustmentMode === "none" ? historyQuery : adjustedQuery;
   },
 }));
 
@@ -294,12 +294,12 @@ it("viser temperaturjustert kurve bare når modellen er kvalifisert", () => {
   adjustedQuery.data = data;
   const { container } = render(<SegmentHrHistory />);
   expect(screen.queryByText(/Temperaturjustert til 10 °C/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("Vis temperaturjustert puls"));
-  expect(adjustmentCalls.at(-1)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "temperature" } });
+  expect(adjustmentCalls.at(-1)).toBe("temperature");
   expect(screen.getByText(/Temperaturjustert til 10 °C basert på/)).toBeInTheDocument();
   expect(screen.getByText(/Stiplet linje er temperaturjustert puls/)).toBeInTheDocument();
-  expect(screen.getByText("Observert puls")).toBeInTheDocument();
-  expect(screen.getByText("Temperaturjustert puls")).toBeInTheDocument();
+  expect(screen.getAllByText("Observert puls").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Temperaturjustert puls").length).toBeGreaterThan(0);
   const dashed = Array.from(container.querySelectorAll("path.recharts-line-curve")).filter((path) =>
     (path.getAttribute("stroke-dasharray") || "").includes("6"),
   );
@@ -351,7 +351,7 @@ it("viser markør når bare én måned har temperaturjustert puls", () => {
   );
   adjustedQuery.data = data;
   const { container } = render(<SegmentHrHistory />);
-  fireEvent.click(screen.getByLabelText("Vis temperaturjustert puls"));
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "temperature" } });
   const dashed = Array.from(container.querySelectorAll("path.recharts-line-curve")).find((path) =>
     (path.getAttribute("stroke-dasharray") || "").includes("6"),
   );
@@ -424,9 +424,167 @@ it("viser forklaring når temperaturmodellen ikke er kvalifisert", () => {
   );
   adjustedQuery.data = data;
   render(<SegmentHrHistory />);
-  fireEvent.click(screen.getByLabelText("Vis temperaturjustert puls"));
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "temperature" } });
   expect(screen.getByText("Temperaturmålingene har ikke tilstrekkelig dokumentert kilde.")).toBeInTheDocument();
   expect(screen.queryByText(/Temperaturjustert til 10 °C basert på/)).not.toBeInTheDocument();
+});
+
+it("viser kombinert justering med samme sammenlignbare utvalg", () => {
+  const data = payload({
+    combined_adjustment: {
+      enabled: true,
+      retrospective: true,
+      reference_temperature_c: 10,
+      reference_grade_pct: 0,
+      method: "Kombinert justering.",
+      limitations: "Justert puls er et retrospektivt modellestimat.",
+    },
+  });
+  data.series = data.series.map((item) =>
+    item.target_speed_kmh === 12
+      ? {
+          ...item,
+          combined_adjustment: {
+            qualified: true,
+            status: "ADJUSTED",
+            message: "Standardisert til 10 °C og 0 % stigning basert på dine egne treningsdata.",
+            grade_quality: "MODERATE",
+          },
+          points: item.points.map((entry, index) => ({
+            ...entry,
+            matched_observed_median_hr: index === 1 ? null : 154,
+            combined_adjusted_median_hr: index === 1 ? null : 145,
+            median_temperature_effect_bpm: 6,
+            median_grade_effect_bpm: 3,
+            median_temperature: 25,
+            median_grade_pct: 0.6,
+            adjusted_activity_count: 7,
+            eligible_activity_count: 9,
+            adjusted_segment_count: 15,
+            eligible_segment_count: 19,
+            model_quality: "MODERATE",
+          })),
+        }
+      : item,
+  );
+  adjustedQuery.data = data;
+  const { container } = render(<SegmentHrHistory />);
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "combined" } });
+  expect(adjustmentCalls.at(-1)).toBe("combined");
+  expect(screen.getByText(/Standardisert til 10 °C og 0 % stigning/)).toBeInTheDocument();
+  expect(screen.getAllByText("Temperatur- og stigningsjustert puls").length).toBeGreaterThan(0);
+  const dashed = Array.from(container.querySelectorAll("path.recharts-line-curve")).filter((path) =>
+    (path.getAttribute("stroke-dasharray") || "").includes("6"),
+  );
+  expect(dashed.length).toBeGreaterThan(0);
+});
+
+it("beholder observert historikk og forklaring når kombinert modell mangler", () => {
+  const data = payload();
+  data.series = data.series.map((item) =>
+    item.target_speed_kmh === 12
+      ? {
+          ...item,
+          combined_adjustment: {
+            qualified: false,
+            status: "SINGLE_MODEL_PREFERRED",
+            message: "Temperaturjustering alene ga bedre resultater på uavhengige treningsøkter.",
+          },
+        }
+      : item,
+  );
+  adjustedQuery.data = data;
+  const { container } = render(<SegmentHrHistory />);
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "combined" } });
+  expect(screen.getByText("Temperaturjustering alene ga bedre resultater på uavhengige treningsøkter.")).toBeInTheDocument();
+  expect(container.querySelector("path.recharts-line-curve")).not.toBeNull();
+  expect(screen.queryByText(/Standardisert til 10 °C og 0 % stigning/)).not.toBeInTheDocument();
+});
+
+it("viser markør når bare én måned har kombinert justert puls", () => {
+  const data = payload({
+    combined_adjustment: {
+      enabled: true,
+      retrospective: true,
+      reference_temperature_c: 10,
+      reference_grade_pct: 0,
+      method: "Kombinert justering.",
+      limitations: "Justert puls er et retrospektivt modellestimat.",
+    },
+  });
+  data.series = data.series.map((item) =>
+    item.target_speed_kmh === 12
+      ? {
+          ...item,
+          combined_adjustment: {
+            qualified: true,
+            status: "ADJUSTED",
+            message: "Standardisert til 10 °C og 0 % stigning basert på dine egne treningsdata.",
+          },
+          points: item.points.map((entry, index) => ({
+            ...entry,
+            quality: index === 2 ? "GOOD" : entry.quality,
+            median_hr: index === 2 ? 148 : entry.median_hr,
+            matched_observed_median_hr: index === 2 ? 154 : null,
+            combined_adjusted_median_hr: index === 2 ? 145 : null,
+          })),
+        }
+      : item,
+  );
+  adjustedQuery.data = data;
+  const { container } = render(<SegmentHrHistory />);
+  fireEvent.change(screen.getByLabelText("Pulsvisning"), { target: { value: "combined" } });
+  const dashed = Array.from(container.querySelectorAll("path.recharts-line-curve")).find((path) =>
+    (path.getAttribute("stroke-dasharray") || "").includes("6"),
+  );
+  expect(dashed?.getAttribute("d")).toMatch(/M/);
+  const adjustedDots = Array.from(container.querySelectorAll("circle")).filter(
+    (circle) => circle.getAttribute("stroke") === dashed?.getAttribute("stroke") && circle.getAttribute("fill") === "#fff",
+  );
+  expect(adjustedDots.length).toBe(1);
+});
+
+it("viser kombinert tooltip og forklaring når modellen mangler", () => {
+  render(
+    <SegmentHrHistoryTooltip
+      active
+      label="2026-07"
+      showCombined
+      series={[
+        {
+          target_speed_kmh: 12,
+          pace_min_per_km: "5:00",
+          usable_month_count: 1,
+          points: [
+            point("2026-07", {
+              median_hr: 154,
+              matched_observed_median_hr: 154,
+              combined_adjusted_median_hr: 145,
+              median_temperature_effect_bpm: 6,
+              median_grade_effect_bpm: 3,
+              median_temperature: 25,
+              median_grade_pct: 0.6,
+              adjusted_activity_count: 7,
+              eligible_activity_count: 9,
+              adjusted_segment_count: 15,
+              eligible_segment_count: 19,
+              model_quality: "MODERATE",
+            }),
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Observert puls: 154 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Justert puls: 145 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Temperaturbidrag: +6 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Stigningsbidrag: +3 bpm")).toBeInTheDocument();
+  expect(screen.getByText("Median temperatur: 25 °C")).toBeInTheDocument();
+  expect(screen.getByText("Median stigning: +0,6 %")).toBeInTheDocument();
+  expect(screen.getByText("Kvalifiserte aktiviteter: 7 av 9")).toBeInTheDocument();
+  expect(screen.getByText("Kvalifiserte segmenter: 15 av 19")).toBeInTheDocument();
+  expect(screen.getByText("Modellkvalitet: Moderat")).toBeInTheDocument();
+  expect(screen.getByText(/summeres ikke nødvendigvis/)).toBeInTheDocument();
 });
 
 it("viser tomtilstand og feil", () => {

@@ -89,4 +89,4 @@ Et månedspunkt vises bare med minst 3 justerte aktiviteter og minst 60 prosent 
 
 Justering avvises blant annet ved for få par, udokumentert temperaturkilde, modellkvalitet under `MODERATE`, bootstrap-intervall som inneholder null, uklar retning, for lite temperaturspenn, ustabil sensitivitetsanalyse, referansetemperatur utenfor modellgrunnlaget, temperatur utenfor modellens parede område, temperaturavstand som de parede parene ikke dekker, justering over 8 slag, utilstrekkelig månedsdekning og manglende forbedring på hold-out-data. Modellvinduet er 24 måneder frem til dagen før referansedagen. Måneder utenfor det vinduet kan fortsatt vise observert puls, men ikke justert puls.
 
-Stigning korrigeres ikke.
+Temperaturjusteringen korrigerer ikke stigning. Kombinert temperatur- og stigningsjustering er en egen visning, beskrevet i `docs/COMBINED_HR_ADJUSTMENT.md`.
