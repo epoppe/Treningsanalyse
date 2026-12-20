@@ -78,8 +78,7 @@ async def sync_from_2008():
         logger.info("=" * 80)
         logger.info("Steg 2/4: Beregner TSS for alle aktiviteter...")
         
-        from app.services.training_stress_service import TrainingStressService
-        tss_service = TrainingStressService(db)
+        from app.services.training_stress_service import persist_activity_load
         
         # Hent alle aktiviteter fra 2008 som mangler TSS
         activities_without_tss = db.query(Activity).filter(
@@ -92,9 +91,7 @@ async def sync_from_2008():
         tss_calculated = 0
         for i, activity in enumerate(activities_without_tss, 1):
             try:
-                tss = tss_service.calculate_tss_for_activity(activity)
-                if tss and tss > 0:
-                    activity.training_stress_score = tss
+                if persist_activity_load(db, activity) and activity.training_stress_score is not None:
                     tss_calculated += 1
                     
                     if i % 50 == 0:
