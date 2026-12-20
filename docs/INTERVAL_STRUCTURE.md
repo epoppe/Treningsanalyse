@@ -1,6 +1,6 @@
 # Intervallstruktur fra rundedata
 
-`SessionClassifierService` bruker `analyze_interval_structure` til å skille arbeidsdrag og restitusjonsperioder før kandidaten `vo2_intervals` kan legges til. Analysen leser eksisterende `ActivityLap`-rader. Den skriver ingenting, synkroniserer ikke Garmin og endrer ikke FIT-normalisering.
+`SessionClassifierService` bruker `analyze_interval_structure` til å skille arbeidsdrag og restitusjonsperioder før kandidaten `vo2_intervals` kan legges til. En selvstendig detektor for normaliserte FIT-tidsserier er beskrevet i `docs/FIT_INTERVAL_STRUCTURE.md`. Klassifisereren bruker den ikke ennå. Analysen leser eksisterende `ActivityLap`-rader. Den skriver ingenting, synkroniserer ikke Garmin og endrer ikke FIT-normalisering.
 
 Strukturversjonen er `work-recovery-v1`. Intensitetsversjonen er `work-intensity-v1`. Klassifiseringscachen tar med begge, slik at et tidligere resultat ikke gjenbrukes etter algoritmeendringen.
 
