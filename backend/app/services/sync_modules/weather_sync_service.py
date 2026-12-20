@@ -16,6 +16,7 @@ import pandas as pd
 
 from ...database.models.activity import Activity, ActivityRouteFingerprint
 from ...database.models.sync_state import SyncState
+from ..temperature_quality import finite_temperature
 
 logger = logging.getLogger(__name__)
 
@@ -227,8 +228,9 @@ class WeatherSyncService:
             snapshot.get("weather_source")
             for snapshot in snapshots
             if snapshot.get("weather_source") in {"met_frost", "met_locationforecast"}
+            and finite_temperature(snapshot.get("temperature")) is not None
         ]
-        if sources:
+        if sources and finite_temperature(result.get("temperature")) is not None:
             result["weather_source"] = Counter(sources).most_common(1)[0][0]
 
         return result if result else None
@@ -247,7 +249,10 @@ class WeatherSyncService:
         if activity is None:
             return False
 
-        has_verified_weather = activity.weather_source in {"met_frost", "met_locationforecast"}
+        has_verified_weather = (
+            activity.weather_source in {"met_frost", "met_locationforecast"}
+            and finite_temperature(activity.temperature) is not None
+        )
         if has_verified_weather and not force_refresh:
             return False
 
@@ -287,6 +292,10 @@ class WeatherSyncService:
                 ("weather_source", "weather_source"),
             ):
                 value = weather.get(source_key)
+                if source_key == "weather_source" and finite_temperature(weather.get("temperature")) is None:
+                    continue
+                if source_key == "temperature" and finite_temperature(value) is None:
+                    continue
                 if value is not None and getattr(activity, attr, None) != value:
                     setattr(activity, attr, value)
                     changed = True
@@ -342,7 +351,10 @@ class WeatherSyncService:
             if activity_time.tzinfo is None:
                 activity_time = activity_time.replace(tzinfo=timezone.utc)
             is_recent = activity_time >= recent_cutoff
-            has_verified_weather = activity.weather_source in {"met_frost", "met_locationforecast"}
+            has_verified_weather = (
+                activity.weather_source in {"met_frost", "met_locationforecast"}
+                and finite_temperature(activity.temperature) is not None
+            )
             if has_verified_weather and not (force_refresh_recent and is_recent):
                 skipped_count += 1
                 continue

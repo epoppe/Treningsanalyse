@@ -56,6 +56,14 @@ class AggregateWeatherSnapshotsTests(unittest.TestCase):
         self.assertEqual(result["weather_source"], "met_frost")
         self.assertAlmostEqual(result["temperature"], 4.0)
 
+    def test_wind_only_snapshot_does_not_mark_temperature_source(self):
+        result = WeatherSyncService.aggregate_weather_snapshots(
+            [{"wind_speed": 3.0, "weather_source": "met_frost", "temperature": None}]
+        )
+        self.assertEqual(result["wind_speed"], 3.0)
+        self.assertNotIn("temperature", result)
+        self.assertNotIn("weather_source", result)
+
 
 class WeatherAltitudeTests(unittest.TestCase):
     def test_average_elevation(self):
@@ -142,6 +150,21 @@ class WeatherSyncSourceTests(unittest.IsolatedAsyncioTestCase):
         changed = await self.service.sync_activity_weather_for_activity("wx-1")
         self.assertFalse(changed)
         self.service.get_weather_for_sample_point.assert_not_awaited()
+
+    async def test_wind_without_air_temperature_keeps_garmin_value_unverified(self):
+        self.service.get_weather_for_sample_point = AsyncMock(
+            return_value={"temperature": None, "wind_speed": 3.5, "weather_source": "met_frost"}
+        )
+        changed = await self.service.sync_activity_weather_for_activity("wx-1")
+        self.db.refresh(self.activity)
+        self.assertTrue(changed)
+        self.assertEqual(self.activity.temperature, 18.0)
+        self.assertIsNone(self.activity.weather_source)
+        self.assertEqual(self.activity.wind_speed, 3.5)
+
+        self.service.get_weather_for_sample_point.reset_mock()
+        await self.service.sync_activity_weather_for_activity("wx-1")
+        self.service.get_weather_for_sample_point.assert_awaited()
 
     async def test_period_sync_fetches_missing_source_after_previous_sync(self):
         result = await self.service.sync_activity_weather(
