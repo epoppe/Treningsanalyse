@@ -6,6 +6,7 @@ Oppdaterer eksisterende rader når Garmin leverer rikere data
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 # Felter som typisk kommer rikere fra Garmin over tid / ved re-synk
@@ -46,13 +47,20 @@ RICH_GARMIN_FIELDS = (
     "distance",
     "duration",
     "activity_type_id",
+    "start_time",
 )
 
 # Ved overwrite (force refresh) — ikke nullstill beregnede metrikker
 OVERWRITE_SAFE_FIELDS = RICH_GARMIN_FIELDS + (
-    "start_time",
     "detailed_metrics",
 )
+
+
+def _utc_naive(value: datetime) -> datetime:
+    """Naive tider fra SQLite er lagret som UTC, ikke maskinens lokaltid."""
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _values_differ(old: Any, new: Any) -> bool:
@@ -60,6 +68,8 @@ def _values_differ(old: Any, new: Any) -> bool:
         return False
     if old is None or new is None:
         return True
+    if isinstance(old, datetime) and isinstance(new, datetime):
+        return _utc_naive(old) != _utc_naive(new)
     if isinstance(old, float) and isinstance(new, (int, float)):
         return abs(float(old) - float(new)) > 1e-9
     if isinstance(new, float) and isinstance(old, (int, float)):
