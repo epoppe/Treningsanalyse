@@ -307,6 +307,7 @@ def load_stored_segment_rows(db: Session, day: date, start: date, end: date) -> 
                 SteadyRunningSegmentRecord.speed_coverage_pct,
                 SteadyRunningSegmentRecord.grade_unknown,
                 SteadyRunningSegmentRecord.mean_temperature,
+                SteadyRunningSegmentRecord.heart_rate_drift_bpm,
             )
             .join(
                 SteadyRunningSegmentState,
