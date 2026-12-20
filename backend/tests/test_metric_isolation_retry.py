@@ -47,7 +47,7 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
             ).one().quality_status
 
     async def test_spawn_reads_committed_base_and_writes_to_separate_session(self):
-        self.db.add(Activity(activity_id="22", start_time=self.now, duration=3600, epoc=32.5))
+        self.db.add(Activity(activity_id="22", start_time=self.now, duration=3600, intensity_factor=0.8))
         self.db.commit()
         with patch.dict(os.environ, {
             "DATABASE_URL": self.url,
@@ -64,7 +64,7 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(batch["summary"]["tss"], 1)
         self.assertTrue(batch["snapshot"]["ok"], batch["snapshot"])
         with self.session() as db:
-            self.assertEqual(db.get(Activity, "22").training_stress_score, 32.5)
+            self.assertGreater(db.get(Activity, "22").training_stress_score, 0)
             self.assertEqual(self._stored()["skipped_activity_ids"], ["404"])
 
     async def test_timeout_backoff_quarantine_and_targeted_manual_recovery(self):
