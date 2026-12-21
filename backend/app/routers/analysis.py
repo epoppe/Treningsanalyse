@@ -31,6 +31,10 @@ from ..services.hrv_speed_response_service import (
     DEFAULT_MONTHS as HRV_SPEED_DEFAULT_MONTHS,
     hrv_speed_response,
 )
+from ..services.quality_session_spacing_response_service import (
+    DEFAULT_MONTHS as QUALITY_SPACING_DEFAULT_MONTHS,
+    quality_session_spacing_response,
+)
 from ..services.sleep_speed_response_service import (
     DEFAULT_MONTHS as SLEEP_SPEED_DEFAULT_MONTHS,
     sleep_speed_response,
@@ -633,6 +637,33 @@ def get_hrv_speed_response(
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
     try:
         return hrv_speed_response(db, as_of_date or day or date.today(), months, target_hr_bpm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/quality-session-spacing")
+def get_quality_session_spacing(
+    target_hr_bpm: float = Query(DEFAULT_TARGET_HR_BPM),
+    months: int = Query(QUALITY_SPACING_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+    use_fit_interval_fallback: bool = Query(False),
+    use_manual_session_reviews: bool = Query(False),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return quality_session_spacing_response(
+            db,
+            as_of_date or day or date.today(),
+            months,
+            target_hr_bpm,
+            storage,
+            use_fit_interval_fallback,
+            use_manual_session_reviews,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
