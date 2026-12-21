@@ -1,9 +1,14 @@
 import type {
+  EasyVolumeSpeedResponsePayload,
   IntervalSourceSummary,
   LoadSpeedResponsePayload,
   ManualSessionReviewSummary,
   SpeedResponseBlock,
+  ThresholdSpeedResponsePayload,
+  Vo2SpeedResponsePayload,
 } from "@/types/analysis";
+
+export type TrainingResponseVariableId = "load" | "threshold" | "vo2" | "easy" | "long";
 
 export const RHO_CHANGE_MARK = 0.2;
 export const SIGN_CHANGE_MIN_ABS_RHO = 0.1;
@@ -159,4 +164,24 @@ export function groupFitSummaries(
 
 export function loadBlockIds(payload?: LoadSpeedResponsePayload | null) {
   return includedBlockIds(payload?.blocks, "valid");
+}
+
+export function validityFor(id: TrainingResponseVariableId): BlockValidity {
+  if (id === "threshold") return "threshold_valid";
+  if (id === "vo2") return "vo2_valid";
+  if (id === "easy" || id === "long") return "easy_volume_valid";
+  return "valid";
+}
+
+export function blocksFor(
+  id: TrainingResponseVariableId,
+  load?: LoadSpeedResponsePayload,
+  threshold?: ThresholdSpeedResponsePayload,
+  vo2?: Vo2SpeedResponsePayload,
+  easy?: EasyVolumeSpeedResponsePayload,
+): SpeedResponseBlock[] | undefined {
+  if (id === "load") return load?.blocks;
+  if (id === "threshold") return threshold?.blocks;
+  if (id === "vo2") return vo2?.blocks;
+  return easy?.blocks;
 }

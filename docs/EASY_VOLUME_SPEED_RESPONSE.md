@@ -1,6 +1,6 @@
 # Rolig løpsvolum og fart ved samme puls
 
-`GET /api/analysis/personal/easy-volume-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom klassifisert rolig løpsvolum og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md`, `docs/THRESHOLD_SPEED_RESPONSE.md` og `docs/VO2_SPEED_RESPONSE.md`. Felles lasting og historisk klassifisering ligger i `classified_session_basis`. Analysen skriver ingenting og kaller ikke Garmin.
+`GET /api/analysis/personal/easy-volume-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom klassifisert rolig løpsvolum og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md`, `docs/THRESHOLD_SPEED_RESPONSE.md` og `docs/VO2_SPEED_RESPONSE.md`. Felles lasting og historisk klassifisering ligger i `classified_session_basis`. Analysen skriver ingenting og kaller ikke Garmin. Detaljvisningen kan vise gyldige blokker som punkter med `easy_session_minutes_per_week` eller `long_aerobic_minutes` mot `speed_change_pct`. Begge bruker `easy_volume_valid`.
 
 ## Parametere
 
