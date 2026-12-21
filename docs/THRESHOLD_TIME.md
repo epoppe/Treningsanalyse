@@ -91,3 +91,5 @@ Puls kan forbli høy i restitusjon og reagere forsinket i starten av et arbeidsd
 ## Visning
 
 Aktivitetsdetaljene viser seksjonen «Tid nær terskelpuls» under øktklassifiseringen. Aktivitetslisten henter ikke målingen.
+
+Samme svar kan inneholde `intensity_distribution`. Den tredelte fordelingen er beskrevet i `docs/THREE_ZONE_INTENSITY.md`. De eksisterende terskeltidsfeltene er uendret.

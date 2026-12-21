@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ThreeZoneIntensityDistribution } from "@/components/cockpit/ThreeZoneIntensityDistribution";
 import { fetchThresholdTime } from "@/dashboard/thresholdTimeApi";
 import type { ThresholdTimePayload, ThresholdTimeQuality } from "@/types/thresholdTime";
 
@@ -63,6 +64,7 @@ export function ThresholdTimeSection({ activityId }: { activityId: string }) {
   const showMeasures = payload?.status === "OK" && payload.near_lt2_time_seconds !== null;
 
   return (
+    <>
     <section
       aria-labelledby="threshold-time-heading"
       className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3"
@@ -118,5 +120,7 @@ export function ThresholdTimeSection({ activityId }: { activityId: string }) {
         </div>
       ) : null}
     </section>
+    {payload ? <ThreeZoneIntensityDistribution distribution={payload.intensity_distribution} /> : null}
+    </>
   );
 }

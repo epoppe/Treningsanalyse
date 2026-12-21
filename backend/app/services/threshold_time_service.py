@@ -171,49 +171,23 @@ def _valid_hr_mask(values: np.ndarray) -> np.ndarray:
     return finite & (values >= HR_MIN_BPM) & (values <= HR_MAX_BPM)
 
 
-def calculate_threshold_time(
-    series: Any,
-    lt2_hr_bpm: Any,
-    activity_duration_seconds: Any = None,
-    *,
-    elapsed_duration_seconds: Any = None,
-) -> dict[str, Any]:
-    """Beregn registrert tid i pulsintervall nær LT2 fra en normalisert tidsserie."""
-    duration = _positive_duration(activity_duration_seconds)
-    elapsed_duration = _positive_duration(elapsed_duration_seconds)
+def prepare_hr_timeline(series: Any) -> dict[str, Any]:
+    """Valider, sorter og tidsvekt en normalisert pulsserie.
+
+    Returnerer samme intervaller som terskeltidsanalysen. Leser ikke FIT på nytt.
+    """
     flags: list[str] = []
-
-    lt2 = _finite(lt2_hr_bpm)
-    if lt2_hr_bpm is None:
-        flags.append("MISSING_HISTORICAL_LT2")
-        return _empty_result(status=STATUS_INSUFFICIENT, flags=flags, activity_duration_seconds=duration)
-    if lt2 is None or lt2 <= 0:
-        flags.append("INVALID_LT2")
-        return _empty_result(status=STATUS_INSUFFICIENT, flags=flags, activity_duration_seconds=duration)
-
     frame = _as_frame(series)
     if frame is None or "timestamp" not in frame.columns:
-        flags.append("MISSING_HR_TIMESERIES")
-        return _empty_result(
-            status=STATUS_INSUFFICIENT,
-            flags=flags,
-            lt2_hr_bpm=lt2,
-            activity_duration_seconds=duration,
-        )
+        return {"ok": False, "flags": ["MISSING_HR_TIMESERIES"], "elapsed": None}
 
     timestamps = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True)
-    missing_timestamps = int(timestamps.isna().sum())
-    if missing_timestamps:
+    if int(timestamps.isna().sum()):
         flags.append("MISSING_TIMESTAMPS")
     valid_time = timestamps.notna()
     if not bool(valid_time.any()):
         flags.append("MISSING_HR_TIMESERIES")
-        return _empty_result(
-            status=STATUS_INSUFFICIENT,
-            flags=flags,
-            lt2_hr_bpm=lt2,
-            activity_duration_seconds=duration,
-        )
+        return {"ok": False, "flags": flags, "elapsed": None}
 
     frame = frame.loc[valid_time].copy()
     timestamps = timestamps.loc[valid_time]
@@ -236,30 +210,71 @@ def calculate_threshold_time(
     else:
         heart_rate = pd.to_numeric(frame["heart_rate"], errors="coerce").to_numpy(dtype=float)
 
-    invalid_hr = ~_valid_hr_mask(heart_rate)
-    if bool(np.any(invalid_hr)):
+    if bool(np.any(~_valid_hr_mask(heart_rate))):
         flags.append("INVALID_HR_VALUES")
 
     times = (timestamps - timestamps.iloc[0]).dt.total_seconds().to_numpy(dtype=float)
     elapsed = float(times[-1] - times[0]) if len(times) else 0.0
     if len(times) < 2:
         flags.append("MISSING_HR_TIMESERIES")
-        result = _empty_result(
-            status=STATUS_INSUFFICIENT,
-            flags=flags,
-            lt2_hr_bpm=lt2,
-            activity_duration_seconds=duration,
-            elapsed_time_seconds=elapsed if len(times) else None,
-        )
-        return result
+        return {"ok": False, "flags": flags, "elapsed": elapsed if len(times) else None}
 
     dt = np.diff(times, append=times[-1])
     dt[-1] = 0.0
     gap = dt > MAX_GAP_SECONDS
     connected = (dt > 0) & ~gap
     valid = _valid_hr_mask(heart_rate)
-    usable = connected & valid
-    unknown = connected & ~valid
+    return {
+        "ok": True,
+        "flags": flags,
+        "elapsed": elapsed,
+        "dt": dt,
+        "heart_rate": heart_rate,
+        "gap": gap,
+        "connected": connected,
+        "valid": valid,
+        "usable": connected & valid,
+        "unknown": connected & ~valid,
+    }
+
+
+def calculate_threshold_time(
+    series: Any,
+    lt2_hr_bpm: Any,
+    activity_duration_seconds: Any = None,
+    *,
+    elapsed_duration_seconds: Any = None,
+) -> dict[str, Any]:
+    """Beregn registrert tid i pulsintervall nær LT2 fra en normalisert tidsserie."""
+    duration = _positive_duration(activity_duration_seconds)
+    elapsed_duration = _positive_duration(elapsed_duration_seconds)
+    flags: list[str] = []
+
+    lt2 = _finite(lt2_hr_bpm)
+    if lt2_hr_bpm is None:
+        flags.append("MISSING_HISTORICAL_LT2")
+        return _empty_result(status=STATUS_INSUFFICIENT, flags=flags, activity_duration_seconds=duration)
+    if lt2 is None or lt2 <= 0:
+        flags.append("INVALID_LT2")
+        return _empty_result(status=STATUS_INSUFFICIENT, flags=flags, activity_duration_seconds=duration)
+
+    timeline = prepare_hr_timeline(series)
+    flags.extend(timeline["flags"])
+    if not timeline["ok"]:
+        return _empty_result(
+            status=STATUS_INSUFFICIENT,
+            flags=flags,
+            lt2_hr_bpm=lt2,
+            activity_duration_seconds=duration,
+            elapsed_time_seconds=timeline.get("elapsed"),
+        )
+
+    dt = timeline["dt"]
+    heart_rate = timeline["heart_rate"]
+    gap = timeline["gap"]
+    usable = timeline["usable"]
+    unknown = timeline["unknown"]
+    elapsed = timeline["elapsed"]
 
     lower, upper = near_lt2_bounds(lt2)
     below = usable & (heart_rate < lower)
@@ -395,7 +410,7 @@ def build_activity_threshold_time(
 
     local_day = activity_local_date(activity)
     history = threshold_history_rows(db)
-    _lt1, lt2 = thresholds_on_local_day(history, local_day)
+    lt1, lt2 = thresholds_on_local_day(history, local_day)
     observation = historical_lt2_observation(history, local_day)
 
     series = None
@@ -440,4 +455,22 @@ def build_activity_threshold_time(
             payload["below_near_lt2_seconds"] = None
             payload["above_lt2_time_seconds"] = None
             payload["valid_hr_seconds"] = None
+    from .three_zone_intensity_service import calculate_three_zone_distribution, threshold_information
+
+    info = threshold_information(
+        lt1_hr_bpm=lt1,
+        lt2_hr_bpm=lt2,
+        lt2_source=payload.get("threshold_source"),
+        lt2_observed_date=payload.get("lt2_observed_date"),
+        lt2_age_days=payload.get("lt2_age_days"),
+        lt2_is_fallback=bool(observation.is_fallback) if observation is not None else False,
+    )
+    payload["intensity_distribution"] = calculate_three_zone_distribution(
+        series,
+        lt1,
+        lt2,
+        activity.duration,
+        elapsed_duration_seconds=activity.elapsed_duration,
+        threshold_info=info,
+    )
     return payload

@@ -36,4 +36,40 @@ export interface ThresholdTimePayload {
   coverage_basis: ThresholdTimeCoverageBasis;
   quality: ThresholdTimeQuality;
   quality_flags: string[];
+  intensity_distribution?: ThreeZoneIntensityDistribution | null;
+}
+
+export interface ThreeZoneThresholdInformation {
+  lt1_hr_bpm: number | null;
+  lt2_hr_bpm: number | null;
+  lt1_source: string;
+  lt2_source: string;
+  lt1_is_estimated: boolean;
+  lt2_observed_date: string | null;
+  lt2_age_days: number | null;
+  lt2_is_fallback: boolean;
+  low_display_hr: string | null;
+  moderate_display_hr: string | null;
+  high_display_hr: string | null;
+}
+
+export interface ThreeZoneIntensityDistribution {
+  status: ThresholdTimeStatus;
+  model: string;
+  algorithm_version: string;
+  threshold_information: ThreeZoneThresholdInformation;
+  low_intensity_seconds: number | null;
+  moderate_intensity_seconds: number | null;
+  high_intensity_seconds: number | null;
+  low_intensity_pct: number | null;
+  moderate_intensity_pct: number | null;
+  high_intensity_pct: number | null;
+  valid_hr_seconds: number | null;
+  unknown_hr_seconds: number | null;
+  data_gap_seconds: number | null;
+  hr_coverage_pct: number | null;
+  quality: ThresholdTimeQuality;
+  quality_flags: string[];
+  method: string;
+  limitations: string;
 }
