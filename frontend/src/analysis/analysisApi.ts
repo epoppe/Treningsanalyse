@@ -31,6 +31,7 @@ import type {
   ThresholdTimeResponsePayload,
   SleepSpeedResponsePayload,
   HrvSpeedResponsePayload,
+  QualitySessionSpacingPayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -216,6 +217,10 @@ export const analysisApi = {
   sleepSpeedResponse: (targetHrBpm = 150, months = 12, day?: string) => {
     const params = speedResponseParams(targetHrBpm, months, day);
     return getJson<SleepSpeedResponsePayload>(`/api/analysis/personal/sleep-speed-response?${params.toString()}`);
+  },
+  qualitySessionSpacing: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
+    const params = speedResponseParams(targetHrBpm, months, day, basis);
+    return getJson<QualitySessionSpacingPayload>(`/api/analysis/personal/quality-session-spacing?${params.toString()}`);
   },
   easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
     const params = speedResponseParams(targetHrBpm, months, day, basis);

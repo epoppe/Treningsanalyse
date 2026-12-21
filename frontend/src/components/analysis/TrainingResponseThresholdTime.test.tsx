@@ -182,6 +182,14 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     refetch: jest.fn(),
     isFetching: false,
   }),
+  useQualitySessionSpacing: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: undefined,
+    refetch: jest.fn(),
+    isFetching: false,
+  }),
   useSleepSpeedResponse: () => ({
     isLoading: false,
     isError: false,

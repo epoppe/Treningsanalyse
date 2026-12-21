@@ -1707,6 +1707,60 @@ export interface HrvSpeedResponsePayload {
   calculation_seconds: number;
 }
 
+export interface QualitySessionSpacingGroup {
+  group: "SHORT" | "AROUND_48H" | "AROUND_72H" | "AROUND_96H" | "LONG" | string;
+  session_pair_count: number;
+  median_interval_hours: number | null;
+  median_speed_kmh: number | null;
+  median_pace_seconds_per_km: number | null;
+  q1_speed_kmh: number | null;
+  q3_speed_kmh: number | null;
+  median_actual_hr: number | null;
+  median_temperature_c: number | null;
+  median_intervening_running_minutes: number | null;
+  previous_session_type_counts: Record<string, number>;
+  current_session_type_counts: Record<string, number>;
+  quality: string;
+}
+
+export interface QualitySessionSpacingPayload {
+  status: string;
+  target_hr_bpm: number;
+  analysis_period: {
+    as_of_date: string;
+    months: number;
+    start: string;
+    end: string;
+    lookback_start?: string;
+  };
+  coverage: {
+    quality_session_count: number;
+    candidate_pair_count: number;
+    valid_interval_count: number;
+    valid_speed_observation_count: number;
+    valid_pair_count: number;
+    excluded_pair_count: number;
+    pair_coverage_pct: number | null;
+    exclusion_counts: Record<string, number>;
+    first_observation_date: string | null;
+    last_observation_date: string | null;
+  };
+  interval_groups: QualitySessionSpacingGroup[];
+  correlation: {
+    status: string;
+    spearman_rho: number | null;
+    quality_reasons: string[];
+    minimum_pairs: number;
+    minimum_span_days: number;
+    minimum_interval_iqr_hours: number;
+  };
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+  parameters: Record<string, number | boolean | string>;
+  calculation_seconds: number;
+}
+
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   long_aerobic_correlation: SpeedResponseCorrelation;
   associations: {

@@ -298,6 +298,22 @@ export function useHrvSpeedResponse(
   });
 }
 
+export function useQualitySessionSpacing(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = false,
+  basis?: ClassificationBasis,
+) {
+  return useQuery({
+    queryKey: speedResponseQueryKey("quality-session-spacing", targetHrBpm, months, day, basis),
+    queryFn: () => analysisApi.qualitySessionSpacing(targetHrBpm, months, day, basis),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useSleepSpeedResponse(
   targetHrBpm: number,
   months: number,
