@@ -157,6 +157,7 @@ test_*.py
 !backend/tests/test_vo2_dose_response.py
 !backend/tests/test_threshold_time.py
 !backend/tests/test_threshold_time_response.py
+!backend/tests/test_threshold_time_coverage.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py
 !backend/tests/test_fit_interval_structure.py

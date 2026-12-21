@@ -20,6 +20,8 @@ Historisk LT2 hentes én gang med `threshold_history_rows()` og slås opp med `t
 
 Tidsseriene leses med `DataStorage.get_activity_details_map()` i avgrensede batcher. Bare aktiviteter i belastningsperiodene behandles, og hver unik aktivitet beregnes én gang per forespørsel. Analysen kaller ikke Garmin og skriver ikke til databasen.
 
+Status fra FIT-innlesingen bevares. `get_activity_details_map()` returnerer fortsatt `(found, status)`. En ugyldig aktivitets-ID feiler ikke lenger hele batchen. Status skilles i `available`, `file_missing`, `activity_not_found`, `invalid_activity_id`, `empty_timeseries`, `missing_columns` og `processing_error`. Eksisterende forbrukere som bare behandler `processing_error` som teknisk feil, får fortsatt manglende serie når status ikke er en vellykket lesing. Rå treningsdata logges ikke.
+
 `near_lt2_minutes_total` er summen av `near_lt2_time_seconds` delt på 60. `near_lt2_minutes_per_week` er den summen delt på 4.
 
 Bare aktiviteter med kvalitet `GOOD` eller `MODERATE` er brukbare målinger. En slik aktivitet med null sekunder nær LT2 er en gyldig nullobservasjon. Manglende FIT, manglende LT2 eller ukjent målegrunnlag telles ikke som null minutter. Observerte minutter skaleres ikke opp ved manglende dekning.
@@ -59,6 +61,45 @@ Gyldige blokker grupperes etter uavrundede minutter per uke:
 
 Gruppene er beskrivende kategorier. De optimaliseres ikke etter observert fremgang. Små grupper vises med samme usikkerhetsmerking som øvrige frekvensanalyser.
 
+## Datadekning
+
+Svaret inneholder `coverage_diagnostics`. Diagnostikken bygges av de samme løpeaktivitetene, den samme historikklisten og de samme FIT-batchene som analysen allerede har hentet. Den gjør ingen ekstra FIT-innlesing, ingen databaseoppslag per aktivitet og ingen full gjennomgang av Parquet-filen.
+
+Hver aktivitet telles én gang. En aktivitet kan ha flere årsakskoder samtidig. `exclusion_reason_counts` summerer derfor ikke til antall aktiviteter.
+
+Prosentverdiene bruker disse nevnerne:
+
+- `fit_coverage_pct`, `historical_lt2_coverage_pct` og `usable_measurement_coverage_pct` deles på `total_running_activity_count`
+- månedlige prosentverdier deles på `running_activity_count` i samme måned
+- når nevneren er 0, er prosentverdien `null`, ikke 0
+
+`historical_lt2_coverage_pct` i diagnostikken bruker gyldig historisk LT2. Det skilles fra om en observasjon finnes. Datoene `first_historical_lt2_date` og `last_historical_lt2_date` tar bare med observasjoner på eller før analysens referansedato.
+
+Dekningsmatrisen er gjensidig utelukkende:
+
+- `fit_and_valid_lt2`
+- `fit_without_valid_lt2`
+- `no_fit_with_valid_lt2`
+- `no_fit_without_valid_lt2`
+- `unresolved_fit_status` ved teknisk FIT-feil
+
+Summen er lik antall relevante løpeaktiviteter. Tilgjengelig kildedata er ikke det samme som en brukbar måling etter kvalitetskontroll.
+
+`monthly_coverage` inneholder bare kalendermåneder som har analyserte løpeturer i belastningsperiodene. Måneder uten slike aktiviteter utelates. `partial_month` markerer måneder som belastningsperiodene ikke dekker fullt ut. Oversikten er ikke en fullstendig kalendermåned når dette flagget er satt.
+
+Blokkdiagnostikken skiller perioder som allerede var ekskludert i belastningsanalysen, fra perioder som senere faller bort på terskeltidskravene:
+
+- `possible_block_count = excluded_by_base_quality_count + base_valid_block_count`
+- `base_valid_block_count = excluded_by_threshold_time_quality_count + threshold_time_valid_block_count`
+
+`block_exclusion_reason_counts` beholder alle årsaker, også når flere gjelder samme blokk. Ekskluderingsreglene er uendret.
+
+Begrensningstekstene er deterministiske opptellinger. Teknisk lesefeil beskrives som lokal datalagringsfeil. Manglende lokal FIT-tidsserie beskrives ikke som dokumentert manglende Garmin-data, og teksten anbefaler ikke ny synkronisering.
+
+Diagnostikken returneres også når ingen blokker er gyldige, når FIT eller historisk LT2 mangler, og når korrelasjon eller dose-respons ikke kan beregnes.
+
 ## Visning
 
 Oversikten «Hva henger sammen med din løpsfremgang?» viser variabelen «Tid nær terskelpuls» ved siden av terskelfrekvens. Den historiske FIT-gjennomgangen starter først når brukeren velger «Beregn historisk tid nær terskelpuls». Cache-nøkkelen inneholder målpuls, historikk og referansedato, og endres ikke av manuell klassifisering eller FIT-reservekilde.
+
+Detaljvisningen har en sammenleggbar seksjon «Datadekning og manglende målinger» med FIT-dekning, historisk terskelpuls, brukbare målinger og gyldige analyseperioder. En egen sammenleggbar tabell viser månedlig dekning. Visningen bruker samme analysesvar og gjør ingen ekstra API-kall. Eldre svar uten `coverage_diagnostics` vises fortsatt.

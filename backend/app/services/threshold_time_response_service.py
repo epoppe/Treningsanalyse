@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..database.models.activity import Activity
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
-from .activity_time import activity_local_date
+from .activity_time import activity_local_date, local_date_from_utc
 from .classified_session_basis import (
     daterange_contains,
     threshold_history_rows,
@@ -36,6 +36,12 @@ from .load_speed_response_service import (
 )
 from .segment_hr_history_service import _percentile
 from .session_frequency_dose_response import data_quality
+from .threshold_time_coverage import (
+    build_coverage_diagnostics,
+    fit_reason_for_status,
+    fit_status_is_technical,
+    ordered_reasons,
+)
 from .threshold_time_service import (
     QUALITY_GOOD,
     QUALITY_LOW,
@@ -43,6 +49,7 @@ from .threshold_time_service import (
     QUALITY_MODERATE,
     QUALITY_UNCERTAIN,
     calculate_threshold_time,
+    historical_lt2_observation,
 )
 
 LOAD_WEEKS = LOAD_DAYS / 7
@@ -127,56 +134,145 @@ def load_period_running_activities(db: Session, start: date, end: date) -> list[
     return selected
 
 
-def _numeric_ids(activities: list[Activity]) -> list[int]:
-    ids = []
-    seen = set()
-    for activity in activities:
-        try:
-            numeric = int(str(activity.activity_id))
-        except (TypeError, ValueError):
-            continue
-        if numeric in seen:
-            continue
-        seen.add(numeric)
-        ids.append(numeric)
-    return ids
-
-
-def load_fit_series_map(storage: DataStorage, activity_ids: list[int]) -> tuple[dict[str, Any], int]:
-    """Filtrert batchinnlesing. Returnerer serier og antall parquet-oppslag."""
+def load_fit_series_map(
+    storage: DataStorage,
+    activity_ids: list[Any],
+) -> tuple[dict[str, Any], dict[str, str], int]:
+    """Filtrert batchinnlesing. Returnerer serier, status og antall parquet-oppslag."""
     found: dict[str, Any] = {}
+    status: dict[str, str] = {}
+    numeric_ids: list[str] = []
+    seen: set[str] = set()
+    for activity_id in activity_ids:
+        key = str(activity_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            int(key)
+        except (TypeError, ValueError):
+            status[key] = "invalid_activity_id"
+            continue
+        numeric_ids.append(int(key))
+
     reads = 0
-    for offset in range(0, len(activity_ids), FIT_BATCH_SIZE):
-        batch = activity_ids[offset : offset + FIT_BATCH_SIZE]
+    for offset in range(0, len(numeric_ids), FIT_BATCH_SIZE):
+        batch = numeric_ids[offset : offset + FIT_BATCH_SIZE]
         if not batch:
             continue
         reads += 1
-        series, _status = storage.get_activity_details_map(batch)
-        found.update(series)
-    return found, reads
+        try:
+            series, batch_status = storage.get_activity_details_map(batch)
+        except Exception:
+            series, batch_status = {}, {str(activity_id): "processing_error" for activity_id in batch}
+        found.update(series or {})
+        for activity_id in batch:
+            key = str(activity_id)
+            if batch_status and key in batch_status:
+                status[key] = batch_status[key]
+            elif key in found:
+                status[key] = "available"
+            else:
+                status[key] = "unavailable"
+    return found, status, reads
+
+
+def _series_has_hr_column(series: Any) -> bool:
+    """Pulsserie finnes når kolonnen er lagret og minst én verdi kan leses."""
+    if series is None:
+        return False
+    columns = getattr(series, "columns", None)
+    if columns is not None:
+        if "heart_rate" not in columns:
+            return False
+        values = series["heart_rate"]
+        try:
+            return bool(values.notna().any())
+        except Exception:
+            return False
+    if isinstance(series, list):
+        return any(isinstance(row, dict) and row.get("heart_rate") is not None for row in series)
+    return False
 
 
 def measure_activity(
     activity: Activity,
     history: list[Any],
     series: Any,
+    fit_read_status: Optional[str] = None,
 ) -> dict[str, Any]:
     local_day = activity_local_date(activity)
     _lt1, lt2 = thresholds_on_local_day(history, local_day)
+    observation = historical_lt2_observation(history, local_day)
     duration_minutes = validated_duration_minutes(activity.duration)
     duration_seconds = None if duration_minutes is None else duration_minutes * 60.0
-    measurement = calculate_threshold_time(
-        series,
-        lt2,
-        activity.duration,
-        elapsed_duration_seconds=activity.elapsed_duration,
-    )
+    processing_failed = False
+    try:
+        measurement = calculate_threshold_time(
+            series,
+            lt2,
+            activity.duration,
+            elapsed_duration_seconds=activity.elapsed_duration,
+        )
+    except Exception:
+        processing_failed = True
+        measurement = {
+            "quality": QUALITY_MISSING,
+            "near_lt2_time_seconds": None,
+            "valid_hr_seconds": None,
+            "hr_coverage_pct": None,
+            "quality_flags": [],
+        }
+
+    status = fit_read_status
+    if processing_failed and not fit_status_is_technical(status):
+        status = "processing_error"
+    if status is None:
+        status = "available" if series is not None else "unavailable"
+
+    fit_available = series is not None and status == "available"
+    fit_technical_error = fit_status_is_technical(status)
+    lt2_value = _finite_number(lt2)
+    historical_lt2_available = observation is not None
+    historical_lt2_valid = lt2_value is not None and lt2_value > 0
+    observed_date = None
+    age_days = None
+    if observation is not None and observation.observed_at is not None:
+        observed_day = local_date_from_utc(observation.observed_at)
+        if observed_day <= local_day:
+            observed_date = observed_day.isoformat()
+            age_days = (local_day - observed_day).days
+
     quality = measurement.get("quality") or QUALITY_MISSING
     usable = (
         quality in USABLE_ACTIVITY_QUALITIES
         and measurement.get("near_lt2_time_seconds") is not None
         and duration_seconds is not None
     )
+    flags = list(measurement.get("quality_flags") or [])
+    reasons: list[str] = []
+    fit_reason = fit_reason_for_status(status, fit_available)
+    if fit_reason:
+        reasons.append(fit_reason)
+    if not historical_lt2_available:
+        reasons.append("MISSING_HISTORICAL_LT2")
+    elif not historical_lt2_valid or "INVALID_LT2" in flags:
+        reasons.append("INVALID_LT2")
+    if duration_seconds is None:
+        reasons.append("MISSING_ACTIVITY_DURATION")
+    if fit_available and (not _series_has_hr_column(series) or "MISSING_HR_TIMESERIES" in flags):
+        reasons.append("MISSING_HR_TIMESERIES")
+    if "INSUFFICIENT_HR_COVERAGE" in flags or quality == QUALITY_LOW:
+        reasons.append("LOW_HR_COVERAGE")
+    if quality == QUALITY_UNCERTAIN or "UNKNOWN_ACTIVE_DURATION" in flags:
+        reasons.append("UNCERTAIN_DURATION")
+    if "SIGNIFICANT_DATA_GAPS" in flags:
+        reasons.append("SIGNIFICANT_DATA_GAPS")
+    if "DURATION_MISMATCH" in flags:
+        reasons.append("DURATION_MISMATCH")
+    if fit_technical_error:
+        reasons.append("FIT_PROCESSING_ERROR")
+
     return {
         "activity_id": str(activity.activity_id),
         "local_date": local_day.isoformat(),
@@ -189,7 +285,19 @@ def measure_activity(
         "near_lt2_time_seconds": measurement.get("near_lt2_time_seconds") if usable else None,
         "valid_hr_seconds": measurement.get("valid_hr_seconds"),
         "hr_coverage_pct": measurement.get("hr_coverage_pct"),
-        "quality_flags": list(measurement.get("quality_flags") or []),
+        "quality_flags": flags,
+        "fit_available": fit_available,
+        "fit_read_status": status,
+        "fit_technical_error": fit_technical_error,
+        "historical_lt2_available": historical_lt2_available,
+        "historical_lt2_valid": historical_lt2_valid,
+        "lt2_observed_date": observed_date,
+        "lt2_age_days": age_days,
+        "duration_available": duration_seconds is not None,
+        "hr_timeseries_available": fit_available and _series_has_hr_column(series),
+        "measurement_quality": quality,
+        "measurement_usable": usable,
+        "exclusion_reasons": ordered_reasons(reasons),
     }
 
 
@@ -453,6 +561,7 @@ def threshold_time_response(
     base = load_speed_response(db, as_of, months, target_hr_bpm)
     blocks_in = base["blocks"]
     activities: list[Activity] = []
+    load_days: set[date] = set()
     if blocks_in:
         load_start = min(date.fromisoformat(block["load_start"]) for block in blocks_in)
         load_end = max(date.fromisoformat(block["load_end"]) for block in blocks_in)
@@ -465,13 +574,21 @@ def threshold_time_response(
         activities = [activity for activity in activities if activity_local_date(activity) in load_days]
 
     history = threshold_history_rows(db) if activities else []
-    series_map, parquet_reads = load_fit_series_map(storage, _numeric_ids(activities))
+    series_map, fit_status, parquet_reads = load_fit_series_map(
+        storage,
+        [str(activity.activity_id) for activity in activities],
+    )
     measurements: dict[str, dict[str, Any]] = {}
     for activity in activities:
         activity_id = str(activity.activity_id)
         if activity_id in measurements:
             continue
-        measurements[activity_id] = measure_activity(activity, history, series_map.get(activity_id))
+        measurements[activity_id] = measure_activity(
+            activity,
+            history,
+            series_map.get(activity_id),
+            fit_status.get(activity_id),
+        )
 
     blocks = [summarize_load_period(block, activities, measurements) for block in blocks_in]
     valid_blocks = [block for block in blocks if block["threshold_time_valid"]]
@@ -511,6 +628,13 @@ def threshold_time_response(
     )
     duration_total = sum(duration_values) if len(duration_values) == len(activities) and activities else None
     elapsed = time.perf_counter() - started
+    coverage_diagnostics = build_coverage_diagnostics(
+        measurements=measurements,
+        blocks=blocks,
+        history=history,
+        as_of=as_of,
+        load_days=load_days,
+    )
     return {
         "as_of_date": base["as_of_date"],
         "target_hr_bpm": base["target_hr_bpm"],
@@ -543,6 +667,7 @@ def threshold_time_response(
         "correlation": correlation,
         "load_confounding": confounding,
         "dose_response": dose_response,
+        "coverage_diagnostics": coverage_diagnostics,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

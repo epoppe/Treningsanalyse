@@ -17,6 +17,28 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
+
+def _detail_activity_key(value: Any) -> str:
+    """Gjør parquet-ID og forespurt aktivitets-ID sammenlignbare uten å endre lagrede data."""
+    if isinstance(value, bool) or value is None:
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    text = str(value).strip()
+    try:
+        return str(int(text))
+    except (TypeError, ValueError):
+        try:
+            number = float(text)
+        except (TypeError, ValueError):
+            return text
+        if number.is_integer():
+            return str(int(number))
+        return text
+
+
 class DateTimeEncoder(json.JSONEncoder):
     """JSON encoder som håndterer datetime-objekter."""
     def default(self, obj):
@@ -316,12 +338,27 @@ class DataStorage:
             wanted.append(key)
         if not wanted:
             return {}, {}
+
+        status: Dict[str, str] = {}
+        numeric_ids: List[int] = []
+        numeric_keys: List[str] = []
+        for key in wanted:
+            try:
+                numeric_ids.append(int(key))
+            except (TypeError, ValueError):
+                status[key] = "invalid_activity_id"
+                continue
+            numeric_keys.append(key)
+
+        if not numeric_keys:
+            return {}, status
         if not os.path.exists(self.activity_details_file):
-            return {}, {key: "unavailable" for key in wanted}
+            for key in numeric_keys:
+                status[key] = "file_missing"
+            return {}, status
         try:
             import pyarrow.parquet as pq
 
-            numeric_ids = [int(key) for key in wanted]
             table = pq.read_table(
                 self.activity_details_file,
                 filters=[("activity_id", "in", numeric_ids)],
@@ -330,34 +367,50 @@ class DataStorage:
         except (OSError, ValueError, TypeError) as exc:
             logger.warning(
                 "Filtrert FIT-lesing feilet for %s aktiviteter: %s",
-                len(wanted),
+                len(numeric_keys),
                 type(exc).__name__,
             )
-            return {}, {key: "processing_error" for key in wanted}
+            for key in numeric_keys:
+                status[key] = "processing_error"
+            return {}, status
         except Exception as exc:
             logger.warning(
                 "Uleselig FIT-tidsserie for %s aktiviteter: %s",
-                len(wanted),
+                len(numeric_keys),
                 type(exc).__name__,
             )
-            return {}, {key: "processing_error" for key in wanted}
+            for key in numeric_keys:
+                status[key] = "processing_error"
+            return {}, status
 
-        if frame.empty or "activity_id" not in frame.columns:
-            return {}, {key: "unavailable" for key in wanted}
+        if "activity_id" not in frame.columns:
+            for key in numeric_keys:
+                status[key] = "missing_columns"
+            return {}, status
+        if frame.empty:
+            for key in numeric_keys:
+                status[key] = "activity_not_found"
+            return {}, status
         if "timestamp" not in frame.columns and frame.index.name == "timestamp":
             frame = frame.reset_index()
-        if "timestamp" in frame.columns:
-            frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True).dt.tz_convert(None)
+        if "timestamp" not in frame.columns:
+            for key in numeric_keys:
+                status[key] = "missing_columns"
+            return {}, status
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce", utc=True).dt.tz_convert(None)
 
         found: Dict[str, Any] = {}
-        status: Dict[str, str] = {}
-        grouped = {str(activity_id): group for activity_id, group in frame.groupby("activity_id")}
-        for key in wanted:
-            group = grouped.get(key)
-            if group is None or group.empty:
-                status[key] = "unavailable"
+        grouped = {_detail_activity_key(activity_id): group for activity_id, group in frame.groupby("activity_id")}
+        for key in numeric_keys:
+            group = grouped.get(_detail_activity_key(key))
+            if group is None:
+                status[key] = "activity_not_found"
+                continue
+            if group.empty:
+                status[key] = "empty_timeseries"
                 continue
             found[key] = group.reset_index(drop=True)
+            status[key] = "available"
         return found, status
 
     def get_activity_date_coverage(self) -> tuple[Optional[datetime], Optional[datetime]]:

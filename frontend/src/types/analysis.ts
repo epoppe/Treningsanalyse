@@ -1338,6 +1338,67 @@ export interface ThresholdTimeDoseResponsePayload {
   limitations: string;
 }
 
+export interface ThresholdTimeMonthlyCoverage {
+  month: string;
+  running_activity_count: number;
+  fit_available_count: number;
+  historical_lt2_available_count: number;
+  usable_measurement_count: number;
+  fit_coverage_pct: number | null;
+  historical_lt2_coverage_pct: number | null;
+  usable_measurement_coverage_pct: number | null;
+  technical_error_count: number;
+  partial_month?: boolean;
+  scope?: string;
+}
+
+export interface ThresholdTimeCoverageMatrix {
+  fit_and_valid_lt2: number;
+  fit_without_valid_lt2: number;
+  no_fit_with_valid_lt2: number;
+  no_fit_without_valid_lt2: number;
+  unresolved_fit_status: number;
+}
+
+export interface ThresholdTimeBlockDiagnostics {
+  possible_block_count: number;
+  base_valid_block_count: number;
+  threshold_time_valid_block_count: number;
+  excluded_by_base_quality_count: number;
+  excluded_by_threshold_time_quality_count: number;
+  blocks_with_technical_errors_count: number;
+  block_exclusion_reason_counts: Record<string, number>;
+}
+
+export interface ThresholdTimeCoverageDiagnostics {
+  total_running_activity_count: number;
+  fit_available_count: number;
+  fit_unavailable_count: number;
+  fit_processing_error_count: number;
+  valid_historical_lt2_count: number;
+  missing_historical_lt2_count: number;
+  valid_duration_count: number;
+  usable_measurement_count: number;
+  excluded_measurement_count: number;
+  fit_coverage_pct: number | null;
+  historical_lt2_coverage_pct: number | null;
+  usable_measurement_coverage_pct: number | null;
+  exclusion_reason_counts: Record<string, number>;
+  technical_error_count: number;
+  first_activity_date: string | null;
+  last_activity_date: string | null;
+  first_fit_activity_date: string | null;
+  last_fit_activity_date: string | null;
+  first_historical_lt2_date: string | null;
+  last_historical_lt2_date: string | null;
+  coverage_matrix: ThresholdTimeCoverageMatrix;
+  coverage_matrix_total: number;
+  monthly_coverage: ThresholdTimeMonthlyCoverage[];
+  monthly_coverage_scope?: string;
+  block_diagnostics: ThresholdTimeBlockDiagnostics;
+  limitations: string[];
+}
+
 export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayload, "dose_response"> {
   status: SpeedResponseStatus;
   running_activity_count: number;
@@ -1350,6 +1411,7 @@ export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayl
   median_near_lt2_minutes_per_week: number | null;
   load_confounding: SpeedResponseAssociation;
   dose_response: ThresholdTimeDoseResponsePayload;
+  coverage_diagnostics?: ThresholdTimeCoverageDiagnostics;
   calculation_seconds?: number;
 }
 
