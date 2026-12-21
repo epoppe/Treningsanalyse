@@ -42,6 +42,8 @@ interface TrainingResponseScatterProps {
   targetHr: number;
   selected: ScatterAnalysisView;
   baseline?: ScatterAnalysisView;
+  comparisonBasis?: "selected" | "baseline";
+  onComparisonBasisChange?: (basis: "selected" | "baseline") => void;
 }
 
 function formatRho(value: number) {
@@ -154,8 +156,15 @@ export default function TrainingResponseScatter({
   targetHr,
   selected,
   baseline,
+  comparisonBasis,
+  onComparisonBasisChange,
 }: TrainingResponseScatterProps) {
-  const [basis, setBasis] = useState<"selected" | "baseline">("selected");
+  const [internalBasis, setInternalBasis] = useState<"selected" | "baseline">("selected");
+  const basis = comparisonBasis ?? internalBasis;
+  const setBasis = (next: "selected" | "baseline") => {
+    if (onComparisonBasisChange) onComparisonBasisChange(next);
+    else setInternalBasis(next);
+  };
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [singleDismissed, setSingleDismissed] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
