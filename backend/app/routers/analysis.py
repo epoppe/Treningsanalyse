@@ -27,6 +27,10 @@ from ..services.vo2_speed_response_service import vo2_speed_response
 from ..services.easy_volume_speed_response_service import easy_volume_speed_response
 from ..services.threshold_time_response_service import threshold_time_response
 from ..services.session_classification_quality_service import session_classification_quality
+from ..services.sleep_speed_response_service import (
+    DEFAULT_MONTHS as SLEEP_SPEED_DEFAULT_MONTHS,
+    sleep_speed_response,
+)
 from ..services.grade_hr_model_service import grade_hr_model
 from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
@@ -593,6 +597,22 @@ def get_threshold_time_response(
             months,
             target_hr_bpm,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/sleep-speed-response")
+def get_sleep_speed_response(
+    target_hr_bpm: float = Query(DEFAULT_TARGET_HR_BPM),
+    months: int = Query(SLEEP_SPEED_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return sleep_speed_response(db, as_of_date or day or date.today(), months, target_hr_bpm)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -283,6 +283,21 @@ export function useThresholdTimeResponse(
   });
 }
 
+export function useSleepSpeedResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: ["analysis", "sleep-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.sleepSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useEasyVolumeSpeedResponse(
   targetHrBpm: number,
   months: number,

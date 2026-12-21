@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import SleepSpeedResponse from "@/components/analysis/SleepSpeedResponse";
 import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
 import ThresholdDoseResponse from "@/components/analysis/ThresholdDoseResponse";
 import ThresholdTimeDoseResponse from "@/components/analysis/ThresholdTimeDoseResponse";
@@ -1263,6 +1264,8 @@ export default function TrainingResponseOverview() {
           <p>Analysen viser historiske sammenhenger. Den kan ikke alene fastslå hvilken trening som forårsaket fremgangen.</p>
         </div>
       ) : null}
+
+      <SleepSpeedResponse targetHrBpm={targetHr} />
     </section>
   );
 }

@@ -162,6 +162,7 @@ test_*.py
 !backend/tests/test_intensity_distribution_response.py
 !backend/tests/test_intensity_pattern_response.py
 !backend/tests/test_lt1_sensitivity.py
+!backend/tests/test_sleep_speed_response.py
 !backend/tests/test_threshold_time_coverage.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py
@@ -227,6 +228,7 @@ test_*.py
 !docs/SESSION_TYPE_REVIEW.md
 !docs/SESSION_CLASSIFICATION_QUALITY.md
 !docs/EASY_VOLUME_SPEED_RESPONSE.md
+!docs/SLEEP_SPEED_RESPONSE.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md
