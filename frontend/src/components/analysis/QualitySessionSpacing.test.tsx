@@ -90,10 +90,61 @@ it("viser manglende grunnlag uten å rangere intervallene", () => {
   expect(screen.getByText("Gyldige øktpar: 0")).toBeInTheDocument();
   expect(screen.getByText("Det finnes foreløpig for få sammenlignbare kvalitetsøkter til å vurdere sammenhengen.")).toBeInTheDocument();
   expect(screen.getByText("Tid mellom kvalitetsøkter sier ikke nødvendigvis hvor godt restituert du var.")).toBeInTheDocument();
-  expect(screen.getByText("12–36 timer")).toBeInTheDocument();
-  expect(screen.getByText("Omtrent 48 timer")).toBeInTheDocument();
-  expect(screen.getByText("Omtrent 72 timer")).toBeInTheDocument();
-  expect(screen.getByText("Omtrent 96 timer")).toBeInTheDocument();
-  expect(screen.getByText("108–168 timer")).toBeInTheDocument();
+  expect(screen.getAllByText("12–36 timer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Omtrent 48 timer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Omtrent 72 timer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Omtrent 96 timer").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("108–168 timer").length).toBeGreaterThan(0);
   expect(screen.queryByText(/anbefalt/i)).not.toBeInTheDocument();
+  expect(screen.queryByTestId("quality-session-spacing-reasons")).not.toBeInTheDocument();
+  expect(screen.getByTestId("quality-session-spacing-diagnostics")).toBeInTheDocument();
+});
+
+it("viser kvalitetsårsaker når gruppene ikke er sammenlignbare", () => {
+  queryState = {
+    ...queryState,
+    data: {
+      ...payload(),
+      status: "VALID",
+      coverage: {
+        ...payload().coverage,
+        quality_session_count: 32,
+        valid_pair_count: 30,
+        pair_coverage_pct: 93.8,
+      },
+      correlation: {
+        ...payload().correlation,
+        status: "VALID",
+        spearman_rho: 0.42,
+        quality_reasons: [],
+      },
+      interval_groups: payload().interval_groups.map((group, index) => ({
+        ...group,
+        session_pair_count: index === 0 || index === 4 ? 5 : 0,
+        median_actual_hr: index === 0 ? 148 : index === 4 ? 156 : null,
+        median_temperature_c: index === 0 ? 4 : index === 4 ? 16 : null,
+        median_intervening_running_minutes: index === 0 ? 20 : index === 4 ? null : null,
+        current_session_type_counts: (index === 0 ? { threshold: 5 } : index === 4 ? { vo2_intervals: 5 } : {}) as Record<string, number>,
+      })),
+      quality_reasons: [
+        "SYSTEMATIC_HR_DIFFERENCE",
+        "TEMPERATURE_DIFFERENCE",
+        "SESSION_TYPE_MIX_DIFFERENCE",
+        "INTERVENING_LOAD_DIFFERENCE",
+        "TEMPORAL_DISTRIBUTION_DIFFERENCE",
+        "MISSING_INTERVENING_DURATION",
+      ],
+    },
+  };
+  render(<QualitySessionSpacing targetHrBpm={150} />);
+  fireEvent.click(screen.getByRole("button", { name: "Beregn tid mellom kvalitetsøkter" }));
+  expect(screen.getByText("Du har historisk hatt høyere løpsfart ved samme puls når det har gått lengre tid mellom kvalitetsøktene.")).toBeInTheDocument();
+  expect(screen.getByText("Gruppene har systematisk ulik faktisk puls.")).toBeInTheDocument();
+  expect(screen.getByText("Gruppene har ulik temperatur.")).toBeInTheDocument();
+  expect(screen.getByText("Gruppene har ulik fordeling av terskel- og VO2-økter.")).toBeInTheDocument();
+  expect(screen.getByText("Gruppene har ulik mengde mellomliggende løping.")).toBeInTheDocument();
+  expect(screen.getByText("Gruppene ligger ulikt i tid.")).toBeInTheDocument();
+  expect(screen.getByText("Varighet mangler for noen mellomliggende løpeturer.")).toBeInTheDocument();
+  expect(screen.getByText("terskel 5")).toBeInTheDocument();
+  expect(screen.getByText("VO2-intervaller 5")).toBeInTheDocument();
 });

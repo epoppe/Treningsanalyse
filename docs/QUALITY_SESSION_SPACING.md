@@ -25,6 +25,8 @@ Fra allerede lastede aktiviteter registreres antall mellomliggende løpeturer, l
 - `recovery_run` og `easy_aerobic` regnes som mellomliggende rolige løpeturer.
 - `tempo`, `long_aerobic`, `steady`, `anaerobic`, `race` og `mixed` regnes som annen belastende løping. Paret holdes da utenfor primæranalysen.
 - Ukjent mellomliggende økttype regnes som uavklart belastning og holdes utenfor primæranalysen.
+- Mellomliggende minutter summeres fra `duration`, eller fra `elapsed_duration` når `duration` mangler. Mangler begge, er minuttene ukjente. Ukjent varighet erstattes ikke med null, heller ikke når andre mellomliggende løpeturer i samme øktpar har kjent varighet.
+- Gruppemedian for mellomliggende minutter beregnes bare når alle øktpar i gruppen har kjent varighet. Sammenligning av mellomliggende belastning hopper over grupper med ukjent varighet. Manglende varighet merkes `MISSING_INTERVENING_DURATION`.
 
 Ingen registrert mellomliggende løpetur er ikke dokumentert fullstendig hvile. Annen fysisk aktivitet kan ha forekommet. Det beregnes ingen ny belastningsmodell.
 
@@ -48,4 +50,4 @@ Spearman-korrelasjon mellom intervalltimer og observert fart beregnes bare ved m
 
 `pair_coverage_pct` er gyldige øktpar delt på kvalitetsøkter i analyseperioden. Eksklusjoner skilles mellom manglende tidligere kvalitetsøkt, manglende tidsstempel, ugyldig eller overlappende intervall, intervall utenfor grensene, usikker klassifisering, annen mellomliggende hard belastning og manglende segmentobservasjon.
 
-Gruppene sammenlignes for faktisk puls, temperatur, fordeling av terskel- og VO2-økter, mellomliggende løpsmengde og tidsmessig fordeling. Vesentlig ulik sammensetning av økttyper merkes. Sykdom, formutvikling, søvn, annen trening og selvvalgte hviledager kan påvirke resultatene. Det gjøres ingen matematisk korreksjon.
+Gruppene sammenlignes for faktisk puls, temperatur, fordeling av terskel- og VO2-økter, mellomliggende løpsmengde og tidsmessig fordeling. Vesentlig ulik sammensetning av økttyper merkes. Visningen viser de kvalitetsårsakene som gjelder resultatet, sammen med gruppenes medianpuls, temperatur, mellomliggende minutter og økttyper. Sykdom, formutvikling, søvn, annen trening og selvvalgte hviledager kan påvirke resultatene. Det gjøres ingen matematisk korreksjon.

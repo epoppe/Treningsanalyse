@@ -63,6 +63,7 @@ METHOD = (
     "moving_duration brukes ikke. "
     "Primæranalysen bruker intervaller fra og med 12 til og med 168 timer. "
     "Mellomliggende rolige løpeturer registreres. Ukjent økttype eller annen belastende løpetur holder paret utenfor primæranalysen. "
+    "Mangler både duration og elapsed_duration for en mellomliggende løpetur, er mellomliggende minutter ukjent og settes ikke til null. "
     "Utfallet er observert løpsfart ved målpulsen under den påfølgende kvalitetsøkten. "
     "Farten kan være målt under oppvarming eller rolige deler av økten."
 )
@@ -129,6 +130,24 @@ def _median_or_none(values: list[float]) -> Optional[float]:
     return float(median(values))
 
 
+def _known_intervening_minutes(rows: list[dict[str, Any]]) -> Optional[list[float]]:
+    """Minutter bare når alle øktpar har dokumentert mellomliggende varighet."""
+    values = []
+    for row in rows:
+        minutes = row.get("intervening_running_minutes")
+        if minutes is None:
+            return None
+        values.append(float(minutes))
+    return values
+
+
+def _median_known_minutes(rows: list[dict[str, Any]]) -> Optional[float]:
+    known = _known_intervening_minutes(rows)
+    if known is None:
+        return None
+    return _median_or_none(known)
+
+
 def _session_type(row: dict[str, Any]) -> str:
     return str(row.get("effective_session_type") or row.get("session_type") or "unknown")
 
@@ -165,9 +184,7 @@ def _group_summary(group: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
         "q3_speed_kmh": _percentile(speeds, 0.75) if show_quartiles else None,
         "median_actual_hr": _median_or_none([float(row["hr"]) for row in rows]) if show_median else None,
         "median_temperature_c": temperature["median_temperature_c"] if show_median else None,
-        "median_intervening_running_minutes": (
-            _median_or_none([float(row["intervening_running_minutes"]) for row in rows]) if show_median else None
-        ),
+        "median_intervening_running_minutes": _median_known_minutes(rows) if show_median else None,
         "previous_session_type_counts": dict(sorted(previous_counts.items())),
         "current_session_type_counts": dict(sorted(current_counts.items())),
         "quality": _quality_from_count(count),
@@ -213,9 +230,13 @@ def _confounders(groups: dict[str, list[dict[str, Any]]]) -> list[str]:
                 reasons.append(FLAG_PERIOD_DIFFERENCE)
             if abs(_threshold_share(groups[left]) - _threshold_share(groups[right])) >= SESSION_TYPE_SHARE_DIFF:
                 reasons.append("SESSION_TYPE_MIX_DIFFERENCE")
-            left_minutes = median([float(row["intervening_running_minutes"]) for row in groups[left]])
-            right_minutes = median([float(row["intervening_running_minutes"]) for row in groups[right]])
-            if abs(left_minutes - right_minutes) >= INTERVENING_MINUTES_DIFF:
+            left_minutes = _median_known_minutes(groups[left])
+            right_minutes = _median_known_minutes(groups[right])
+            if (
+                left_minutes is not None
+                and right_minutes is not None
+                and abs(left_minutes - right_minutes) >= INTERVENING_MINUTES_DIFF
+            ):
                 reasons.append("INTERVENING_LOAD_DIFFERENCE")
             left_days = sorted(row["local_day"] for row in groups[left])
             right_days = sorted(row["local_day"] for row in groups[right])
@@ -223,6 +244,8 @@ def _confounders(groups: dict[str, list[dict[str, Any]]]) -> list[str]:
                 reasons.append("TEMPORAL_DISTRIBUTION_DIFFERENCE")
     if any(row.get("temperature") is None for rows in groups.values() for row in rows):
         reasons.append("MISSING_TEMPERATURE")
+    if any(row.get("intervening_running_minutes") is None for rows in groups.values() for row in rows):
+        reasons.append("MISSING_INTERVENING_DURATION")
     return list(dict.fromkeys(reasons))
 
 
@@ -360,7 +383,7 @@ def quality_session_spacing_response(
                 "current_session_type": current["session_type"],
                 "interval_time_source": previous["end_source"],
                 "intervening_run_count": len(intervening),
-                "intervening_running_minutes": minutes if minutes_known else 0.0,
+                "intervening_running_minutes": minutes if minutes_known else None,
                 "intervening_unknown_session_count": unknown_count,
                 "intervening_other_hard_session_count": hard_count,
                 "speed_kmh": float(observation["speed_kmh"]),

@@ -79,7 +79,7 @@ class QualitySessionSpacingTests(unittest.TestCase):
         local_day=None,
     ):
         stored_start = start.replace(tzinfo=None) if getattr(start, "tzinfo", None) else start
-        end_time = stored_start + timedelta(seconds=duration) if end is True else end
+        end_time = stored_start + timedelta(seconds=duration) if end is True and duration else end
         if isinstance(end_time, datetime) and end_time.tzinfo is not None:
             end_time = end_time.replace(tzinfo=None)
         self.db.add(
@@ -91,7 +91,7 @@ class QualitySessionSpacingTests(unittest.TestCase):
                 local_start_date=local_day or stored_start.date(),
                 activity_type=self.running,
                 duration=duration,
-                elapsed_duration=duration if elapsed is None else elapsed,
+                elapsed_duration=(duration if duration else None) if elapsed is None else elapsed,
                 moving_duration=moving,
                 distance=10000,
                 average_heart_rate=hr,
@@ -241,6 +241,78 @@ class QualitySessionSpacingTests(unittest.TestCase):
         self.assertIn(self.session_type("easy"), {"easy_aerobic", "recovery_run"})
         result = self.payload()
         self.assertEqual(result["coverage"]["valid_pair_count"], 1)
+        group = next(item for item in result["interval_groups"] if item["session_pair_count"] == 1)
+        self.assertIsNone(group["median_intervening_running_minutes"])
+
+    def mark_easy(self, activity_id, reviewed_at):
+        self.db.add(
+            SessionTypeReview(
+                activity_id=str(activity_id),
+                manual_session_type="easy_aerobic",
+                review_status="CORRECTED",
+                reviewed_at=reviewed_at,
+            )
+        )
+
+    def seed_group(self, prefix, first_day, gap_days, count, *, intervening_minutes, missing_duration=False):
+        day = datetime.combine(first_day, datetime.min.time()).replace(hour=8)
+        self.add_activity(f"{prefix}-0", day, hr=160.0, speed=11.0)
+        for index in range(count):
+            if intervening_minutes is not None or missing_duration:
+                easy_start = day + timedelta(hours=20)
+                easy_id = f"{prefix}-easy-{index}"
+                if missing_duration and index == count - 1:
+                    self.add_activity(easy_id, easy_start, hr=130.0, duration=None, end=easy_start + timedelta(minutes=40))
+                    self.mark_easy(easy_id, easy_start + timedelta(hours=1))
+                else:
+                    self.add_activity(easy_id, easy_start, hr=130.0, duration=int(intervening_minutes * 60))
+            day = day + timedelta(days=gap_days)
+            self.add_activity(f"{prefix}-{index + 1}", day, hr=160.0, speed=12.0 + index * 0.01)
+        self.db.commit()
+
+    def test_missing_intervening_duration_is_unknown(self):
+        self.seed_group("known", date(2026, 2, 2), 2, 5, intervening_minutes=40)
+        known = self.payload()
+        known_group = next(item for item in known["interval_groups"] if item["group"] == "AROUND_48H")
+        self.assertEqual(known["coverage"]["valid_pair_count"], 5)
+        self.assertEqual(known_group["median_intervening_running_minutes"], 40)
+        self.assertNotIn("MISSING_INTERVENING_DURATION", known["quality_reasons"])
+        self.db.query(SessionTypeReview).delete()
+        self.db.query(SteadyRunningSegmentRecord).delete()
+        self.db.query(SteadyRunningSegmentState).delete()
+        self.db.query(Activity).delete()
+        self.db.commit()
+
+        self.seed_group("short", date(2026, 1, 5), 1, 5, intervening_minutes=40)
+        self.seed_group("long", date(2026, 6, 1), 5, 5, intervening_minutes=40, missing_duration=True)
+        missing_activity = self.db.get(Activity, "long-easy-4")
+        self.assertIsNone(missing_activity.duration)
+        self.assertIsNone(missing_activity.elapsed_duration)
+        result = self.payload(use_manual_session_reviews=True)
+        self.assertEqual(result["coverage"]["valid_pair_count"], 10)
+        short_group = next(item for item in result["interval_groups"] if item["group"] == "SHORT")
+        long_group = next(item for item in result["interval_groups"] if item["group"] == "LONG")
+        self.assertEqual(short_group["session_pair_count"], 5)
+        self.assertEqual(long_group["session_pair_count"], 5)
+        self.assertEqual(short_group["median_intervening_running_minutes"], 40)
+        self.assertIsNone(long_group["median_intervening_running_minutes"])
+        self.assertIn("MISSING_INTERVENING_DURATION", result["quality_reasons"])
+        self.assertNotIn("INTERVENING_LOAD_DIFFERENCE", result["quality_reasons"])
+
+    def test_elapsed_duration_counts_when_duration_is_missing(self):
+        self.seed_group("elapsed", date(2026, 3, 2), 2, 5, intervening_minutes=40)
+        for index in range(5):
+            easy = self.db.get(Activity, f"elapsed-easy-{index}")
+            easy.duration = None
+            easy.elapsed_duration = 2400
+            self.mark_easy(easy.activity_id, datetime(2026, 3, 3, 8, tzinfo=timezone.utc) + timedelta(days=index * 2))
+        self.db.commit()
+        self.assertEqual(self.session_type("elapsed-easy-0"), "unknown")
+        result = self.payload(use_manual_session_reviews=True)
+        group = next(item for item in result["interval_groups"] if item["group"] == "AROUND_48H")
+        self.assertEqual(result["coverage"]["valid_pair_count"], 5)
+        self.assertEqual(group["median_intervening_running_minutes"], 40)
+        self.assertNotIn("MISSING_INTERVENING_DURATION", result["quality_reasons"])
 
     def test_unknown_intervening_session_is_excluded(self):
         self.add_activity("prev", datetime(2026, 6, 1, 8), hr=160.0)
