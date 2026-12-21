@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatter";
+import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
 import type { LoadDoseResponsePayload } from "@/types/analysis";
 
 const GROUP_LABELS: Record<string, string> = {

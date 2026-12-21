@@ -25,7 +25,7 @@ import {
   formatSignedPercent,
   scatterDomain,
   type TrainingResponseScatterPoint,
-} from "@/components/analysis/trainingResponseScatter";
+} from "@/components/analysis/trainingResponseScatterUtils";
 import type { SpeedResponseBlock } from "@/types/analysis";
 
 export interface ScatterAnalysisView {
