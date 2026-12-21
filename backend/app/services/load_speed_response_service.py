@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from .load_dose_response_service import analyze_load_dose_response
 from .segment_hr_history_service import ALLOWED_HISTORY_MONTHS
 from .segment_speed_at_hr_service import (
     HR_TOLERANCE_BPM,
@@ -353,6 +354,7 @@ def load_speed_response(
         "quality": quality,
         "quality_reasons": correlation["quality_reasons"],
         "correlation": correlation,
+        "dose_response": analyze_load_dose_response(valid_blocks),
         "blocks": payloads,
         "method": METHOD,
         "limitations": LIMITATIONS,
