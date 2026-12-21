@@ -3,6 +3,7 @@ import AnalyseWorkspace from "./AnalyseWorkspace";
 
 const tabState = { tab: "utvikling" };
 const qualityMounts: string[] = [];
+const responseMounts: string[] = [];
 
 jest.mock("next/navigation", () => ({
   usePathname: () => "/analyse",
@@ -46,6 +47,13 @@ jest.mock("@/components/analysis/SegmentHrHistory", () => ({
 jest.mock("@/components/analysis/SegmentSpeedAtHr", () => ({
   __esModule: true,
   default: () => <div>Fart ved samme puls</div>,
+}));
+jest.mock("@/components/analysis/TrainingResponseOverview", () => ({
+  __esModule: true,
+  default: () => {
+    responseMounts.push(tabState.tab);
+    return <div>Hva henger sammen med din løpsfremgang?</div>;
+  },
 }));
 jest.mock("@/components/analysis/SessionClassificationQuality", () => ({
   __esModule: true,
@@ -112,6 +120,7 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => {
 
 beforeEach(() => {
   qualityMounts.length = 0;
+  responseMounts.length = 0;
   tabState.tab = "utvikling";
 });
 
@@ -119,27 +128,34 @@ it("henter ikke klassifiseringskvalitet på andre analysefaner", () => {
   const { rerender } = render(<AnalyseWorkspace />);
   expect(screen.queryByText("Hvor godt kjenner appen treningen din?")).not.toBeInTheDocument();
   expect(qualityMounts).toEqual([]);
+  expect(responseMounts).toEqual([]);
 
   tabState.tab = "sammenhenger";
   rerender(<AnalyseWorkspace />);
   expect(qualityMounts).toEqual([]);
+  expect(responseMounts).toEqual([]);
 
   tabState.tab = "historikk";
   rerender(<AnalyseWorkspace />);
   expect(qualityMounts).toEqual([]);
+  expect(responseMounts).toEqual([]);
 
   tabState.tab = "coaching";
   rerender(<AnalyseWorkspace />);
   expect(qualityMounts).toEqual([]);
+  expect(responseMounts).toEqual([]);
 });
 
-it("viser klassifiseringskvalitet etter fart ved samme puls og før målhistorikk", () => {
+it("viser treningsrespons etter fart ved samme puls og før klassifiseringskvalitet", () => {
   tabState.tab = "personlig";
   render(<AnalyseWorkspace />);
   const speed = screen.getByText("Fart ved samme puls");
+  const response = screen.getByText("Hva henger sammen med din løpsfremgang?");
   const quality = screen.getByText("Hvor godt kjenner appen treningen din?");
   const goals = screen.getByText("Målhistorikk");
-  expect(speed.compareDocumentPosition(quality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(speed.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(response.compareDocumentPosition(quality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(quality.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(qualityMounts).toEqual(["personlig"]);
+  expect(responseMounts).toEqual(["personlig"]);
 });
