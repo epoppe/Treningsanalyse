@@ -34,6 +34,7 @@ import PersonalBaselines from "@/components/analysis/PersonalBaselines";
 import SegmentHrHistory from "@/components/analysis/SegmentHrHistory";
 import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
 import SegmentSpeedAtHr from "@/components/analysis/SegmentSpeedAtHr";
+import SessionClassificationQuality from "@/components/analysis/SessionClassificationQuality";
 import {
   AnalysisEmpty,
   AnalysisError,
@@ -430,6 +431,7 @@ export default function AnalyseWorkspace() {
           <SegmentHrTrend />
           <SegmentHrHistory />
           <SegmentSpeedAtHr />
+          <SessionClassificationQuality />
           <GoalHistory />
           <AdviceHistory />
         </div>
