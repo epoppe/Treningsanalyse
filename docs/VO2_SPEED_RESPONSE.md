@@ -46,6 +46,61 @@ Spearman beregnes mellom `vo2_session_count` og `speed_change_pct` ved minst 8 g
 
 Samme gyldige blokker brukes til korrelasjon mot gjennomsnittlig ukentlig TSS og mot antall terskeløkter. Absolutt korrelasjon på minst 0,7 gir `HIGH_LOAD_CONFOUNDING_RISK` eller `HIGH_THRESHOLD_CONFOUNDING_RISK`. Dette er operative heuristikker. Konstant antall terskeløkter gir ingen korrelasjon, ikke null. Samvariasjon isolerer ikke en selvstendig fysiologisk effekt.
 
+## Dose-respons for VO2-frekvens
+
+Samme svar inneholder `dose_response`. Den bruker de allerede beregnede gyldige VO2-blokkene og gjør ingen nye databaseoppslag, ingen ny klassifisering og ingen ny lesing av FIT-data. Eksponeringen er `vo2_session_count`, og responsen er `speed_change_pct`. `threshold_session_count`, `average_weekly_tss`, `classification_coverage_pct` og `unknown_running_activity_count` vises som supplerende felt. Analyseperioder, historiske terskler, kvalitetskrav, aktivitetsutvalg og prestasjonsendring er de samme som i korrelasjonen. Spearman-korrelasjonen beregnes uendret, og korrelasjonsstatus styrer ikke om gruppene kan vises.
+
+`use_fit_interval_fallback` og `use_manual_session_reviews` påvirker dose-responsen bare gjennom det antallet VO2-økter som allerede er beregnet for det valgte analysegrunnlaget. Gruppegrensene er de samme for målpuls, historikk, FIT-innstilling og manuelle vurderinger.
+
+### Gruppering
+
+Antall VO2-økter er diskret. Gyldige blokker med `vo2_valid == True`, helt ikke-negativt øktantall, endelig `speed_change_pct`, endelig ikke-negativ `average_weekly_tss` og helt ikke-negativt `threshold_session_count` kan inngå. Samme blokk telles én gang. Null identifiserte VO2-økter er et gyldig antall.
+
+Faste grupper for antall VO2-økter per 28 dager:
+
+- `ZERO`: 0
+- `ONE_TO_TWO`: 1–2
+- `THREE_TO_FOUR`: 3–4
+- `FIVE_OR_MORE`: 5 eller flere
+
+Grensene er navngitte konstanter. De tilpasses ikke prestasjonsendringen, og grupper slås ikke sammen etter hvilke resultater som gir størst fremgang. Faktisk antall økter er den primære eksponeringsvariabelen. Ukentlig frekvens er median øktantall delt på fire. Samlet øktvarighet brukes ikke som estimat på tid ved VO2max.
+
+### Resultat per gruppe
+
+Hver gruppe returnerer grenser, antall blokker, median VO2-øktantall, median ukentlig frekvens, median antall terskeløkter, median ukentlig TSS, median, gjennomsnitt, kvartiler, minste og største fartsendring, antall perioder med fremgang, uendret fart og tilbakegang, andel perioder med fremgang, median klassifiseringsdekning, blokkidentiteter, datakvalitet og kvalitetsflagg. Median fartsendring er det primære resultatet. Median antall terskeløkter viser hvordan treningssammensetningen varierer mellom VO2-gruppene.
+
+Datakvalitet:
+
+- `NO_DATA`: ingen blokker
+- `SINGLE_OBSERVATION`: én blokk. Den observerte verdien vises, uten beregnet spredning og uten sensitivitet.
+- `VERY_LIMITED`: to blokker. Median og antall vises, og gruppen fremheves ikke som robust.
+- `LIMITED`: tre eller fire blokker
+- `MORE_OBSERVATIONS`: minst fem blokker
+
+Tomme grupper har `block_count = 0` og `null` for udefinerte metrikker. De vises ikke som null prosent fremgang.
+
+Hver gruppe returnerer også `fully_classified_block_count`, `partially_classified_block_count` og `unknown_running_activity_count`. Når `ZERO` har uklassifiserte aktiviteter, settes `ZERO_VO2_WITH_UNKNOWN_ACTIVITIES`. Formuleringen er «Ingen identifiserte VO2-økter». Manglende klassifisering er ikke dokumentert fravær av høyintensiv trening. Ukjente aktiviteter kan inneholde intervalltrening.
+
+### Sammenligning, samvariasjon og sensitivitet
+
+Tilgrensende grupper sammenlignes bare når begge har minst 3 gyldige blokker. En tom mellomliggende gruppe hoppes ikke over. Forskjellen i median fartsendring oppgis i prosentpoeng. Analysen rangerer ikke grupper og beregner ikke optimal VO2-frekvens.
+
+Median ukentlig TSS og median antall terskeløkter vises for hver gruppe. Eksisterende `load_confounding` og `threshold_confounding` beholdes. Når absolutt Spearman-korrelasjon er minst 0,7, vises fortegnet på samvariasjonen. Positiv sammenheng med terskeløkter betyr at perioder med flere VO2-økter også hadde flere terskeløkter. Negativ sammenheng betyr at perioder med flere VO2-økter også hadde færre terskeløkter. Det er ikke dokumentasjon på at VO2-trening har erstattet terskeltrening. Forskjellen korrigeres ikke statistisk, og VO2-treningen tillegges ikke en selvstendig effekt.
+
+For grupper med minst tre blokker fjernes én blokk om gangen, med uendrede gruppegrenser og opprinnelig gruppetilhørighet. Svaret inneholder laveste og høyeste leave-one-out-median og om fortegnet er stabilt. Dette er en følsomhetsanalyse, ikke et statistisk konfidensintervall.
+
+Samlet status:
+
+- `INSUFFICIENT_DATA`: færre enn 3 gyldige analyseblokker
+- `DESCRIPTIVE_ONLY`: observasjoner finnes, men ingen tilgrensende grupper har minst 3 blokker hver
+- `COMPARABLE_GROUPS`: minst to tilgrensende grupper har minst 3 blokker hver
+
+`COMPARABLE_GROUPS` betyr bare at den operative minimumsgrensen er oppfylt. Det er ikke statistisk signifikans, kausalitet eller høy evidens. Gruppeobservasjoner beholdes uavhengig av samlet status.
+
+Detaljvisningen for VO2-intervaller viser tabellen under spredningsdiagrammet. Diagram og tabell bruker samme analysegrunnlag, også når sammenligning med standardanalysen er slått på. Valg av analysegrunnlag for terskeltrening endrer ikke VO2-visningen. Visningen beregner ikke dose-responsen på nytt og markerer ingen gruppe som anbefalt eller optimal.
+
+Felles gruppering, median, kvartiler, datakvalitet, sensitivitet og sammenligning ligger i `session_frequency_dose_response`. Terskelanalysen bruker samme hjelpere med sine egne gruppegrenser og feltnavn.
+
 ## Begrensninger
 
 Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke treningstyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling.

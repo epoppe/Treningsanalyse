@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   EasyVolumeSpeedResponsePayload,
   LoadSpeedResponsePayload,
@@ -84,13 +84,60 @@ function thresholdPayload(overrides: Partial<ThresholdSpeedResponsePayload> = {}
 }
 
 function vo2Payload(overrides: Partial<Vo2SpeedResponsePayload> = {}): Vo2SpeedResponsePayload {
+  const { dose_response: _doseResponse, ...base } = basePayload();
   return {
-    ...basePayload(),
+    ...base,
     status: "VALID",
     correlation: correlation({ spearman_rho: -0.34 }),
     load_confounding: association(),
     threshold_confounding: association(),
     ...overrides,
+  };
+}
+
+function vo2Dose(labelChange: number, thresholdCount: number): Vo2SpeedResponsePayload["dose_response"] {
+  return {
+    status: "DESCRIPTIVE_ONLY",
+    method: "test",
+    exposure_unit: "vo2_sessions_per_28_days",
+    valid_block_count: 3,
+    minimum_comparison_group_size: 3,
+    populated_group_count: 1,
+    comparable_group_count: 1,
+    groups: [{
+      group_id: "ONE_TO_TWO",
+      min_session_count: 1,
+      max_session_count: 2,
+      block_count: 3,
+      median_vo2_session_count: 2,
+      median_vo2_sessions_per_week: 0.5,
+      median_threshold_session_count: thresholdCount,
+      median_weekly_tss: 240,
+      median_speed_change_pct: labelChange,
+      mean_speed_change_pct: labelChange,
+      q1_speed_change_pct: labelChange,
+      q3_speed_change_pct: labelChange,
+      min_speed_change_pct: labelChange,
+      max_speed_change_pct: labelChange,
+      improved_block_count: 2,
+      unchanged_block_count: 1,
+      declined_block_count: 0,
+      improvement_rate_pct: 66.7,
+      median_classification_coverage_pct: 100,
+      fully_classified_block_count: 3,
+      partially_classified_block_count: 0,
+      unknown_running_activity_count: 0,
+      block_ids: ["a", "b", "c"],
+      data_quality: "LIMITED",
+      quality_flags: ["LIMITED"],
+      leave_one_out_median_min_pct: labelChange,
+      leave_one_out_median_max_pct: labelChange,
+      median_direction_stable: true,
+    }],
+    comparisons: [],
+    quality_flags: ["LIMITED"],
+    quality_reasons: ["NO_COMPARABLE_ADJACENT_GROUPS"],
+    limitations: "test",
   };
 }
 
@@ -1099,6 +1146,94 @@ it("viser terskelfrekvens fra samme analysegrunnlag som diagrammet uten nye kall
   fireEvent.click(screen.getByRole("button", { name: "Valgt analyse" }));
   expect(screen.getByText("+1,60 %")).toBeInTheDocument();
   expect(screen.getByTestId("scatter-threshold")).toBeInTheDocument();
+});
+
+it("viser VO2-frekvens fra samme analysegrunnlag som diagrammet uten nye kall", () => {
+  queries.vo2.data = vo2Payload({
+    dose_response: vo2Dose(0.5, 4),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      vo2_valid: true,
+      vo2_session_count: 2,
+      threshold_session_count: 4,
+      speed_change_pct: 0.5,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.06,
+    }],
+  });
+  selectedQueries.vo2.data = vo2Payload({
+    dose_response: vo2Dose(1.8, 2),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      vo2_valid: true,
+      vo2_session_count: 3,
+      threshold_session_count: 2,
+      speed_change_pct: 1.8,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.22,
+    }],
+  });
+  queries.threshold.data = thresholdPayload({ dose_response: thresholdDose(0.4) });
+  selectedQueries.threshold.data = thresholdPayload({ dose_response: thresholdDose(1.6) });
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for VO2-intervaller" }));
+  expect(screen.getByTestId("vo2-dose-response")).toHaveAttribute("data-analysis-basis", "Automatisk klassifisering");
+  expect(screen.getByText("+0,50 %")).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "4" })).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText(/Bruk mine vurderinger av økttype/));
+  expect(screen.getByTestId("vo2-dose-response")).toHaveAttribute(
+    "data-analysis-basis",
+    "Automatisk klassifisering med dine vurderinger",
+  );
+  expect(screen.getByText("+1,80 %")).toBeInTheDocument();
+  expect(screen.queryByText("+0,50 %")).not.toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "2" })).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText(/Bruk FIT-data ved manglende intervallinformasjon/));
+  expect(screen.getByTestId("vo2-dose-response")).toHaveAttribute(
+    "data-analysis-basis",
+    "Dine vurderinger og FIT-reservekilde er aktivert",
+  );
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  const signature = (call: (typeof calls)[number]) => `${call.hook}:${call.hr}:${call.months}:${call.enabled}:${call.fit}:${call.manual}`;
+  const before = new Set(calls.map(signature));
+  const vo2Section = screen.getByTestId("vo2-dose-response").closest("li") as HTMLElement;
+  fireEvent.click(within(vo2Section).getByRole("button", { name: "Standardanalyse" }));
+  expect(screen.getByTestId("vo2-dose-response")).toHaveAttribute("data-analysis-basis", "Automatisk klassifisering");
+  expect(screen.getByText("+0,50 %")).toBeInTheDocument();
+  fireEvent.click(within(vo2Section).getByRole("button", { name: "Valgt analyse" }));
+  expect(screen.getByText("+1,80 %")).toBeInTheDocument();
+  expect(screen.getByTestId("scatter-vo2")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByTestId("threshold-dose-response")).toHaveAttribute(
+    "data-analysis-basis",
+    "Dine vurderinger og FIT-reservekilde er aktivert",
+  );
+  expect(screen.getByText("+1,60 %")).toBeInTheDocument();
+  const thresholdSection = screen.getByTestId("threshold-dose-response").closest("li") as HTMLElement;
+  fireEvent.click(within(thresholdSection).getByRole("button", { name: "Standardanalyse" }));
+  expect(screen.getByText("+0,40 %")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for VO2-intervaller" }));
+  expect(screen.getByTestId("vo2-dose-response")).toHaveAttribute(
+    "data-analysis-basis",
+    "Dine vurderinger og FIT-reservekilde er aktivert",
+  );
+  expect(screen.getByText("+1,80 %")).toBeInTheDocument();
+  expect(screen.queryByText("+0,40 %")).not.toBeInTheDocument();
+  expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
+});
+
+it("viser manglende VO2-dose i eldre API-respons", () => {
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for VO2-intervaller" }));
+  expect(screen.getByText(/Grupperingen av VO2-frekvens finnes ikke/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByText("Fremgang ved ulik terskelfrekvens")).toBeInTheDocument();
 });
 
 it("viser manglende terskel-dose i eldre API-respons", () => {

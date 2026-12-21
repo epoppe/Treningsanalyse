@@ -105,6 +105,8 @@ Samlet status:
 
 Detaljvisningen for terskeltrening viser tabellen under spredningsdiagrammet. Diagram og tabell bruker samme analysegrunnlag, også når sammenligning med standardanalysen er slått på. Visningen beregner ikke dose-responsen på nytt og markerer ingen gruppe som anbefalt eller optimal.
 
+Felles gruppering, median, kvartiler, datakvalitet, sensitivitet og sammenligning ligger i `session_frequency_dose_response`. Terskelgrensene og feltnavnene er uendret.
+
 ## Begrensninger
 
 Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke andre økttyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling.
