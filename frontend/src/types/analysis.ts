@@ -1484,6 +1484,40 @@ export interface IntensityDistributionBlock {
   exclusion_reasons: string[];
 }
 
+export interface IntensityPatternGroup {
+  pattern: string;
+  block_count: number;
+  median_low_intensity_pct: number | null;
+  median_moderate_intensity_pct: number | null;
+  median_high_intensity_pct: number | null;
+  median_speed_change_pct: number | null;
+  q1_speed_change_pct: number | null;
+  q3_speed_change_pct: number | null;
+  median_running_minutes_per_week: number | null;
+  data_quality: string;
+}
+
+export interface IntensityPatternComparison {
+  status: SpeedResponseStatus;
+  polarized_block_count: number;
+  pyramidal_block_count: number;
+  minimum_valid_blocks: number;
+  minimum_blocks_per_pattern: number;
+  median_difference_percentage_points: number | null;
+  quality_reasons: string[];
+}
+
+export interface IntensityPatternResponse {
+  status: SpeedResponseStatus;
+  valid_block_count: number;
+  excluded_block_count: number;
+  groups: IntensityPatternGroup[];
+  primary_comparison: IntensityPatternComparison;
+  quality_reasons: string[];
+  limitations: string;
+  classification_parameters: Record<string, number | string | string[]>;
+}
+
 export interface IntensityDistributionResponse {
   status: SpeedResponseStatus;
   valid_block_count: number;
@@ -1512,6 +1546,7 @@ export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayl
   dose_response: ThresholdTimeDoseResponsePayload;
   coverage_diagnostics?: ThresholdTimeCoverageDiagnostics;
   intensity_distribution_response?: IntensityDistributionResponse;
+  intensity_pattern_response?: IntensityPatternResponse;
   calculation_seconds?: number;
 }
 

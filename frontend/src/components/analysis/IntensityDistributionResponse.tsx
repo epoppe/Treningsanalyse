@@ -1,7 +1,8 @@
 "use client";
 
+import IntensityPatternComparison from "@/components/analysis/IntensityPatternComparison";
 import { formatNbNumber } from "@/components/analysis/trainingResponseScatterUtils";
-import type { IntensityDistributionResponse, SpeedResponseCorrelation } from "@/types/analysis";
+import type { IntensityDistributionResponse, IntensityPatternResponse, SpeedResponseCorrelation } from "@/types/analysis";
 
 export const LT1_LIMITATION = "Grensen mellom lav og moderat intensitet er estimert fra historisk terskelpuls.";
 export const INSUFFICIENT_INTENSITY_TEXT =
@@ -43,8 +44,10 @@ function stabilityText(correlation: SpeedResponseCorrelation) {
 
 export default function IntensityDistributionResponseView({
   response,
+  patternResponse,
 }: {
   response?: IntensityDistributionResponse | null;
+  patternResponse?: IntensityPatternResponse | null;
 }) {
   return (
     <section className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-3" data-testid="intensity-distribution-response">
@@ -82,6 +85,7 @@ export default function IntensityDistributionResponseView({
         </>
       )}
       <p className="mt-2 text-xs text-slate-600">{LT1_LIMITATION}</p>
+      <IntensityPatternComparison response={patternResponse} />
     </section>
   );
 }

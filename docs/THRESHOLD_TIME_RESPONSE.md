@@ -114,6 +114,26 @@ Intensitetsanalysen har egen gyldighetsstatus. Manglende intensitetsdata endrer 
 
 Medianene for lav, moderat og høy intensitet beregnes hver for seg over gyldige blokker og summerer ikke nødvendigvis til 100 prosent. Treningsmengde og andre treningsforhold kan påvirke sammenhengen. Analysen er deskriptiv og gir ingen treningsanbefaling.
 
+## Historisk sammenligning av intensitetsmønstre
+
+`intensity_pattern_response` klassifiserer de allerede beregnede andelene i hver intensitetsblokk. Sonene beregnes ikke på nytt. Klassifiseringen bruker uavrundede verdier og krever at andelene ligger mellom 0 og 100 og summerer til 100 innenfor toleransen `1e-6`.
+
+Kategoriene er operative heuristikker, ikke vitenskapelig validerte treningsmodeller:
+
+- `LOW_INTENSITY_DOMINANT`: lav intensitet minst 90 prosent og høy intensitet under 5 prosent
+- `POLARIZED_LIKE`: lav intensitet minst 70 prosent, høy intensitet minst 10 prosent, og høy intensitet minst 5 prosentpoeng større enn moderat intensitet
+- `PYRAMIDAL_LIKE`: lav intensitet minst 70 prosent, moderat intensitet minst 5 prosentpoeng større enn høy intensitet, og høy intensitet over 0 prosent
+- `MIXED`: gyldig fordeling som ikke oppfyller kravene over
+- `INSUFFICIENT_DATA`: ugyldig blokk eller ugyldige prosentverdier
+
+`LOW_INTENSITY_DOMINANT` vurderes før de andre kategoriene. Grensene optimaliseres ikke ut fra historiske resultater. Hver gyldig blokk får nøyaktig én kategori.
+
+Den primære sammenligningen er mellom polarisert og pyramidalt mønster. Den krever minst 8 gyldige intensitetsblokker og minst 4 blokker i hver av de to kategoriene. Differansen er median fartsendring for polarisert mønster minus median fartsendring for pyramidalt mønster, i prosentpoeng. Resultatmedianer vises først ved minst 3 blokker. Kvartiler vises først ved minst 5 blokker. Kravene er operative og er ikke statistisk signifikans.
+
+Ukentlig løpstid hentes fra `total_running_duration_seconds`, som allerede er beregnet for belastningsperioden. Det gjøres ingen nye databaseoppslag. Hvis høyeste median er mer enn 25 prosent større enn laveste positive median, merkes sammenligningen `TRAINING_VOLUME_MISMATCH`. Manglende volum gir `TRAINING_VOLUME_UNKNOWN`.
+
+LT1 er estimert. Puls reagerer forsinket ved korte drag. Pulsbasert tid kan avvike fra planlagt intensitet. Treningsmengde og utgangsform kan variere. Historisk samvariasjon dokumenterer ikke årsak. Det gjøres ingen matematisk justering.
+
 ## Visning
 
 Oversikten «Hva henger sammen med din løpsfremgang?» viser variabelen «Tid nær terskelpuls» ved siden av terskelfrekvens. Den historiske FIT-gjennomgangen starter først når brukeren velger «Beregn historisk tid nær terskelpuls». Cache-nøkkelen inneholder målpuls, historikk og referansedato, og endres ikke av manuell klassifisering eller FIT-reservekilde.
@@ -121,3 +141,5 @@ Oversikten «Hva henger sammen med din løpsfremgang?» viser variabelen «Tid n
 Detaljvisningen har en sammenleggbar seksjon «Datadekning og manglende målinger» med FIT-dekning, historisk terskelpuls, brukbare målinger og gyldige analyseperioder. En egen sammenleggbar tabell viser månedlig dekning. Visningen bruker samme analysesvar og gjør ingen ekstra API-kall. Eldre svar uten `coverage_diagnostics` vises fortsatt.
 
 Samme detaljvisning viser «Intensitetsfordeling og løpsfremgang» med median andel lav, moderat og høy intensitet, antall gyldige analyseperioder, sammenhengen mellom lav intensitet og senere løpsfremgang og stabiliteten i sammenhengen. Ved utilstrekkelig grunnlag står det at det er for få perioder med tilstrekkelige pulsmålinger. Metodebegrensningen om estimert grense mellom lav og moderat intensitet vises alltid. Eldre svar uten `intensity_distribution_response` vises fortsatt. Analysen starter fortsatt bare når brukeren velger å beregne historisk tid nær terskelpuls.
+
+Under intensitetsfordelingen vises «Hvordan har ulike treningsfordelinger sammenfalt med løpsfremgang?» med en tabell over kategori, antall perioder, median fartsendring og ukentlig løpstid. Ved utilstrekkelig grunnlag vises antall perioder og minimumskravene, uten rangering. Eldre svar uten `intensity_pattern_response` vises fortsatt.

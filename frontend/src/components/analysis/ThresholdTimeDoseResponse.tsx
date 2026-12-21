@@ -332,7 +332,10 @@ export default function ThresholdTimeDoseResponse({ payload }: ThresholdTimeDose
       ) : null}
 
       {payload ? <CoverageDiagnostics diagnostics={payload.coverage_diagnostics} /> : null}
-      <IntensityDistributionResponseView response={payload?.intensity_distribution_response} />
+      <IntensityDistributionResponseView
+        response={payload?.intensity_distribution_response}
+        patternResponse={payload?.intensity_pattern_response}
+      />
     </section>
   );
 }
