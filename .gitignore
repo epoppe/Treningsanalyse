@@ -157,6 +157,7 @@ test_*.py
 !backend/tests/test_vo2_dose_response.py
 !backend/tests/test_vo2_work_duration_response.py
 !backend/tests/test_threshold_time.py
+!backend/tests/test_three_zone_intensity.py
 !backend/tests/test_threshold_time_response.py
 !backend/tests/test_threshold_time_coverage.py
 !backend/tests/test_interval_structure.py
@@ -214,6 +215,7 @@ test_*.py
 !docs/THRESHOLD_SPEED_RESPONSE.md
 !docs/VO2_SPEED_RESPONSE.md
 !docs/THRESHOLD_TIME.md
+!docs/THREE_ZONE_INTENSITY.md
 !docs/THRESHOLD_TIME_RESPONSE.md
 !docs/INTERVAL_STRUCTURE.md
 !docs/INTERVAL_WORK_SUMMARY.md
