@@ -998,6 +998,45 @@ export interface SpeedResponseAssociation {
   note?: string;
 }
 
+export interface SpeedResponseBlock {
+  block_index?: number;
+  start_date: string;
+  end_date: string;
+  reference_start?: string;
+  reference_end?: string;
+  load_start?: string;
+  load_end?: string;
+  follow_start?: string;
+  follow_end?: string;
+  valid?: boolean;
+  threshold_valid?: boolean;
+  vo2_valid?: boolean;
+  easy_volume_valid?: boolean;
+}
+
+export interface ManualSessionReviewSummary {
+  use_manual_session_reviews?: boolean;
+  reviewed_activity_count: number;
+  confirmed_activity_count: number;
+  corrected_activity_count: number;
+  classification_changed_count: number;
+  manual_review_coverage_pct: number | null;
+  manual_classified_without_thresholds_count: number;
+  classification_transitions?: Record<string, number>;
+  transition_note?: string;
+}
+
+export interface IntervalSourceSummary {
+  evaluated_activity_count: number;
+  lap_structure_selected_count?: number;
+  fit_fallback_attempted_count: number;
+  fit_fallback_used_count: number;
+  fit_unavailable_count: number;
+  fit_quality_rejected_count: number;
+  fit_processing_error_count: number;
+  no_usable_structure_count?: number;
+}
+
 export interface LoadSpeedResponsePayload {
   as_of_date: string;
   target_hr_bpm: number;
@@ -1011,12 +1050,15 @@ export interface LoadSpeedResponsePayload {
   quality: SpeedResponseStatus;
   quality_reasons: string[];
   correlation: SpeedResponseCorrelation;
+  blocks?: SpeedResponseBlock[];
   method?: string;
   limitations?: string;
 }
 
 export interface ClassifiedSpeedResponsePayload extends LoadSpeedResponsePayload {
   status: SpeedResponseStatus;
+  manual_session_review_summary?: ManualSessionReviewSummary;
+  interval_source_summary?: IntervalSourceSummary;
 }
 
 export interface ThresholdSpeedResponsePayload extends ClassifiedSpeedResponsePayload {

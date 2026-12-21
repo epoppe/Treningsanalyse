@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { analysisApi, type AnalysisRangeOpts } from "@/analysis/analysisApi";
+import { analysisApi, speedResponseQueryKey, type AnalysisRangeOpts, type ClassificationBasis } from "@/analysis/analysisApi";
 
 export function useAnalysisCatalog() {
   return useQuery({
@@ -236,30 +236,48 @@ export function useLoadSpeedResponse(targetHrBpm: number, months: number, day?: 
   });
 }
 
-export function useThresholdSpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+export function useThresholdSpeedResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = true,
+  basis?: ClassificationBasis,
+) {
   return useQuery({
-    queryKey: ["analysis", "threshold-speed-response", targetHrBpm, months, day ?? null],
-    queryFn: () => analysisApi.thresholdSpeedResponse(targetHrBpm, months, day),
+    queryKey: speedResponseQueryKey("threshold-speed-response", targetHrBpm, months, day, basis),
+    queryFn: () => analysisApi.thresholdSpeedResponse(targetHrBpm, months, day, basis),
     enabled,
     staleTime: 60_000,
     retry: 1,
   });
 }
 
-export function useVo2SpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+export function useVo2SpeedResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = true,
+  basis?: ClassificationBasis,
+) {
   return useQuery({
-    queryKey: ["analysis", "vo2-speed-response", targetHrBpm, months, day ?? null],
-    queryFn: () => analysisApi.vo2SpeedResponse(targetHrBpm, months, day),
+    queryKey: speedResponseQueryKey("vo2-speed-response", targetHrBpm, months, day, basis),
+    queryFn: () => analysisApi.vo2SpeedResponse(targetHrBpm, months, day, basis),
     enabled,
     staleTime: 60_000,
     retry: 1,
   });
 }
 
-export function useEasyVolumeSpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+export function useEasyVolumeSpeedResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = true,
+  basis?: ClassificationBasis,
+) {
   return useQuery({
-    queryKey: ["analysis", "easy-volume-speed-response", targetHrBpm, months, day ?? null],
-    queryFn: () => analysisApi.easyVolumeSpeedResponse(targetHrBpm, months, day),
+    queryKey: speedResponseQueryKey("easy-volume-speed-response", targetHrBpm, months, day, basis),
+    queryFn: () => analysisApi.easyVolumeSpeedResponse(targetHrBpm, months, day, basis),
     enabled,
     staleTime: 60_000,
     retry: 1,

@@ -78,7 +78,7 @@ Kilden som faktisk ble brukt, returneres som `ACTIVITY_LAPS`, `FIT_TIMESERIES` e
 
 `GET /api/analysis/personal/threshold-speed-response`, `vo2-speed-response` og `easy-volume-speed-response` tar `use_manual_session_reviews`. Standardverdien er `false`. Da er resultatene de samme som før, og `session_type_reviews` leses ikke.
 
-Parameteren er uavhengig av `use_fit_interval_fallback`. Alle fire kombinasjoner er gyldige.
+Parameteren er uavhengig av `use_fit_interval_fallback`. Alle fire kombinasjoner er gyldige. Fanen Personlig kan slå på vurderingen i treningsresponsoversikten og sammenligne med standardanalysen. Se `docs/PERSONAL_ANALYSIS.md`.
 
 `resolve_effective_session_type` i `classified_session_basis.py` velger økttypen. Den automatiske klassifiseringen beregnes først og overskrives ikke i klassifiseringscachen.
 
