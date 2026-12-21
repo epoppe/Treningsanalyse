@@ -306,7 +306,7 @@ class ThresholdTimeResponseUnitTests(unittest.TestCase):
                 return {}, {}
 
         ids = list(range(FIT_BATCH_SIZE + 1))
-        _found, reads = load_fit_series_map(Storage(), ids)
+        _found, _status, reads = load_fit_series_map(Storage(), ids)
         self.assertEqual(reads, 2)
         self.assertEqual(len(calls[0]), FIT_BATCH_SIZE)
         self.assertEqual(len(calls[1]), 1)

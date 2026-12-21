@@ -262,6 +262,59 @@ it("viser manglende datagrunnlag, lav pulsdekning og manglende terskelverdier", 
   expect(screen.getByText("Andel med historisk LT2: 20 %")).toBeInTheDocument();
 });
 
+it("åpner datadekning uten ekstra API-kall", () => {
+  queries.thresholdTime.data = thresholdTimePayload({
+    coverage_diagnostics: {
+      total_running_activity_count: 40,
+      fit_available_count: 38,
+      fit_unavailable_count: 2,
+      fit_processing_error_count: 0,
+      valid_historical_lt2_count: 40,
+      missing_historical_lt2_count: 0,
+      valid_duration_count: 40,
+      usable_measurement_count: 36,
+      excluded_measurement_count: 4,
+      fit_coverage_pct: 95,
+      historical_lt2_coverage_pct: 100,
+      usable_measurement_coverage_pct: 90,
+      exclusion_reason_counts: { FIT_ACTIVITY_NOT_FOUND: 2 },
+      technical_error_count: 0,
+      first_activity_date: "2026-01-01",
+      last_activity_date: "2026-11-01",
+      first_fit_activity_date: "2026-01-01",
+      last_fit_activity_date: "2026-11-01",
+      first_historical_lt2_date: "2025-12-01",
+      last_historical_lt2_date: "2026-10-01",
+      coverage_matrix: {
+        fit_and_valid_lt2: 38,
+        fit_without_valid_lt2: 0,
+        no_fit_with_valid_lt2: 2,
+        no_fit_without_valid_lt2: 0,
+        unresolved_fit_status: 0,
+      },
+      coverage_matrix_total: 40,
+      monthly_coverage: [],
+      block_diagnostics: {
+        possible_block_count: 12,
+        base_valid_block_count: 10,
+        threshold_time_valid_block_count: 9,
+        excluded_by_base_quality_count: 2,
+        excluded_by_threshold_time_quality_count: 1,
+        blocks_with_technical_errors_count: 0,
+        block_exclusion_reason_counts: {},
+      },
+      limitations: ["2 av 40 aktiviteter har ingen tilgjengelig lokal FIT-tidsserie."],
+    },
+  });
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Beregn historisk tid nær terskelpuls" }));
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Tid nær terskelpuls" }));
+  const before = calls.filter((call) => call.hook === "thresholdTime").length;
+  fireEvent.click(screen.getByRole("button", { name: "Datadekning og manglende målinger" }));
+  expect(screen.getByText("38 av 40 · 95 %")).toBeInTheDocument();
+  expect(calls.filter((call) => call.hook === "thresholdTime")).toHaveLength(before);
+});
+
 it("henter på nytt ved endret målpuls og historikk, men ikke ved klassifiseringsvalg", () => {
   render(<TrainingResponseOverview />);
   fireEvent.click(screen.getByRole("button", { name: "Beregn historisk tid nær terskelpuls" }));
