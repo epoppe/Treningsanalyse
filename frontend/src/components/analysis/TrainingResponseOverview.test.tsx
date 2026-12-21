@@ -847,6 +847,32 @@ it("viser belastningsgrupper under spredningsdiagrammet uten nye kall", () => {
       quality_reasons: [],
       quality_flags: ["SMALL_GROUP_SIZE"],
       limitations: "test",
+      marginal_response: {
+        status: "VALID",
+        lower_to_middle_tss_delta: 50,
+        middle_to_higher_tss_delta: 60,
+        lower_to_middle_pp_per_100_tss: 1.2,
+        middle_to_higher_pp_per_100_tss: -1.3,
+        slope_change_pp_per_100_tss: -2.5,
+        observed_pattern: "POSSIBLE_REVERSAL",
+        pattern_stability: "STABLE",
+        interpretation_available: true,
+        sensitivity: {
+          leave_one_out_total_count: 9,
+          leave_one_out_valid_count: 9,
+          leave_one_out_invalid_count: 0,
+          same_pattern_count: 8,
+          same_pattern_pct: 88.9,
+          lower_slope_min: 1,
+          lower_slope_max: 1.4,
+          higher_slope_min: -1.5,
+          higher_slope_max: -1.1,
+          pattern_stability: "STABLE",
+        },
+        quality_flags: ["SMALL_GROUP_SIZE"],
+        quality_reasons: [],
+        limitations: "test",
+      },
     },
   });
   render(<TrainingResponseOverview />);
@@ -856,6 +882,8 @@ it("viser belastningsgrupper under spredningsdiagrammet uten nye kall", () => {
   expect(screen.getByTestId("scatter-load")).toBeInTheDocument();
   expect(screen.getByText("Fremgang ved ulike belastningsnivåer")).toBeInTheDocument();
   expect(screen.getByText("+0,60 %")).toBeInTheDocument();
+  expect(screen.getByText("Utbytte ved økende treningsbelastning")).toBeInTheDocument();
+  expect(screen.getByText("Periodene med høyest belastning hadde lavere median fremgang enn periodene med middels belastning.")).toBeInTheDocument();
   expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
 });
 

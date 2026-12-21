@@ -1079,6 +1079,45 @@ export interface LoadDoseResponseGroup {
   median_direction_stable: boolean | null;
 }
 
+export type LoadMarginalPattern =
+  | "CONTINUED_POSITIVE_ASSOCIATION"
+  | "POSSIBLE_DIMINISHING_RETURNS"
+  | "POSSIBLE_PLATEAU"
+  | "POSSIBLE_REVERSAL"
+  | "NO_CLEAR_PATTERN"
+  | "INSUFFICIENT_DATA";
+
+export type LoadMarginalStability = "STABLE" | "MODERATE" | "UNSTABLE" | "INSUFFICIENT_DATA";
+
+export interface LoadMarginalSensitivity {
+  leave_one_out_total_count: number;
+  leave_one_out_valid_count: number;
+  leave_one_out_invalid_count: number;
+  same_pattern_count: number;
+  same_pattern_pct: number | null;
+  lower_slope_min: number | null;
+  lower_slope_max: number | null;
+  higher_slope_min: number | null;
+  higher_slope_max: number | null;
+  pattern_stability: LoadMarginalStability;
+}
+
+export interface LoadMarginalResponsePayload {
+  status: SpeedResponseStatus;
+  lower_to_middle_tss_delta: number | null;
+  middle_to_higher_tss_delta: number | null;
+  lower_to_middle_pp_per_100_tss: number | null;
+  middle_to_higher_pp_per_100_tss: number | null;
+  slope_change_pp_per_100_tss: number | null;
+  observed_pattern: LoadMarginalPattern;
+  pattern_stability: LoadMarginalStability;
+  interpretation_available: boolean;
+  sensitivity: LoadMarginalSensitivity;
+  quality_flags: string[];
+  quality_reasons: string[];
+  limitations: string;
+}
+
 export interface LoadDoseResponsePayload {
   status: SpeedResponseStatus;
   method: string;
@@ -1094,6 +1133,7 @@ export interface LoadDoseResponsePayload {
   quality_reasons: string[];
   quality_flags: string[];
   limitations: string;
+  marginal_response?: LoadMarginalResponsePayload | null;
 }
 
 export interface LoadSpeedResponsePayload {

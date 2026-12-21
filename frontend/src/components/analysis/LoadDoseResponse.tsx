@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
-import type { LoadDoseResponsePayload } from "@/types/analysis";
+import type { LoadDoseResponsePayload, LoadMarginalPattern } from "@/types/analysis";
 
 const GROUP_LABELS: Record<string, string> = {
   LOWER_LOAD: "Lavere belastning",
@@ -17,7 +17,19 @@ const REASON_LABELS: Record<string, string> = {
   LIMITED_LOAD_VARIATION: "Variasjonen i ukentlig TSS er svært begrenset",
   SMALL_GROUP_SIZE: "Minst én belastningsgruppe har bare tre analyseperioder",
   UNSTABLE_GROUP_MEDIAN: "Medianen i minst én gruppe endrer fortegn når én periode fjernes",
+  INSUFFICIENT_TSS_SEPARATION: "Forskjellen mellom gruppenes medianbelastning er for liten til å beregne stigningstall",
+  UNSTABLE_DOSE_RESPONSE_PATTERN: "Mønsteret endres når enkeltperioder fjernes",
+  INCOMPLETE_SENSITIVITY_ANALYSIS: "For få gyldige sensitivitetsberegninger til å vurdere stabiliteten",
   INSUFFICIENT_DATA: "Utilstrekkelig datagrunnlag",
+};
+
+const PATTERN_TEXT: Record<LoadMarginalPattern, string> = {
+  POSSIBLE_DIMINISHING_RETURNS: "Periodene med høyere belastning viste fortsatt større fremgang, men forskjellen var mindre per ekstra belastningsenhet.",
+  POSSIBLE_PLATEAU: "Det var liten forskjell i fremgang mellom middels og høyere belastning.",
+  POSSIBLE_REVERSAL: "Periodene med høyest belastning hadde lavere median fremgang enn periodene med middels belastning.",
+  CONTINUED_POSITIVE_ASSOCIATION: "Høyere belastning var forbundet med større fremgang gjennom de observerte nivåene.",
+  NO_CLEAR_PATTERN: "Det er ikke noe tydelig mønster i hvordan fremgangen varierer mellom belastningsnivåene.",
+  INSUFFICIENT_DATA: "Det er ikke tilstrekkelig grunnlag til å vurdere utbyttet ved økende belastning.",
 };
 
 const METHOD_TEXT = [
@@ -111,6 +123,7 @@ export default function LoadDoseResponse({ doseResponse, validBlockCount }: Load
           <p className="mt-2 text-xs text-slate-500">
             Positiv endring betyr høyere observert fart ved samme puls. Det er ikke automatisk praktisk eller statistisk betydningsfull fremgang.
           </p>
+          <MarginalResponseSection doseResponse={doseResponse} />
           <button
             type="button"
             className="mt-2 text-xs font-medium text-slate-700 underline"
@@ -157,19 +170,126 @@ export default function LoadDoseResponse({ doseResponse, validBlockCount }: Load
               <p className="text-slate-500">
                 Sensitiviteten viser hvor mye medianen endres når én analyseperiode fjernes. Intervallet er ikke et statistisk konfidensintervall.
               </p>
+              {doseResponse.marginal_response?.status === "VALID" ? (
+                <>
+                  <p>
+                    Stigning fra lavere til middels belastning:{" "}
+                    {doseResponse.marginal_response.lower_to_middle_pp_per_100_tss == null
+                      ? "Ikke beregnet"
+                      : `${formatSignedNumberPp(doseResponse.marginal_response.lower_to_middle_pp_per_100_tss)} prosentpoeng per 100 ukentlige TSS`}
+                  </p>
+                  <p>
+                    Stigning fra middels til høyere belastning:{" "}
+                    {doseResponse.marginal_response.middle_to_higher_pp_per_100_tss == null
+                      ? "Ikke beregnet"
+                      : `${formatSignedNumberPp(doseResponse.marginal_response.middle_to_higher_pp_per_100_tss)} prosentpoeng per 100 ukentlige TSS`}
+                  </p>
+                  <p className="text-slate-500">
+                    Stigningstallene er deskriptive forskjeller mellom gruppemedianer. De er ikke en forventet effekt av å øke treningen med 100 TSS.
+                  </p>
+                </>
+              ) : null}
             </div>
           ) : null}
         </>
       ) : null}
 
       {doseResponse && doseResponse.quality_flags.length > 0 ? (
-        <ul className="mt-2 list-disc pl-4 text-xs text-slate-600">
-          {doseResponse.quality_flags.map((flag) => (
-            <li key={flag}>{translateDoseReason(flag)}</li>
+        <DoseQualityFlags doseResponse={doseResponse} />
+      ) : null}
+    </section>
+  );
+}
+
+function DoseQualityFlags({ doseResponse }: { doseResponse: LoadDoseResponsePayload }) {
+  const shown = new Set(
+    doseResponse.status === "VALID" && doseResponse.marginal_response
+      ? [...doseResponse.marginal_response.quality_reasons, ...doseResponse.marginal_response.quality_flags]
+      : [],
+  );
+  const flags = doseResponse.quality_flags.filter((flag) => !shown.has(flag));
+  if (flags.length === 0) return null;
+  return (
+    <ul className="mt-2 list-disc pl-4 text-xs text-slate-600">
+      {flags.map((flag) => (
+        <li key={flag}>{translateDoseReason(flag)}</li>
+      ))}
+    </ul>
+  );
+}
+
+function formatSignedTss(value: number) {
+  const formatted = formatNbNumber(Math.abs(value), 1);
+  if (value > 0) return `+${formatted}`;
+  if (value < 0) return `−${formatted}`;
+  return formatted;
+}
+
+function MarginalResponseSection({ doseResponse }: { doseResponse: LoadDoseResponsePayload }) {
+  const marginal = doseResponse.marginal_response;
+  if (!marginal) {
+    return (
+      <div className="mt-3 text-xs text-slate-600">
+        <h4 className="text-sm font-medium text-slate-900">Utbytte ved økende treningsbelastning</h4>
+        <p className="mt-1">Vurderingen av utbytte ved økende belastning finnes ikke i denne analyseresponsen. Tabellen over vises likevel.</p>
+      </div>
+    );
+  }
+
+  const lowerDelta = marginal.lower_to_middle_tss_delta;
+  const higherDelta = marginal.middle_to_higher_tss_delta;
+  const lowerProgress = doseResponse.comparisons.middle_minus_lower_pp;
+  const higherProgress = doseResponse.comparisons.higher_minus_middle_pp;
+  const canCompare = marginal.status === "VALID"
+    && lowerDelta != null
+    && higherDelta != null
+    && lowerProgress != null
+    && higherProgress != null;
+  const sensitivity = marginal.sensitivity;
+
+  return (
+    <div className="mt-3 text-xs text-slate-700" data-testid="load-marginal-response">
+      <h4 className="text-sm font-medium text-slate-900">Utbytte ved økende treningsbelastning</h4>
+      {canCompare ? (
+        <div className="mt-2 space-y-2">
+          <div>
+            <p className="font-medium">Lavere → middels belastning</p>
+            <p>{formatSignedTss(lowerDelta)} ukentlige TSS</p>
+            <p>{formatSignedNumberPp(lowerProgress)} prosentpoeng i median fremgang</p>
+          </div>
+          <div>
+            <p className="font-medium">Middels → høyere belastning</p>
+            <p>{formatSignedTss(higherDelta)} ukentlige TSS</p>
+            <p>{formatSignedNumberPp(higherProgress)} prosentpoeng i median fremgang</p>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1">Det er ikke tilstrekkelig grunnlag til å sammenligne utbyttet mellom belastningsnivåene.</p>
+      )}
+      {marginal.interpretation_available ? (
+        <p className="mt-2">{PATTERN_TEXT[marginal.observed_pattern]}</p>
+      ) : (
+        <p className="mt-2">Grunnlaget er for begrenset til å fremheve et mønster i hvordan fremgangen varierer mellom belastningsnivåene.</p>
+      )}
+      {marginal.pattern_stability === "UNSTABLE" ? (
+        <p className="mt-1">Mønsteret endres når enkeltperioder fjernes. Resultatet bør derfor tolkes med stor forsiktighet.</p>
+      ) : null}
+      {sensitivity.leave_one_out_valid_count > 0 ? (
+        <p className="mt-1">
+          Samme mønster i {sensitivity.same_pattern_count} av {sensitivity.leave_one_out_valid_count} beregninger når én periode ble fjernet.
+        </p>
+      ) : null}
+      {marginal.quality_reasons.length > 0 || marginal.quality_flags.length > 0 ? (
+        <ul className="mt-1 list-disc pl-4 text-slate-600">
+          {[...marginal.quality_reasons, ...marginal.quality_flags].filter((item, index, items) => items.indexOf(item) === index).map((reason) => (
+            <li key={reason}>{translateDoseReason(reason)}</li>
           ))}
         </ul>
       ) : null}
-    </section>
+      <p className="mt-2 text-slate-500">
+        Sammenligningen er observasjonell og beskriver bare de observerte belastningsnivåene. Den sier ikke hva som skjer hvis treningen endres.
+      </p>
+    </div>
   );
 }
 
