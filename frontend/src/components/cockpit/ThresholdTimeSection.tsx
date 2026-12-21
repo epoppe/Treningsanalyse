@@ -111,6 +111,10 @@ export function ThresholdTimeSection({ activityId }: { activityId: string }) {
             Puls reagerer med forsinkelse. Målingen kan derfor avvike fra faktisk arbeidstid ved
             terskelintensitet.
           </p>
+          <p className="text-xs text-slate-600">
+            Tid nær terskelpuls og tid over terskelpuls er registrert pulstid. De kan overlappe med
+            arbeidstiden i identifiserte arbeidsdrag og skal ikke summeres med den.
+          </p>
         </div>
       ) : null}
     </section>

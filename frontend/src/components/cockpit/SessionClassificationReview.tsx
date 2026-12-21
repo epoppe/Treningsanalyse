@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { IntervalWorkSummary } from "@/components/cockpit/IntervalWorkSummary";
 import { sessionClassificationApi } from "@/dashboard/sessionClassificationApi";
 import {
   SESSION_SOURCE_LABELS,
@@ -129,6 +130,7 @@ export function SessionClassificationReview({ activityId }: { activityId: string
           {payload.detected_work_repeats !== null ? (
             <p>Arbeidsdrag: {payload.detected_work_repeats}</p>
           ) : null}
+          {payload.interval_work_summary ? <IntervalWorkSummary summary={payload.interval_work_summary} /> : null}
           {explanation(payload.classification_evidence) ? (
             <p className="text-xs text-slate-600">{explanation(payload.classification_evidence)}</p>
           ) : null}

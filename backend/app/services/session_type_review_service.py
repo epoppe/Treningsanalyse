@@ -22,6 +22,7 @@ from .interval_structure_resolver import (
     SOURCE_ACTIVITY_LAPS,
     SOURCE_NONE,
 )
+from .interval_work_summary import build_interval_work_summary
 from .session_classifier_service import SESSION_TYPES, SessionClassifierService
 
 SESSION_CLASSIFIER_VERSION = (
@@ -157,6 +158,11 @@ class SessionTypeReviewService:
                 "detected_work_repeats": None,
                 "classifier_version": SESSION_CLASSIFIER_VERSION,
                 "historical_thresholds_available": False,
+                "interval_work_summary": build_interval_work_summary(
+                    None,
+                    lt2_hr=None,
+                    historical_thresholds_available=False,
+                ),
             }
 
         classifier = SessionClassifierService(self.db, self.storage)
@@ -173,8 +179,10 @@ class SessionTypeReviewService:
         )
         resolution = interval.get("source_resolution") or {}
         intensity = interval.get("interval_intensity") or {}
-        used_source = resolution.get("interval_structure_source") or lap_source
+        used_source = resolution.get("interval_structure_source") or interval.get("interval_structure_source") or lap_source
         session_type = result.get("session_type") or "unknown"
+        selected = dict(interval)
+        selected["interval_structure_source"] = used_source
         return {
             "automatic_session_type": session_type,
             "automatic_confidence": result.get("confidence"),
@@ -185,6 +193,11 @@ class SessionTypeReviewService:
             "detected_work_repeats": interval.get("work_repeats"),
             "classifier_version": SESSION_CLASSIFIER_VERSION,
             "historical_thresholds_available": True,
+            "interval_work_summary": build_interval_work_summary(
+                selected,
+                lt2_hr=lt2_hr,
+                historical_thresholds_available=True,
+            ),
         }
 
     def _payload(
