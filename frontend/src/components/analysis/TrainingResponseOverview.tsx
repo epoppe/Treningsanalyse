@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import {
   useEasyVolumeSpeedResponse,
@@ -15,10 +16,11 @@ import {
   correlationDelta,
   groupFitSummaries,
   groupManualSummaries,
+  blocksFor,
   includedBlockIds,
   loadBlockIds,
   sensitivityNotes,
-  type BlockValidity,
+  validityFor,
 } from "@/components/analysis/trainingResponseBasis";
 import type {
   EasyVolumeSpeedResponsePayload,
@@ -559,26 +561,6 @@ function rowsFromQueries(
   });
 }
 
-function validityFor(id: TrainingResponseId): BlockValidity {
-  if (id === "threshold") return "threshold_valid";
-  if (id === "vo2") return "vo2_valid";
-  if (id === "easy" || id === "long") return "easy_volume_valid";
-  return "valid";
-}
-
-function blocksFor(
-  id: TrainingResponseId,
-  load?: LoadSpeedResponsePayload,
-  threshold?: ThresholdSpeedResponsePayload,
-  vo2?: Vo2SpeedResponsePayload,
-  easy?: EasyVolumeSpeedResponsePayload,
-): SpeedResponseBlock[] | undefined {
-  if (id === "load") return load?.blocks;
-  if (id === "threshold") return threshold?.blocks;
-  if (id === "vo2") return vo2?.blocks;
-  return easy?.blocks;
-}
-
 function hasBlocks(blocks: SpeedResponseBlock[] | undefined) {
   return Array.isArray(blocks);
 }
@@ -892,6 +874,32 @@ export default function TrainingResponseOverview() {
                       ) : (
                         <p>Samvariasjon med andre treningsvariabler er ikke rapportert for denne variabelen.</p>
                       )}
+                      <TrainingResponseScatter
+                        key={`${row.id}-${targetHr}-${months}`}
+                        variable={row.id}
+                        title={row.title}
+                        targetHr={targetHr}
+                        selected={{
+                          blocks: blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data),
+                          spearmanRho: row.spearmanRho,
+                          status: row.status,
+                          validBlockCount: row.validBlockCount,
+                          qualityReasons: row.qualityReasons.map((reason) => translateReason(reason)),
+                        }}
+                        baseline={comparing ? {
+                          blocks: blocksFor(
+                            row.id,
+                            loadQuery.data,
+                            baselineThreshold.data,
+                            baselineVo2.data,
+                            baselineEasy.data,
+                          ),
+                          spearmanRho: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).spearmanRho,
+                          status: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).status,
+                          validBlockCount: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).validBlockCount,
+                          qualityReasons: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).qualityReasons.map((reason) => translateReason(reason)),
+                        } : undefined}
+                      />
                     </div>
                   ) : null}
                 </>

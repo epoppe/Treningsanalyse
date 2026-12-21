@@ -1,3 +1,4 @@
+import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type {
   EasyVolumeSpeedResponsePayload,
@@ -8,6 +9,12 @@ import type {
   Vo2SpeedResponsePayload,
 } from "@/types/analysis";
 import TrainingResponseOverview, { formatRho, normalizeTrainingResponses } from "./TrainingResponseOverview";
+
+jest.mock("recharts", () => ({
+  ...jest.requireActual("recharts"),
+  ResponsiveContainer: ({ children }: { children: React.ReactElement }) =>
+    React.cloneElement(children, { width: 680, height: 280 }),
+}));
 
 const calls: Array<{
   hook: string;
@@ -693,6 +700,58 @@ it("lar være å sammenligne perioder når blokkidentitet mangler", () => {
   expect(screen.getByText("Terskeltrening").closest("li")?.textContent).not.toContain(
     "Periodene som inngår er de samme.",
   );
+});
+
+it("åpner diagram uten nye analyseforespørsler og nullstiller valgt periode ved ny målpuls", () => {
+  queries.threshold.data = thresholdPayload({
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      threshold_valid: true,
+      threshold_session_count: 0,
+      speed_change_pct: 0,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12,
+    }, {
+      start_date: "2026-05-10",
+      end_date: "2026-07-18",
+      load_start: "2026-05-31",
+      load_end: "2026-06-27",
+      threshold_valid: true,
+      threshold_session_count: 2,
+      speed_change_pct: 1.5,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.18,
+    }],
+    valid_block_count: 2,
+  });
+  render(<TrainingResponseOverview />);
+  const signature = (call: (typeof calls)[number]) => `${call.hook}:${call.hr}:${call.months}:${call.enabled}:${call.fit}:${call.manual}`;
+  const before = new Set(calls.map(signature));
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByTestId("scatter-threshold")).toBeInTheDocument();
+  expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Vis analyseperioder som tabell" }));
+  fireEvent.click(screen.getByRole("button", { name: "1. mars – 9. mai 2026" }));
+  expect(screen.getByText("Valgt analyseperiode")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "140 bpm" }));
+  expect(screen.queryByText("Valgt analyseperiode")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Vis analyseperioder som tabell" }));
+  fireEvent.click(screen.getByRole("button", { name: "1. mars – 9. mai 2026" }));
+  fireEvent.click(screen.getByRole("button", { name: "24 mnd" }));
+  expect(screen.queryByText("Valgt analyseperiode")).not.toBeInTheDocument();
+});
+
+it("bevarer sammenligningsvisningen når diagrammet åpnes", () => {
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Endring i ρ:");
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByRole("button", { name: "Valgt analyse" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Standard");
 });
 
 it("formaterer korrelasjon med norsk desimaltegn", () => {

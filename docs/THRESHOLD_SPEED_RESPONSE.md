@@ -1,6 +1,6 @@
 # Terskeløkter og fart ved samme puls
 
-`GET /api/analysis/personal/threshold-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom antall terskeløkter og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md` og bruker de samme analyseblokkene, den samme målpulsen og den samme prestasjonsendringen. Den skriver ingenting og kaller ikke Garmin.
+`GET /api/analysis/personal/threshold-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom antall terskeløkter og senere endring i observert løpsfart ved konstant puls. Den bygger på `docs/LOAD_SPEED_RESPONSE.md` og bruker de samme analyseblokkene, den samme målpulsen og den samme prestasjonsendringen. Den skriver ingenting og kaller ikke Garmin. Detaljvisningen kan vise de gyldige blokkene som punkter med `threshold_session_count` mot `speed_change_pct`.
 
 ## Parametere
 
