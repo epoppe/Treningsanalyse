@@ -1014,6 +1014,8 @@ export interface SpeedResponseBlock {
   easy_session_minutes_per_week?: number | null;
   long_aerobic_minutes?: number | null;
   near_lt2_minutes_per_week?: number | null;
+  high_intensity_work_minutes_per_week?: number | null;
+  high_intensity_work_valid?: boolean;
   hr_coverage_pct?: number | null;
   threshold_time_valid?: boolean;
   threshold_time_exclusion_reasons?: string[];
@@ -1301,10 +1303,75 @@ export interface Vo2DoseResponsePayload {
   limitations: string;
 }
 
+export type Vo2WorkDurationDoseGroupId =
+  | "ZERO"
+  | "OVER_0_TO_UNDER_10"
+  | "FROM_10_TO_UNDER_20"
+  | "FROM_20_TO_UNDER_30"
+  | "FROM_30";
+
+export interface Vo2WorkDurationDoseGroup {
+  group_id: Vo2WorkDurationDoseGroupId;
+  block_count: number;
+  median_work_minutes_per_week: number | null;
+  median_vo2_session_count: number | null;
+  median_threshold_session_count: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  q1_speed_change_pct: number | null;
+  q3_speed_change_pct: number | null;
+  improved_block_count: number;
+  improvement_rate_pct: number | null;
+  data_quality: ThresholdDoseDataQuality;
+  block_ids: string[];
+}
+
+export interface Vo2WorkDurationDoseResponse {
+  status: "INSUFFICIENT_DATA" | "DESCRIPTIVE_ONLY";
+  groups: Vo2WorkDurationDoseGroup[];
+  group_count_with_data: number;
+  limitations: string;
+}
+
+export interface Vo2WorkDurationCoverage {
+  vo2_session_count: number;
+  vo2_sessions_with_complete_work_duration: number;
+  vo2_sessions_with_partial_work_duration: number;
+  vo2_sessions_without_work_duration: number;
+  vo2_sessions_without_intensity_evidence: number;
+  work_duration_session_coverage_pct: number | null;
+  blocks_excluded_for_missing_work_duration: number;
+}
+
+export interface Vo2MatchedBlockComparison {
+  common_block_count: number;
+  common_block_ids: string[];
+  frequency_speed_correlation: SpeedResponseCorrelation;
+  work_time_speed_correlation: SpeedResponseCorrelation;
+  frequency_work_time_correlation: SpeedResponseCorrelation;
+  note?: string;
+}
+
+export interface Vo2WorkDurationResponse {
+  status: SpeedResponseStatus;
+  valid_block_count: number;
+  excluded_block_count: number;
+  work_duration_coverage: Vo2WorkDurationCoverage;
+  correlation: SpeedResponseCorrelation;
+  matched_block_comparison: Vo2MatchedBlockComparison;
+  load_confounding: SpeedResponseAssociation;
+  threshold_confounding: SpeedResponseAssociation;
+  dose_response: Vo2WorkDurationDoseResponse;
+  quality_flags: string[];
+  exclusion_counts: Record<string, number>;
+  limitations: string;
+}
+
 export interface Vo2SpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   load_confounding: SpeedResponseAssociation;
   threshold_confounding: SpeedResponseAssociation;
   dose_response?: Vo2DoseResponsePayload | null;
+  work_duration_response?: Vo2WorkDurationResponse | null;
 }
 
 export type ThresholdTimeDoseGroupId =

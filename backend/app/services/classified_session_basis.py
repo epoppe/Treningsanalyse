@@ -18,7 +18,54 @@ from ..database.models.session_type_review import SessionTypeReview
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .activity_time import activity_local_date, local_date_from_utc
+from .interval_work_summary import build_interval_work_summary, empty_interval_work_summary
 from .session_classifier_service import SESSION_TYPES, SessionClassifierService
+
+WORK_SUMMARY_AGGREGATE_KEYS = (
+    "work_duration_seconds",
+    "high_intensity_work_duration_seconds",
+    "work_duration_complete",
+    "work_duration_quality",
+    "interval_structure_source",
+    "partial_work_duration_seconds",
+    "work_duration_flags",
+)
+
+
+def work_summary_aggregates(
+    interval: Optional[dict[str, Any]],
+    *,
+    lt2_hr: Optional[float],
+    historical_thresholds_available: bool,
+    lap_data_available: bool,
+) -> dict[str, Any]:
+    """Aggreger dokumentert arbeidstid fra allerede valgt intervallstruktur.
+
+    Returnerer ikke individuelle arbeidsdrag. Leser ikke FIT og klassifiserer ikke på nytt.
+    """
+    if not historical_thresholds_available or interval is None:
+        summary = empty_interval_work_summary(flags=["MISSING_HISTORICAL_THRESHOLDS"])
+        source = None
+    else:
+        resolution = interval.get("source_resolution") or {}
+        source = resolution.get("interval_structure_source") or interval.get("interval_structure_source")
+        if not source:
+            source = "ACTIVITY_LAPS" if lap_data_available else "NONE"
+        summary_structure = {**interval, "interval_structure_source": source}
+        summary = build_interval_work_summary(
+            summary_structure,
+            lt2_hr=lt2_hr,
+            historical_thresholds_available=True,
+        )
+    return {
+        "work_duration_seconds": summary.get("work_duration_seconds"),
+        "partial_work_duration_seconds": summary.get("partial_work_duration_seconds"),
+        "high_intensity_work_duration_seconds": summary.get("high_intensity_work_duration_seconds"),
+        "work_duration_complete": summary.get("work_duration_complete"),
+        "work_duration_quality": summary.get("work_duration_quality"),
+        "work_duration_flags": list(summary.get("work_duration_flags") or []),
+        "interval_structure_source": source or summary.get("interval_structure_source"),
+    }
 
 REVIEW_BATCH_SIZE = 400
 MANUAL_SESSION_TYPES = frozenset(item for item in SESSION_TYPES if item != "unknown")
@@ -320,6 +367,12 @@ def classify_running_activities(
                 "interval_intensity_flags": None,
                 "lap_data_available": lap_available,
                 "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
+                **work_summary_aggregates(
+                    None,
+                    lt2_hr=None,
+                    historical_thresholds_available=False,
+                    lap_data_available=lap_available,
+                ),
             }
             if use_fit_interval_fallback:
                 classified[activity_id].update(_empty_source_diagnostics())
@@ -362,6 +415,12 @@ def classify_running_activities(
             "interval_intensity_flags": intensity.get("interval_intensity_flags"),
             "lap_data_available": lap_available,
             "duration_minutes": None if activity.duration is None else float(activity.duration) / 60.0,
+            **work_summary_aggregates(
+                interval,
+                lt2_hr=lt2_hr,
+                historical_thresholds_available=True,
+                lap_data_available=lap_available,
+            ),
         }
         if use_fit_interval_fallback:
             classified[activity_id].update(_source_diagnostics(interval))

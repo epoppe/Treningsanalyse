@@ -1248,6 +1248,124 @@ it("viser manglende terskel-dose i eldre API-respons", () => {
   expect(screen.getByText(/Grupperingen av terskelfrekvens finnes ikke/)).toBeInTheDocument();
 });
 
+function workDurationResponse(overrides: Partial<NonNullable<Vo2SpeedResponsePayload["work_duration_response"]>> = {}) {
+  return {
+    status: "VALID" as const,
+    valid_block_count: 8,
+    excluded_block_count: 2,
+    work_duration_coverage: {
+      vo2_session_count: 24,
+      vo2_sessions_with_complete_work_duration: 18,
+      vo2_sessions_with_partial_work_duration: 2,
+      vo2_sessions_without_work_duration: 4,
+      vo2_sessions_without_intensity_evidence: 0,
+      work_duration_session_coverage_pct: 75,
+      blocks_excluded_for_missing_work_duration: 3,
+    },
+    correlation: correlation({ spearman_rho: 0.58, valid_block_count: 8 }),
+    matched_block_comparison: {
+      common_block_count: 10,
+      common_block_ids: ["a", "b"],
+      frequency_speed_correlation: correlation({ spearman_rho: 0.31 }),
+      work_time_speed_correlation: correlation({ spearman_rho: 0.58 }),
+      frequency_work_time_correlation: correlation({ spearman_rho: 0.76 }),
+    },
+    load_confounding: association(),
+    threshold_confounding: association(),
+    dose_response: {
+      status: "DESCRIPTIVE_ONLY" as const,
+      group_count_with_data: 2,
+      limitations: "test",
+      groups: [
+        {
+          group_id: "ZERO" as const,
+          block_count: 1,
+          median_work_minutes_per_week: 0,
+          median_vo2_session_count: 0,
+          median_threshold_session_count: 1,
+          median_weekly_tss: 180,
+          median_speed_change_pct: 0.2,
+          q1_speed_change_pct: null,
+          q3_speed_change_pct: null,
+          improved_block_count: 1,
+          improvement_rate_pct: 100,
+          data_quality: "SINGLE_OBSERVATION" as const,
+          block_ids: ["z"],
+        },
+        {
+          group_id: "FROM_10_TO_UNDER_20" as const,
+          block_count: 2,
+          median_work_minutes_per_week: 12,
+          median_vo2_session_count: 2,
+          median_threshold_session_count: 1,
+          median_weekly_tss: 220,
+          median_speed_change_pct: 1.4,
+          q1_speed_change_pct: 1,
+          q3_speed_change_pct: 1.8,
+          improved_block_count: 2,
+          improvement_rate_pct: 100,
+          data_quality: "VERY_LIMITED" as const,
+          block_ids: ["a", "b"],
+        },
+      ],
+    },
+    quality_flags: ["HIGH_FREQUENCY_WORK_TIME_ASSOCIATION"],
+    exclusion_counts: { MISSING_WORK_DURATION: 3 },
+    limitations: "test",
+    ...overrides,
+  };
+}
+
+it("viser samlet arbeidstid uten nye API-kall", () => {
+  queries.vo2.data = vo2Payload({
+    work_duration_response: workDurationResponse(),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      vo2_valid: true,
+      vo2_session_count: 2,
+      high_intensity_work_valid: true,
+      high_intensity_work_minutes_per_week: 8,
+      speed_change_pct: 1.2,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.14,
+    }],
+  });
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for VO2-intervaller" }));
+  expect(screen.getByLabelText("Antall økter")).toBeChecked();
+  expect(screen.getByText(/Vannrett akse: VO2-økter på 28 dager/)).toBeInTheDocument();
+  expect(screen.getByText("Arbeidstid kunne beregnes for 18 av 24 identifiserte VO2-økter.")).toBeInTheDocument();
+  expect(screen.getByText(/ufullstendig arbeidstid er utelatt/)).toBeInTheDocument();
+  const signature = (call: (typeof calls)[number]) => `${call.hook}:${call.hr}:${call.months}:${call.enabled}:${call.fit}:${call.manual}`;
+  const before = new Set(calls.map(signature));
+  fireEvent.click(screen.getByLabelText("Samlet arbeidstid"));
+  expect(screen.getByText(/Vannrett akse: Høyintensiv arbeidstid, minutter per uke/)).toBeInTheDocument();
+  expect(screen.getByText(/Loddrett akse: Endring i løpsfart ved 150 bpm/)).toBeInTheDocument();
+  expect(screen.getByText("Spearman-korrelasjon: +0,58")).toBeInTheDocument();
+  expect(screen.getByText("Høyintensiv arbeidstid per uke")).toBeInTheDocument();
+  expect(screen.getByText("0 minutter")).toBeInTheDocument();
+  expect(screen.queryByTestId("vo2-dose-response")).not.toBeInTheDocument();
+  expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
+  expect(queries.vo2.refetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Antall økter eller samlet arbeidstid?" }));
+  expect(screen.getByText("Samme 10 analyseperioder:")).toBeInTheDocument();
+  expect(screen.getByText("Antall VO2-økter: ρ = +0,31")).toBeInTheDocument();
+  expect(screen.getByText("Samlet høyintensiv arbeidstid: ρ = +0,58")).toBeInTheDocument();
+  expect(screen.getByText("Antall økter og arbeidstid: ρ = +0,76")).toBeInTheDocument();
+  expect(screen.getByText("Begge sammenhengene er beregnet på de samme analyseperiodene.")).toBeInTheDocument();
+  expect(screen.getByText(/varierer i stor grad sammen/)).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Antall økter"));
+  expect(screen.getByTestId("vo2-dose-response")).toBeInTheDocument();
+});
+
+it("beholder frekvensvisning når arbeidstid mangler i eldre svar", () => {
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for VO2-intervaller" }));
+  expect(screen.queryByLabelText("Samlet arbeidstid")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("vo2-work-duration")).not.toBeInTheDocument();
+});
+
 it("formaterer korrelasjon med norsk desimaltegn", () => {
   expect(formatRho(0.68)).toBe("+0,68");
   expect(formatRho(-0.34)).toBe("−0,34");

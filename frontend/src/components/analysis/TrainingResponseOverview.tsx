@@ -5,6 +5,7 @@ import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
 import ThresholdDoseResponse from "@/components/analysis/ThresholdDoseResponse";
 import ThresholdTimeDoseResponse from "@/components/analysis/ThresholdTimeDoseResponse";
 import Vo2DoseResponse from "@/components/analysis/Vo2DoseResponse";
+import Vo2WorkDurationResponse from "@/components/analysis/Vo2WorkDurationResponse";
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import {
@@ -73,6 +74,14 @@ const REASON_LABELS: Record<string, string> = {
   INSUFFICIENT_LOAD_LEVELS: "For liten variasjon i treningsmengde",
   INSUFFICIENT_THRESHOLD_LEVELS: "For liten variasjon i antall terskeløkter",
   INSUFFICIENT_VO2_LEVELS: "For liten variasjon i antall VO2-økter",
+  INSUFFICIENT_EXPOSURE_LEVELS: "For liten variasjon i høyintensiv arbeidstid",
+  MISSING_WORK_DURATION: "Manglende dokumentert arbeidstid",
+  PARTIAL_WORK_DURATION: "Ufullstendig arbeidstid",
+  MISSING_INTENSITY_EVIDENCE: "Manglende dokumentasjon av intensitet",
+  UNCERTAIN_ZERO_WITH_UNKNOWN_ACTIVITIES: "Ingen identifiserte VO2-økter, og deler av treningen mangler klassifisering",
+  UNRESOLVED_HIGH_INTENSITY_MEASUREMENT: "Uavklart måling som kan innebære høyintensiv arbeidstid",
+  VO2_BLOCK_EXCLUDED: "Blokken er ikke godkjent i VO2-frekvensanalysen",
+  HIGH_FREQUENCY_WORK_TIME_ASSOCIATION: "Sterk samvariasjon mellom antall VO2-økter og samlet arbeidstid",
   INSUFFICIENT_EASY_VOLUME_LEVELS: "For liten variasjon i rolig løpsvolum",
   INSUFFICIENT_LONG_AEROBIC_LEVELS: "For liten variasjon i langturer",
   INSUFFICIENT_THRESHOLD_TIME_LEVELS: "For liten variasjon i tid nær terskelpuls",
@@ -689,6 +698,7 @@ export default function TrainingResponseOverview() {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [thresholdCompareBasis, setThresholdCompareBasis] = useState<"selected" | "baseline">("selected");
   const [vo2CompareBasis, setVo2CompareBasis] = useState<"selected" | "baseline">("selected");
+  const [vo2Measure, setVo2Measure] = useState<"sessions" | "work">("sessions");
   const [thresholdTimeActivated, setThresholdTimeActivated] = useState(false);
 
   const alternative = manualReviews || fitFallback;
@@ -713,6 +723,8 @@ export default function TrainingResponseOverview() {
     : basisLabel(manualReviews, fitFallback);
   const vo2Query = alternative ? selectedVo2 : baselineVo2;
   const vo2DoseQuery = comparing && vo2CompareBasis === "baseline" ? baselineVo2 : vo2Query;
+  const vo2Work = vo2DoseQuery.data?.work_duration_response || null;
+  const vo2WorkView = vo2Measure === "work" && Boolean(vo2Work);
   const vo2DoseBasis = comparing && vo2CompareBasis === "baseline"
     ? basisLabel(false, false)
     : basisLabel(manualReviews, fitFallback);
@@ -978,28 +990,70 @@ export default function TrainingResponseOverview() {
                   </button>
                   {open ? (
                     <div className="mt-2 space-y-1 text-xs text-slate-700">
-                      <p>Hva som måles: {row.description}</p>
-                      <p>Måleenhet: {row.unit}</p>
+                      {row.id === "vo2" && vo2Work ? (
+                        <fieldset className="mb-2">
+                          <legend className="font-medium text-slate-800">Mål</legend>
+                          <label className="mr-3">
+                            <input
+                              type="radio"
+                              name="vo2-measure"
+                              checked={vo2Measure === "sessions"}
+                              onChange={() => setVo2Measure("sessions")}
+                            />{" "}
+                            Antall økter
+                          </label>
+                          <label>
+                            <input
+                              type="radio"
+                              name="vo2-measure"
+                              checked={vo2Measure === "work"}
+                              onChange={() => setVo2Measure("work")}
+                            />{" "}
+                            Samlet arbeidstid
+                          </label>
+                        </fieldset>
+                      ) : null}
+                      <p>Hva som måles: {row.id === "vo2" && vo2WorkView ? "Samlet dokumentert høyintensiv arbeidstid i belastningsperioden." : row.description}</p>
+                      <p>Måleenhet: {row.id === "vo2" && vo2WorkView ? "minutter per uke" : row.unit}</p>
                       <p>Mulige analyseblokker: {row.possibleBlockCount ?? "—"}</p>
-                      <p>Gyldige analyseblokker: {row.validBlockCount ?? "—"}</p>
-                      <p>Ekskluderte analyseblokker: {row.excludedBlockCount ?? "—"}</p>
-                      <p>Spearman-korrelasjon: {valid ? formatRho(row.spearmanRho as number) : "Ikke beregnet"}</p>
+                      <p>Gyldige analyseblokker: {row.id === "vo2" && vo2WorkView ? vo2Work?.valid_block_count ?? "—" : row.validBlockCount ?? "—"}</p>
+                      <p>Ekskluderte analyseblokker: {row.id === "vo2" && vo2WorkView ? vo2Work?.excluded_block_count ?? "—" : row.excludedBlockCount ?? "—"}</p>
+                      <p>
+                        Spearman-korrelasjon:{" "}
+                        {row.id === "vo2" && vo2WorkView
+                          ? vo2Work?.correlation.status === "VALID" && vo2Work.correlation.spearman_rho != null
+                            ? formatRho(vo2Work.correlation.spearman_rho)
+                            : "Ikke beregnet"
+                          : valid
+                            ? formatRho(row.spearmanRho as number)
+                            : "Ikke beregnet"}
+                      </p>
                       <p>
                         Sensitivitetsintervall:{" "}
-                        {row.leaveOneOutMinRho != null && row.leaveOneOutMaxRho != null
-                          ? `Korrelasjonen varierte fra ${formatRho(row.leaveOneOutMinRho)} til ${formatRho(row.leaveOneOutMaxRho)}.`
-                          : "Ikke vurdert"}
+                        {row.id === "vo2" && vo2WorkView
+                          ? vo2Work?.correlation.leave_one_out_min_rho != null && vo2Work.correlation.leave_one_out_max_rho != null
+                            ? `Korrelasjonen varierte fra ${formatRho(vo2Work.correlation.leave_one_out_min_rho)} til ${formatRho(vo2Work.correlation.leave_one_out_max_rho)}.`
+                            : "Ikke vurdert"
+                          : row.leaveOneOutMinRho != null && row.leaveOneOutMaxRho != null
+                            ? `Korrelasjonen varierte fra ${formatRho(row.leaveOneOutMinRho)} til ${formatRho(row.leaveOneOutMaxRho)}.`
+                            : "Ikke vurdert"}
                       </p>
                       <p title="Vi har undersøkt om sammenhengen beholder samme retning når én analyseperiode om gangen fjernes.">
-                        Stabilitet: {stabilityLabel(row.directionStable)}
+                        Stabilitet: {stabilityLabel(row.id === "vo2" && vo2WorkView ? vo2Work?.correlation.direction_stable ?? null : row.directionStable)}
                       </p>
                       <p className="text-slate-500">
                         Vi har undersøkt om sammenhengen beholder samme retning når én analyseperiode om gangen fjernes.
                         Intervallet er ikke et statistisk konfidensintervall.
                       </p>
-                      {row.qualityReasons.length > 0 ? (
+                      {(row.id === "vo2" && vo2WorkView
+                        ? [...(vo2Work?.correlation.quality_reasons || []), ...(vo2Work?.quality_flags || [])]
+                        : row.qualityReasons
+                      ).length > 0 ? (
                         <ul className="list-disc pl-4">
-                          {row.qualityReasons.map((reason) => (
+                          {(row.id === "vo2" && vo2WorkView
+                            ? [...(vo2Work?.correlation.quality_reasons || []), ...(vo2Work?.quality_flags || [])]
+                            : row.qualityReasons
+                          ).map((reason) => (
                             <li key={reason}>{translateReason(reason)}</li>
                           ))}
                         </ul>
@@ -1016,10 +1070,21 @@ export default function TrainingResponseOverview() {
                         <p>Samvariasjon med andre treningsvariabler er ikke rapportert for denne variabelen.</p>
                       )}
                       <TrainingResponseScatter
-                        key={`${row.id}-${targetHr}-${months}`}
+                        key={`${row.id}-${targetHr}-${months}-${row.id === "vo2" ? vo2Measure : "default"}`}
                         variable={row.id}
                         title={row.title}
                         targetHr={targetHr}
+                        exposure={
+                          row.id === "vo2" && vo2WorkView
+                            ? {
+                                key: "high_intensity_work_minutes_per_week",
+                                axisTitle: "Høyintensiv arbeidstid, minutter per uke",
+                                valueLabel: "Høyintensiv arbeidstid",
+                                integer: false,
+                              }
+                            : undefined
+                        }
+                        validity={row.id === "vo2" && vo2WorkView ? "high_intensity_work_valid" : undefined}
                         comparisonBasis={
                           row.id === "threshold"
                             ? thresholdCompareBasis
@@ -1036,10 +1101,18 @@ export default function TrainingResponseOverview() {
                         }
                         selected={{
                           blocks: blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data, thresholdTimeQuery.data),
-                          spearmanRho: row.spearmanRho,
-                          status: row.status,
-                          validBlockCount: row.validBlockCount,
-                          qualityReasons: row.qualityReasons.map((reason) => translateReason(reason)),
+                          spearmanRho: row.id === "vo2" && vo2WorkView
+                            ? vo2Query.data?.work_duration_response?.correlation.spearman_rho ?? null
+                            : row.spearmanRho,
+                          status: row.id === "vo2" && vo2WorkView
+                            ? vo2Query.data?.work_duration_response?.correlation.status ?? null
+                            : row.status,
+                          validBlockCount: row.id === "vo2" && vo2WorkView
+                            ? vo2Query.data?.work_duration_response?.valid_block_count ?? null
+                            : row.validBlockCount,
+                          qualityReasons: row.id === "vo2" && vo2WorkView
+                            ? (vo2Query.data?.work_duration_response?.correlation.quality_reasons || []).map((reason) => translateReason(reason))
+                            : row.qualityReasons.map((reason) => translateReason(reason)),
                         }}
                         baseline={comparing ? {
                           blocks: blocksFor(
@@ -1050,10 +1123,18 @@ export default function TrainingResponseOverview() {
                             baselineEasy.data,
                             thresholdTimeQuery.data,
                           ),
-                          spearmanRho: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).spearmanRho,
-                          status: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).status,
-                          validBlockCount: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).validBlockCount,
-                          qualityReasons: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).qualityReasons.map((reason) => translateReason(reason)),
+                          spearmanRho: row.id === "vo2" && vo2WorkView
+                            ? baselineVo2.data?.work_duration_response?.correlation.spearman_rho ?? null
+                            : (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).spearmanRho,
+                          status: row.id === "vo2" && vo2WorkView
+                            ? baselineVo2.data?.work_duration_response?.correlation.status ?? null
+                            : (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).status,
+                          validBlockCount: row.id === "vo2" && vo2WorkView
+                            ? baselineVo2.data?.work_duration_response?.valid_block_count ?? null
+                            : (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).validBlockCount,
+                          qualityReasons: row.id === "vo2" && vo2WorkView
+                            ? (baselineVo2.data?.work_duration_response?.correlation.quality_reasons || []).map((reason) => translateReason(reason))
+                            : (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).qualityReasons.map((reason) => translateReason(reason)),
                         } : undefined}
                       />
                       {row.id === "load" ? (
@@ -1074,7 +1155,7 @@ export default function TrainingResponseOverview() {
                       {row.id === "thresholdTime" ? (
                         <ThresholdTimeDoseResponse payload={thresholdTimeQuery.data} />
                       ) : null}
-                      {row.id === "vo2" ? (
+                      {row.id === "vo2" && !vo2WorkView ? (
                         <Vo2DoseResponse
                           key={`vo2-dose-${targetHr}-${months}-${vo2CompareBasis}`}
                           doseResponse={vo2DoseQuery.data?.dose_response}
@@ -1082,6 +1163,9 @@ export default function TrainingResponseOverview() {
                           thresholdConfounding={vo2DoseQuery.data?.threshold_confounding}
                           analysisBasis={vo2DoseBasis}
                         />
+                      ) : null}
+                      {row.id === "vo2" ? (
+                        <Vo2WorkDurationResponse payload={vo2Work} showDoseResponse={vo2WorkView} />
                       ) : null}
                     </div>
                   ) : null}
