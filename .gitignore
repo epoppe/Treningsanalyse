@@ -155,6 +155,7 @@ test_*.py
 !backend/tests/test_threshold_dose_response.py
 !backend/tests/test_vo2_speed_response.py
 !backend/tests/test_vo2_dose_response.py
+!backend/tests/test_threshold_time.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py
 !backend/tests/test_fit_interval_structure.py
@@ -208,6 +209,7 @@ test_*.py
 !docs/LOAD_SPEED_RESPONSE.md
 !docs/THRESHOLD_SPEED_RESPONSE.md
 !docs/VO2_SPEED_RESPONSE.md
+!docs/THRESHOLD_TIME.md
 !docs/INTERVAL_STRUCTURE.md
 !docs/FIT_INTERVAL_STRUCTURE.md
 !docs/FIT_INTERVAL_FALLBACK.md

@@ -791,6 +791,21 @@ def _classification_error(exc: Exception):
     raise exc
 
 
+@router.get("/activities/{activity_id}/threshold-time")
+def read_activity_threshold_time(
+    activity_id: str,
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    """Skrivebeskyttet registrert tid nær historisk LT2 for én løpeaktivitet."""
+    from ..services.threshold_time_service import ThresholdTimeError, build_activity_threshold_time
+
+    try:
+        return build_activity_threshold_time(db, storage, activity_id)
+    except ThresholdTimeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
 @router.get("/activities/{activity_id}/classification")
 def read_activity_classification(
     activity_id: str,
