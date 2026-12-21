@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database.models import Activity, ActivityType, Base, Sleep, SteadyRunningSegmentRecord, SteadyRunningSegmentState
 from app.services.segment_speed_at_hr_service import load_speed_observations, segment_speed_at_hr
-from app.services.cumulative_sleep_deviation import deviation_group
+from app.services.cumulative_sleep_deviation import deviation_group, index_sleep_nights
 from app.services.sleep_speed_response_service import (
     match_sleep_for_activity,
     sleep_group,
@@ -484,6 +484,45 @@ class SleepSpeedResponseTests(unittest.TestCase):
         self.assertEqual(cumulative["coverage"]["matched_last_night_count"], 2)
         self.assertEqual(cumulative["coverage"]["valid_observation_count"], 1)
         self.assertEqual(cumulative["coverage"]["exclusion_counts"]["MULTIPLE_ACTIVITIES_ON_SAME_WAKE_DATE"], 1)
+
+    def test_distinct_sleep_periods_on_same_wake_date_conflict(self):
+        wake_day = date(2026, 9, 8)
+        self.seed_three_night_history(wake_day, night_hours=(7.0, 7.0, 7.0))
+        evening_wake = datetime(2026, 9, 8, 18, 0)
+        self.add_sleep(wake_day + timedelta(days=1), wake=evening_wake, bedtime=evening_wake - timedelta(hours=7), hours=7.0)
+        self.add_run("split-night", datetime(2026, 9, 8, 20, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        cumulative = self.payload()["cumulative_sleep_response"]
+        self.assertEqual(cumulative["coverage"]["valid_observation_count"], 0)
+        self.assertEqual(cumulative["coverage"]["exclusion_counts"]["CONFLICTING_SLEEP_RECORDS"], 1)
+
+    def test_identical_sleep_rows_count_as_one_night(self):
+        wake = datetime(2026, 9, 9, 6, 0, tzinfo=timezone.utc)
+        bedtime = wake - timedelta(hours=8)
+        nights = index_sleep_nights(
+            [
+                {
+                    "wake_time": wake,
+                    "bedtime": bedtime,
+                    "total_sleep_time": 7.0 * 3600,
+                    "date_only": False,
+                    "invalid_timestamp": False,
+                    "conflicting": False,
+                },
+                {
+                    "wake_time": wake,
+                    "bedtime": bedtime,
+                    "total_sleep_time": 7.0 * 3600,
+                    "date_only": False,
+                    "invalid_timestamp": False,
+                    "conflicting": False,
+                },
+            ]
+        )
+        night = nights[date(2026, 9, 9)]
+        self.assertEqual(night["hours"], 7.0)
+        self.assertIsNone(night["reason"])
+        self.assertEqual(night["duplicate_count"], 2)
 
     def test_older_sleep_outside_last_night_window_does_not_change_single_night(self):
         day = date(2026, 6, 10)

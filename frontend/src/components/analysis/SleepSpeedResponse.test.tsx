@@ -259,3 +259,71 @@ it("viser sammenleggbar trenetersanalyse uten nytt kall", () => {
   expect(screen.getByText("Gruppene har ulik søvn siste natt.")).toBeInTheDocument();
   expect(screen.getByText("Målet inkluderer søvnen siste natt og kan derfor ikke alene vise effekten av de to tidligere nettene.")).toBeInTheDocument();
 });
+
+it("beskriver høyere søvnavvik uten å anta søvn over medianen", () => {
+  const base = payload();
+  queryState.data = payload({
+    cumulative_sleep_response: {
+      status: "VALID",
+      coverage: {
+        eligible_activity_count: 32,
+        matched_last_night_count: 32,
+        complete_three_night_count: 32,
+        valid_baseline_count: 32,
+        valid_observation_count: 32,
+        three_night_coverage_pct: 100,
+        analysis_coverage_pct: 100,
+        excluded_activity_count: 0,
+        exclusion_counts: {},
+        first_observation_date: "2026-03-01",
+        last_observation_date: "2026-06-01",
+        deviation_iqr_hours: 1.4,
+        median_baseline_valid_nights: 28,
+        three_night_coverage_denominator: "eligible_activity_count",
+        analysis_coverage_denominator: "eligible_activity_count",
+        coverage_definition: "Gyldige observasjoner delt på kvalifiserte løpeturer.",
+      },
+      baseline_method: {
+        description: "Median av gyldige søvnnetter før trenettersvinduet.",
+        window_days: 28,
+        start_offset_days: 30,
+        end_offset_days: 3,
+        minimum_valid_nights: 21,
+        excludes_current_three_nights: true,
+        uses_future_nights: false,
+      },
+      correlation: {
+        status: "VALID",
+        spearman_rho: 0.36,
+        quality_reasons: [],
+        minimum_observations: 30,
+        minimum_span_days: 60,
+        minimum_deviation_iqr_hours: 1,
+        overlapping_windows: true,
+      },
+      sleep_groups: base.sleep_groups.map((group) => ({
+        group: group.group,
+        activity_count: 0,
+        median_sleep_deviation_3d_hours: null,
+        median_actual_sleep_3d_hours: null,
+        median_last_night_sleep_hours: null,
+        median_baseline_sleep_hours: null,
+        median_speed_kmh: null,
+        median_pace_seconds_per_km: null,
+        q1_speed_kmh: null,
+        q3_speed_kmh: null,
+        median_actual_hr: null,
+        median_temperature_c: null,
+        quality: "INSUFFICIENT_DATA",
+      })),
+      quality_reasons: [],
+      limitations: "Korrelasjon er ikke årsakseffekt.",
+      parameters: {},
+    },
+  });
+  render(<SleepSpeedResponse targetHrBpm={150} />);
+  fireEvent.click(screen.getByRole("button", { name: "Beregn søvn og løpsprestasjon" }));
+  fireEvent.click(screen.getByText("Søvn de siste tre nettene"));
+  expect(screen.getByText("Når det samlede søvnavviket de siste tre nettene har vært høyere, har du historisk hatt høyere løpsfart ved samme puls. Andre forhold kan også ha påvirket resultatet.")).toBeInTheDocument();
+  expect(screen.queryByText(/har ligget høyere enn din historiske søvnmedian/)).not.toBeInTheDocument();
+});

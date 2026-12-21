@@ -112,21 +112,21 @@ def index_sleep_nights(sleeps: list[dict[str, Any]]) -> dict[date, dict[str, Any
         if any(row.get("conflicting") or row.get("invalid_timestamp") for row in rows):
             resolved[wake_day] = {"hours": None, "reason": "CONFLICTING_SLEEP_RECORDS"}
             continue
-        hours = []
+        periods = []
         invalid_reason = None
         for row in rows:
             value, reason = _night_hours(row.get("total_sleep_time"))
             if reason:
                 invalid_reason = reason
                 continue
-            hours.append(float(value))
-        if not hours:
+            periods.append((row.get("wake_time"), row.get("bedtime"), float(value)))
+        if not periods:
             resolved[wake_day] = {"hours": None, "reason": invalid_reason or "INVALID_SLEEP_DURATION"}
             continue
-        if len(set(hours)) > 1 or (invalid_reason and hours):
+        if len(set(periods)) > 1 or invalid_reason:
             resolved[wake_day] = {"hours": None, "reason": "CONFLICTING_SLEEP_RECORDS"}
             continue
-        resolved[wake_day] = {"hours": hours[0], "reason": None, "duplicate_count": len(hours)}
+        resolved[wake_day] = {"hours": periods[0][2], "reason": None, "duplicate_count": len(periods)}
     return resolved
 
 

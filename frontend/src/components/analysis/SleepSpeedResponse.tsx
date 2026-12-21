@@ -71,10 +71,10 @@ function cumulativeAssociationText(payload: CumulativeSleepResponse) {
     return "Det finnes foreløpig for få løpeturer med komplett søvn de siste tre nettene og tilstrekkelig historikk til å vurdere sammenhengen.";
   }
   if (rho > 0) {
-    return "Når samlet søvn de siste tre nettene har ligget høyere enn din historiske søvnmedian, har du historisk hatt høyere løpsfart ved samme puls. Andre forhold kan også ha påvirket resultatet.";
+    return "Når det samlede søvnavviket de siste tre nettene har vært høyere, har du historisk hatt høyere løpsfart ved samme puls. Andre forhold kan også ha påvirket resultatet.";
   }
   if (rho < 0) {
-    return "Når samlet søvn de siste tre nettene har ligget høyere enn din historiske søvnmedian, har du historisk hatt lavere løpsfart ved samme puls. Andre forhold kan også ha påvirket resultatet.";
+    return "Når det samlede søvnavviket de siste tre nettene har vært høyere, har du historisk hatt lavere løpsfart ved samme puls. Andre forhold kan også ha påvirket resultatet.";
   }
   return "Samlet søvnavvik de siste tre nettene og løpsfart ved samme puls har ikke vist en tydelig historisk sammenheng. Andre forhold kan også ha påvirket resultatet.";
 }
