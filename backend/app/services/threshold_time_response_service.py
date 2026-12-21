@@ -25,6 +25,7 @@ from .classified_session_basis import (
     validated_duration_minutes,
 )
 from .load_dose_response_service import _finite_number
+from .intensity_pattern_service import analyze_intensity_patterns
 from .load_speed_response_service import (
     DEFAULT_MONTHS,
     DEFAULT_TARGET_HR_BPM,
@@ -800,6 +801,7 @@ def threshold_time_response(
         summary = summarize_load_period(block, activities, measurements)
         summary["intensity_distribution"] = summarize_intensity_distribution(summary, activities, measurements)
         blocks.append(summary)
+    intensity_pattern_response = analyze_intensity_patterns(blocks)
     valid_blocks = [block for block in blocks if block["threshold_time_valid"]]
     intensity_blocks = [
         block
@@ -933,6 +935,7 @@ def threshold_time_response(
         "dose_response": dose_response,
         "coverage_diagnostics": coverage_diagnostics,
         "intensity_distribution_response": intensity_response,
+        "intensity_pattern_response": intensity_pattern_response,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,
