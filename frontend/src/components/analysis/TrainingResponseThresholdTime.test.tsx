@@ -210,6 +210,9 @@ it("viser korrelasjon, minuttakse og dose-respons etter aktivering", () => {
   expect(screen.getByText("Samlet pulsdekning: 93,5 %")).toBeInTheDocument();
   expect(screen.getAllByText(/høyere samlet treningsbelastning/).length).toBeGreaterThan(0);
   expect(screen.getByText(/ikke en dokumentert optimal terskeldose/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Intensitetsfordeling og løpsfremgang" })).toBeInTheDocument();
+  expect(screen.getByText("Intensitetsfordelingen er ikke tilgjengelig i denne analyseresponsen.")).toBeInTheDocument();
+  expect(screen.getByText("Grensen mellom lav og moderat intensitet er estimert fra historisk terskelpuls.")).toBeInTheDocument();
 });
 
 it("viser gyldig nullverdi i spredningsgrunnlaget", () => {

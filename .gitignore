@@ -159,6 +159,7 @@ test_*.py
 !backend/tests/test_threshold_time.py
 !backend/tests/test_three_zone_intensity.py
 !backend/tests/test_threshold_time_response.py
+!backend/tests/test_intensity_distribution_response.py
 !backend/tests/test_threshold_time_coverage.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py
