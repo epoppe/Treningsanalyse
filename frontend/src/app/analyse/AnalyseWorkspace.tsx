@@ -35,6 +35,7 @@ import SegmentHrHistory from "@/components/analysis/SegmentHrHistory";
 import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
 import SegmentSpeedAtHr from "@/components/analysis/SegmentSpeedAtHr";
 import SessionClassificationQuality from "@/components/analysis/SessionClassificationQuality";
+import TrainingResponseOverview from "@/components/analysis/TrainingResponseOverview";
 import {
   AnalysisEmpty,
   AnalysisError,
@@ -431,6 +432,7 @@ export default function AnalyseWorkspace() {
           <SegmentHrTrend />
           <SegmentHrHistory />
           <SegmentSpeedAtHr />
+          <TrainingResponseOverview />
           <SessionClassificationQuality />
           <GoalHistory />
           <AdviceHistory />

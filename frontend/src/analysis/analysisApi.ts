@@ -24,6 +24,10 @@ import type {
   SegmentSpeedAdjustmentMode,
   SegmentSpeedAtHrPayload,
   SessionClassificationQualityPayload,
+  LoadSpeedResponsePayload,
+  ThresholdSpeedResponsePayload,
+  Vo2SpeedResponsePayload,
+  EasyVolumeSpeedResponsePayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -142,6 +146,42 @@ export const analysisApi = {
     const mode = adjustmentMode === true ? "temperature" : adjustmentMode === false ? "none" : adjustmentMode;
     if (mode !== "none") params.set("adjustment_mode", mode);
     return getJson<SegmentHrHistoryPayload>(`/api/analysis/personal/segment-hr-history?${params.toString()}`);
+  },
+  loadSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
+    const params = new URLSearchParams({
+      target_hr_bpm: String(targetHrBpm),
+      months: String(months),
+    });
+    if (day) params.set("day", day);
+    return getJson<LoadSpeedResponsePayload>(`/api/analysis/personal/load-speed-response?${params.toString()}`);
+  },
+  thresholdSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
+    const params = new URLSearchParams({
+      target_hr_bpm: String(targetHrBpm),
+      months: String(months),
+    });
+    if (day) params.set("day", day);
+    return getJson<ThresholdSpeedResponsePayload>(
+      `/api/analysis/personal/threshold-speed-response?${params.toString()}`,
+    );
+  },
+  vo2SpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
+    const params = new URLSearchParams({
+      target_hr_bpm: String(targetHrBpm),
+      months: String(months),
+    });
+    if (day) params.set("day", day);
+    return getJson<Vo2SpeedResponsePayload>(`/api/analysis/personal/vo2-speed-response?${params.toString()}`);
+  },
+  easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
+    const params = new URLSearchParams({
+      target_hr_bpm: String(targetHrBpm),
+      months: String(months),
+    });
+    if (day) params.set("day", day);
+    return getJson<EasyVolumeSpeedResponsePayload>(
+      `/api/analysis/personal/easy-volume-speed-response?${params.toString()}`,
+    );
   },
   sessionClassificationQuality: (months = 36, day?: string) => {
     const params = new URLSearchParams({ months: String(months) });

@@ -971,3 +971,69 @@ export interface SessionClassificationQualityPayload {
   method?: string;
   limitations?: string;
 }
+
+export type SpeedResponseStatus = "VALID" | "INSUFFICIENT_DATA" | string;
+
+export interface SpeedResponseCorrelation {
+  status: SpeedResponseStatus;
+  spearman_rho: number | null;
+  quality_reasons: string[];
+  leave_one_out_min_rho: number | null;
+  leave_one_out_max_rho: number | null;
+  direction_stable: boolean | null;
+  minimum_blocks?: number;
+  valid_block_count?: number;
+  excluded_block_count?: number;
+}
+
+export interface SpeedResponseAssociation {
+  status: SpeedResponseStatus;
+  spearman_rho: number | null;
+  quality_reasons: string[];
+  high_load_confounding_risk?: boolean;
+  confounding_risk?: boolean;
+  association_risk?: boolean;
+  flag?: string;
+  heuristic_threshold?: number;
+  note?: string;
+}
+
+export interface LoadSpeedResponsePayload {
+  as_of_date: string;
+  target_hr_bpm: number;
+  months: number;
+  start_date: string;
+  end_date: string;
+  possible_block_count: number;
+  valid_block_count: number;
+  excluded_block_count: number;
+  exclusion_counts?: Record<string, number>;
+  quality: SpeedResponseStatus;
+  quality_reasons: string[];
+  correlation: SpeedResponseCorrelation;
+  method?: string;
+  limitations?: string;
+}
+
+export interface ClassifiedSpeedResponsePayload extends LoadSpeedResponsePayload {
+  status: SpeedResponseStatus;
+}
+
+export interface ThresholdSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
+  load_confounding: SpeedResponseAssociation;
+}
+
+export interface Vo2SpeedResponsePayload extends ClassifiedSpeedResponsePayload {
+  load_confounding: SpeedResponseAssociation;
+  threshold_confounding: SpeedResponseAssociation;
+}
+
+export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
+  long_aerobic_correlation: SpeedResponseCorrelation;
+  associations: {
+    average_weekly_tss: SpeedResponseAssociation;
+    total_running_minutes: SpeedResponseAssociation;
+    threshold_session_count: SpeedResponseAssociation;
+    vo2_session_count: SpeedResponseAssociation;
+  };
+}

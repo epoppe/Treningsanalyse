@@ -226,6 +226,46 @@ export function useSegmentHrHistory(
   });
 }
 
+export function useLoadSpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["analysis", "load-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.loadSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function useThresholdSpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["analysis", "threshold-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.thresholdSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function useVo2SpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["analysis", "vo2-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.vo2SpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function useEasyVolumeSpeedResponse(targetHrBpm: number, months: number, day?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["analysis", "easy-volume-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.easyVolumeSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useSessionClassificationQuality(months: number, day?: string) {
   return useQuery({
     queryKey: ["analysis", "session-classification-quality", months, day ?? null],
