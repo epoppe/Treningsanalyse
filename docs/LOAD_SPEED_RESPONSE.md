@@ -88,6 +88,44 @@ Ekskluderende årsaker er `INSUFFICIENT_BLOCKS`, `INSUFFICIENT_DISTINCT_LOAD_LEV
 
 Detaljvisningen for samlet treningsbelastning viser gruppene under det eksisterende spredningsdiagrammet. Visningen beregner ikke dose-responsen på nytt og markerer ingen gruppe som optimal.
 
+### Utbytte ved økende belastning
+
+`dose_response.marginal_response` beskriver forskjellen mellom de samme tre gruppene. Gruppegrenser, gruppetilhørighet og medianer endres ikke.
+
+Belastningsforskjellen bruker gruppenes faktiske `median_weekly_tss`:
+
+- `lower_to_middle_tss_delta` er middels median minus lavere median.
+- `middle_to_higher_tss_delta` er høyere median minus middels median.
+
+Avstanden antas ikke å være lik, og midtpunktet mellom minste og største TSS brukes ikke.
+
+Fremgangen normaliseres med de eksisterende prosentpoengforskjellene:
+
+- `lower_to_middle_pp_per_100_tss` er `middle_minus_lower_pp / lower_to_middle_tss_delta * 100`.
+- `middle_to_higher_pp_per_100_tss` er `higher_minus_middle_pp / middle_to_higher_tss_delta * 100`.
+- `slope_change_pp_per_100_tss` er det andre stigningstallet minus det første.
+
+Stigningstallene er deskriptive. De er ikke en forventet effekt av å øke treningen med 100 TSS, og de ekstrapoleres ikke utenfor de observerte nivåene.
+
+Beregningen krever gyldig dose-respons, tre grupper, endelige medianer og strengt stigende median-TSS. Tilgrensende medianer må dessuten være minst `MARGINAL_MIN_MEDIAN_SEPARATION_FRACTION = 0,05` av medianbelastningen i `MIDDLE_LOAD` fra hverandre. Ellers er status `INSUFFICIENT_DATA` med `INSUFFICIENT_TSS_SEPARATION`. `None`, NaN, uendelig og null i nevneren gir ikke stigningstall. Dose-respons-tabellen beholdes likevel.
+
+Mønsteret klassifiseres slik, i denne rekkefølgen:
+
+1. Hvis første stigningstall er høyst 0,25: `NO_CLEAR_PATTERN`. Negativ eller nær null første stigning tolkes ikke som avtakende utbytte.
+2. Hvis første er større enn 0,25 og andre er mindre enn −0,25: `POSSIBLE_REVERSAL`.
+3. Hvis første er større enn 0,25 og andre har absoluttverdi høyst 0,25: `POSSIBLE_PLATEAU`.
+4. Hvis begge er større enn 0,25 og andre er høyst halvparten av første: `POSSIBLE_DIMINISHING_RETURNS`.
+5. Hvis begge er større enn 0,25: `CONTINUED_POSITIVE_ASSOCIATION`.
+6. Ellers `NO_CLEAR_PATTERN`.
+
+Nær null betyr absolutt stigningstall høyst `MARGINAL_NEAR_ZERO_PP_PER_100_TSS = 0,25` prosentpoeng per 100 TSS. Tydelig positiv eller negativ betyr absoluttverdi større enn 0,25. Dette er diagnostiske heuristikker, ikke kalibrerte grenser.
+
+Sensitiviteten fjerner én gyldig blokk om gangen og beholder opprinnelig gruppetilhørighet. En gruppe som opprinnelig hadde tre blokker kan midlertidig ha to, styrt av `MARGINAL_LOO_MINIMUM_GROUP_SIZE = 2`. Det senker ikke minimumskravet for selve dose-responsen. En iterasjon er ugyldig når stigningstallene ikke kan beregnes. `same_pattern_pct` bruker antall gyldige iterasjoner som nevner. Stabilitet klassifiseres bare når minst `MARGINAL_MIN_VALID_ITERATION_FRACTION = 0,80` av iterasjonene er gyldige: `STABLE` fra `MARGINAL_STABLE_PATTERN_PCT = 80`, `MODERATE` fra `MARGINAL_MODERATE_PATTERN_PCT = 60`, ellers `UNSTABLE`. For få gyldige iterasjoner gir `INSUFFICIENT_DATA` og `INCOMPLETE_SENSITIVITY_ANALYSIS`. Dette er ikke en sannsynlighet eller et konfidensintervall.
+
+`interpretation_available` er sann bare når mønsteret kan beregnes, `LIMITED_LOAD_VARIATION` ikke er satt, og stabiliteten er `STABLE` eller `MODERATE`. Ved ustabilitet eller begrenset grunnlag vises usikkerheten foran mønstertolkningen.
+
+Analysen er observasjonell. Tre gruppemedianer sier lite om formen på en hel dose-respons-kurve. Enkeltperioder, årstid, tidligere form, treningsinnhold, sykdom, skade, søvn og restitusjon kan påvirke resultatet. Gruppene bygger på brukerens egen historikk. Det trekkes ingen kausal eller fysiologisk konklusjon, og analysen gir ingen treningsanbefaling.
+
 ## Begrensninger
 
 Resultatet kan påvirkes av langsiktig formutvikling, sesongvariasjon, temperatur og terreng, tidligere treningsbelastning, restitusjon, sykdom og skade, endret sammensetning av treningen, begrenset antall observasjoner og trening i referanse- og oppfølgingsperiodene. Disse forholdene korrigeres ikke statistisk i denne analysen.
