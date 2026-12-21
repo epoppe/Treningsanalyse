@@ -143,3 +143,25 @@ Detaljvisningen har en sammenleggbar seksjon «Datadekning og manglende målinge
 Samme detaljvisning viser «Intensitetsfordeling og løpsfremgang» med median andel lav, moderat og høy intensitet, antall gyldige analyseperioder, sammenhengen mellom lav intensitet og senere løpsfremgang og stabiliteten i sammenhengen. Ved utilstrekkelig grunnlag står det at det er for få perioder med tilstrekkelige pulsmålinger. Metodebegrensningen om estimert grense mellom lav og moderat intensitet vises alltid. Eldre svar uten `intensity_distribution_response` vises fortsatt. Analysen starter fortsatt bare når brukeren velger å beregne historisk tid nær terskelpuls.
 
 Under intensitetsfordelingen vises «Hvordan har ulike treningsfordelinger sammenfalt med løpsfremgang?» med en tabell over kategori, antall perioder, median fartsendring og ukentlig løpstid. Ved utilstrekkelig grunnlag vises antall perioder og minimumskravene, uten rangering. Eldre svar uten `intensity_pattern_response` vises fortsatt.
+
+## Sensitivitet for estimert LT1
+
+Samme svar kan inneholde det valgfrie objektet `lt1_sensitivity`. Hovedberegningen bruker fortsatt `thresholds_on_local_day()`, der LT1 er `round(LT2 * 0.85, 0)`. Analysen finner ikke brukerens fysiologiske LT1 og endrer ikke LT2.
+
+For hver aktivitet beregnes tre scenarioer fra den allerede avrundede LT1-verdien på aktivitetens lokale dato:
+
+- `LOWER_LT1`: eksisterende LT1 minus 3 slag
+- `BASELINE`: eksisterende LT1
+- `HIGHER_LT1`: eksisterende LT1 pluss 3 slag
+
+Forskyvningen er en diagnostisk heuristikk, ikke et statistisk konfidensintervall. Manglende terskel, ikke-endelige verdier, LT1 som ikke er positiv og LT1 som er større enn eller lik LT2 avvises. Et forskjøvet LT1 som bryter de samme kravene avvises også. Ugyldige terskler korrigeres ikke.
+
+Scenarioene gjenbruker den preparerte pulstidsserien fra `measure_activity()`. FIT-data leses ikke på nytt, og tidsserien sorteres ikke per scenario. `BASELINE` gjenbruker den eksisterende intensitetsfordelingen. Lav intensitet er puls til og med LT1, moderat intensitet er puls over LT1 og til og med LT2, og høy intensitet er puls over LT2.
+
+Bare analyseblokker med samme brukbare aktivitetsgrunnlag og gyldig intensitetsresultat i alle tre scenarioer sammenlignes. Blokker som ikke kan sammenlignes, telles i `excluded_block_count` og `exclusion_counts`. Innenfor numerisk toleranse skal lav intensitet ikke synke når LT1 øker, moderat intensitet skal ikke øke, høy intensitet og samlet gyldig pulstid skal være uendret, og intensitetsandelene skal summere til 100 prosent.
+
+Over sammenlignbare blokker rapporteres median andel lav intensitet for hvert scenario, medianen av blokkenes spennvidde i prosentpoeng og største spennvidde. En blokk er stabil når alle tre scenarioer gir samme operative klassifisering. Stabilitet på minst 80 prosent er `STABLE`, minst 60 og under 80 prosent er `MODERATELY_SENSITIVE`, og under 60 prosent er `SENSITIVE`. Færre enn 8 sammenlignbare blokker gir `INSUFFICIENT_DATA`. Grensene er diagnostiske heuristikker.
+
+Den eksisterende sammenligningen av polarisert og pyramidalt mønster gjentas for hvert scenario på det samme sammenlignbare grunnlaget, med de samme minimumskravene. Retningsendring krever at minst ett gyldig resultat er positivt og minst ett er negativt. Null er en nøytral verdi. Hvis ett scenario mangler sammenligningsgrunnlag, er retningsrobustheten ukjent. Manglende resultat presenteres ikke som støtte for hovedberegningen. Det beregnes ingen nye korrelasjoner.
+
+Detaljvisningen har den sammenleggbare seksjonen «Hvor følsom er analysen for estimert LT1?» med median andel lav intensitet og antall polariserte og pyramidale perioder. Scenarioene fastslår ikke brukerens faktiske LT1. Eldre svar uten `lt1_sensitivity` vises fortsatt.

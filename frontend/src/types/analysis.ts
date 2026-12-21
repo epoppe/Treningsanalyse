@@ -1532,6 +1532,48 @@ export interface IntensityDistributionResponse {
   method?: string;
 }
 
+export interface Lt1SensitivityScenario {
+  scenario: string;
+  lt1_shift_bpm: number;
+  median_low_intensity_pct: number | null;
+  polarized_block_count: number;
+  pyramidal_block_count: number;
+  valid_block_count: number;
+}
+
+export interface Lt1SensitivityResponse {
+  status: string;
+  scenarios: Lt1SensitivityScenario[];
+  comparable_block_count: number;
+  excluded_block_count: number;
+  exclusion_counts: Record<string, number>;
+  intensity_share_sensitivity: {
+    median_low_intensity_pct_lower: number | null;
+    median_low_intensity_pct_baseline: number | null;
+    median_low_intensity_pct_higher: number | null;
+    median_low_intensity_range_pp: number | null;
+    maximum_low_intensity_range_pp: number | null;
+  };
+  pattern_stability: {
+    unchanged_pattern_count: number;
+    changed_pattern_count: number;
+    pattern_stability_pct: number | null;
+    pattern_transition_counts: Record<string, number>;
+    status: string;
+  };
+  comparison_sensitivity: {
+    comparison_available_all_scenarios: boolean;
+    baseline_difference_pp: number | null;
+    lower_lt1_difference_pp: number | null;
+    higher_lt1_difference_pp: number | null;
+    direction_consistent: boolean | null;
+    direction_reversal: boolean | null;
+  };
+  quality_reasons: string[];
+  limitations: string;
+  parameters: Record<string, number | boolean>;
+}
+
 export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayload, "dose_response"> {
   status: SpeedResponseStatus;
   running_activity_count: number;
@@ -1547,6 +1589,7 @@ export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayl
   coverage_diagnostics?: ThresholdTimeCoverageDiagnostics;
   intensity_distribution_response?: IntensityDistributionResponse;
   intensity_pattern_response?: IntensityPatternResponse;
+  lt1_sensitivity?: Lt1SensitivityResponse;
   calculation_seconds?: number;
 }
 

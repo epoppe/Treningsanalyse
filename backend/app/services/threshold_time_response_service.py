@@ -26,6 +26,13 @@ from .classified_session_basis import (
 )
 from .load_dose_response_service import _finite_number
 from .intensity_pattern_service import analyze_intensity_patterns
+from .lt1_sensitivity_service import (
+    LT1_SHIFT_BPM,
+    SCENARIO_HIGHER,
+    SCENARIO_LOWER,
+    analyze_lt1_sensitivity,
+    scenario_zone_measurement,
+)
 from .load_speed_response_service import (
     DEFAULT_MONTHS,
     DEFAULT_TARGET_HR_BPM,
@@ -283,7 +290,45 @@ def measure_activity(
             ),
             timeline=timeline,
         )
+        try:
+            lt1_scenarios = {
+                SCENARIO_LOWER: scenario_zone_measurement(
+                    series,
+                    lt1,
+                    lt2,
+                    activity.duration,
+                    elapsed_duration_seconds=activity.elapsed_duration,
+                    timeline=timeline,
+                    delta_bpm=-LT1_SHIFT_BPM,
+                    duration_seconds=duration_seconds,
+                    usable_qualities=set(USABLE_ACTIVITY_QUALITIES),
+                    ok_status=THREE_ZONE_OK,
+                    lt2_source=source,
+                    lt2_observed_date=observed_date,
+                    lt2_age_days=age_days,
+                    lt2_is_fallback=bool(observation.is_fallback) if observation is not None else False,
+                ),
+                SCENARIO_HIGHER: scenario_zone_measurement(
+                    series,
+                    lt1,
+                    lt2,
+                    activity.duration,
+                    elapsed_duration_seconds=activity.elapsed_duration,
+                    timeline=timeline,
+                    delta_bpm=LT1_SHIFT_BPM,
+                    duration_seconds=duration_seconds,
+                    usable_qualities=set(USABLE_ACTIVITY_QUALITIES),
+                    ok_status=THREE_ZONE_OK,
+                    lt2_source=source,
+                    lt2_observed_date=observed_date,
+                    lt2_age_days=age_days,
+                    lt2_is_fallback=bool(observation.is_fallback) if observation is not None else False,
+                ),
+            }
+        except Exception:
+            lt1_scenarios = {}
     except Exception:
+        lt1_scenarios = {}
         zones = {
             "status": "INSUFFICIENT_DATA",
             "quality": QUALITY_MISSING,
@@ -390,6 +435,7 @@ def measure_activity(
         "intensity_hr_coverage_pct": zones.get("hr_coverage_pct"),
         "intensity_quality_flags": list(zones.get("quality_flags") or []),
         "lt1_hr_bpm": lt1,
+        "lt1_scenarios": lt1_scenarios,
     }
 
 
@@ -802,6 +848,13 @@ def threshold_time_response(
         summary["intensity_distribution"] = summarize_intensity_distribution(summary, activities, measurements)
         blocks.append(summary)
     intensity_pattern_response = analyze_intensity_patterns(blocks)
+    lt1_sensitivity = analyze_lt1_sensitivity(
+        blocks,
+        activities,
+        measurements,
+        summarize_intensity_distribution,
+        lambda block, rows: [str(activity.activity_id) for activity in _block_activities(block, rows)],
+    )
     valid_blocks = [block for block in blocks if block["threshold_time_valid"]]
     intensity_blocks = [
         block
@@ -936,6 +989,7 @@ def threshold_time_response(
         "coverage_diagnostics": coverage_diagnostics,
         "intensity_distribution_response": intensity_response,
         "intensity_pattern_response": intensity_pattern_response,
+        "lt1_sensitivity": lt1_sensitivity,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

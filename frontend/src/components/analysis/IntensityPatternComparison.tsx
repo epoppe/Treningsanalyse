@@ -1,7 +1,8 @@
 "use client";
 
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
-import type { IntensityPatternGroup, IntensityPatternResponse } from "@/types/analysis";
+import Lt1Sensitivity from "@/components/analysis/Lt1Sensitivity";
+import type { IntensityPatternGroup, IntensityPatternResponse, Lt1SensitivityResponse } from "@/types/analysis";
 
 export const PATTERN_HEADING = "Hvordan har ulike treningsfordelinger sammenfalt med løpsfremgang?";
 export const INSUFFICIENT_PATTERN_TEXT =
@@ -57,8 +58,10 @@ function visibleGroups(groups: IntensityPatternGroup[]) {
 
 export default function IntensityPatternComparison({
   response,
+  sensitivity,
 }: {
   response?: IntensityPatternResponse | null;
+  sensitivity?: Lt1SensitivityResponse | null;
 }) {
   return (
     <section className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-3" data-testid="intensity-pattern-comparison">
@@ -106,6 +109,7 @@ export default function IntensityPatternComparison({
           <p className="mt-2 text-xs text-slate-500">{caveatText(response)}</p>
         </>
       )}
+      <Lt1Sensitivity response={sensitivity} />
     </section>
   );
 }
