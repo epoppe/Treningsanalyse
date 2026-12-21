@@ -107,6 +107,8 @@ Ved `THRESHOLD_LIKE` opprettes ikke `vo2_intervals` fra intervallstrukturen. Hvi
 
 Diagnostikken har `interval_intensity_class`, `interval_intensity_quality`, `median_work_hr_bpm`, `median_work_hr_relative_to_lt2_pct`, `work_hr_coverage_pct`, `work_bouts_above_lt2_pct` og `interval_intensity_flags`. Klassifisert VO2-trening er ikke målt oksygenopptak.
 
+Samlet arbeidstid, delvis varighet og listen over arbeidsdrag vises på aktivitetsdetaljen fra det samme intervallresultatet. Se `docs/INTERVAL_WORK_SUMMARY.md`. Arbeidstid er ikke det samme som registrert tid over LT2, og ingen av delene er målt tid ved VO2max.
+
 ## Konsekvens
 
 Endringen gjelder intervallstrukturen og, når den endrer hvilken kandidat som vinner, endelig `session_type`.

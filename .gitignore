@@ -162,6 +162,7 @@ test_*.py
 !backend/tests/test_interval_intensity.py
 !backend/tests/test_fit_interval_structure.py
 !backend/tests/test_interval_structure_resolver.py
+!backend/tests/test_interval_work_summary.py
 !backend/tests/test_easy_volume_speed_response.py
 !backend/tests/test_temperature_quality.py
 !backend/tests/test_temperature_hr_model.py
@@ -214,6 +215,7 @@ test_*.py
 !docs/THRESHOLD_TIME.md
 !docs/THRESHOLD_TIME_RESPONSE.md
 !docs/INTERVAL_STRUCTURE.md
+!docs/INTERVAL_WORK_SUMMARY.md
 !docs/FIT_INTERVAL_STRUCTURE.md
 !docs/FIT_INTERVAL_FALLBACK.md
 !docs/SESSION_TYPE_REVIEW.md

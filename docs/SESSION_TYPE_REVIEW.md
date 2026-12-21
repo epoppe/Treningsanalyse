@@ -38,7 +38,7 @@ Alle kall gjelder én aktivitet. Aktivitetslisten klassifiserer ikke økter.
 - `PUT /api/activities/{activity_id}/classification`
 - `DELETE /api/activities/{activity_id}/classification`
 
-`GET` returnerer gjeldende automatisk klassifisering, lagret vurdering og øyeblikksbildet fra vurderingstidspunktet. Automatisk type, score og algoritmeversjon hentes på serveren.
+`GET` returnerer gjeldende automatisk klassifisering, lagret vurdering og øyeblikksbildet fra vurderingstidspunktet. Automatisk type, score og algoritmeversjon hentes på serveren. Samme svar kan inneholde `interval_work_summary` med arbeidstid og arbeidsdrag fra den valgte intervallstrukturen. Se `docs/INTERVAL_WORK_SUMMARY.md`. Manuell økttype endrer ikke dette sammendraget.
 
 `PUT` tar `decision` (`confirm` eller `correct`), valgfri `session_type` ved korrigering, og `expected_automatic_session_type` pluss `expected_classifier_version` fra visningen. Backend lagrer øyeblikksbildet fra den klassifiseringen serveren nettopp beregnet. Hvis visningen og den nye beregningen er ulike, svarer API-et `409` og lagrer ikke.
 
