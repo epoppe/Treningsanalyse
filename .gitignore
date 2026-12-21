@@ -161,6 +161,7 @@ test_*.py
 !backend/tests/test_threshold_time_response.py
 !backend/tests/test_intensity_distribution_response.py
 !backend/tests/test_intensity_pattern_response.py
+!backend/tests/test_lt1_sensitivity.py
 !backend/tests/test_threshold_time_coverage.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py

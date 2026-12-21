@@ -335,6 +335,7 @@ export default function ThresholdTimeDoseResponse({ payload }: ThresholdTimeDose
       <IntensityDistributionResponseView
         response={payload?.intensity_distribution_response}
         patternResponse={payload?.intensity_pattern_response}
+        sensitivity={payload?.lt1_sensitivity}
       />
     </section>
   );
