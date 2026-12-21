@@ -23,7 +23,7 @@ Prosentene bruker gyldig observert pulstid som nevner. Høy intensitet er samme 
 
 Manglende tidsserie gir tomme verdier, ikke null sekunder og ikke en fordeling fra gjennomsnittspuls, økttype, Training Effect, TSS eller aktivitetsnavn. Gyldig null i én sone beholdes som null.
 
-Estimert LT1 flagges med `ESTIMATED_LT1` og gjør ikke gyldige pulsmålinger ubrukelige alene. Historisk terskeltidsanalyse beregner ikke denne fordelingen.
+Estimert LT1 flagges med `ESTIMATED_LT1` og gjør ikke gyldige pulsmålinger ubrukelige alene. Den historiske fordelingen og sammenhengen med senere løpsfremgang er beskrevet i `THRESHOLD_TIME_RESPONSE.md`.
 
 ## Visning
 

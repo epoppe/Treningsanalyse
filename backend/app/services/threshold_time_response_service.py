@@ -42,6 +42,11 @@ from .threshold_time_coverage import (
     fit_status_is_technical,
     ordered_reasons,
 )
+from .three_zone_intensity_service import (
+    STATUS_OK as THREE_ZONE_OK,
+    calculate_three_zone_distribution,
+    threshold_information,
+)
 from .threshold_time_service import (
     QUALITY_GOOD,
     QUALITY_LOW,
@@ -50,11 +55,13 @@ from .threshold_time_service import (
     QUALITY_UNCERTAIN,
     calculate_threshold_time,
     historical_lt2_observation,
+    prepare_hr_timeline,
 )
 
 LOAD_WEEKS = LOAD_DAYS / 7
 FIT_BATCH_SIZE = 40
 MIN_THRESHOLD_TIME_LEVELS = 3
+MIN_INTENSITY_LEVELS = 3
 HIGH_LOAD_CONFOUNDING_ABS_RHO = 0.7
 
 MIN_ACTIVITY_COVERAGE_PCT = 90.0
@@ -89,6 +96,29 @@ LIMITATIONS = (
     "høyere samlet treningsbelastning. Det gjøres ingen statistisk korreksjon for TSS. "
     "Kvalitetsgrensene for dekning er operative heuristikker. "
     "Analysen beregner ikke optimal terskeldose og gir ingen treningsanbefaling."
+)
+
+INTENSITY_METHOD = (
+    "Intensitetsfordelingen bruker samme 28-dagers belastningsperiode som terskeltidsanalysen. "
+    "For hver relevant løpeaktivitet hentes historisk LT1 og LT2 på aktivitetens lokale dato. "
+    "Pulstidsserien forbehandles én gang og fordeles med calculate_three_zone_distribution(). "
+    "Lav intensitet er puls til og med LT1. Moderat intensitet er puls over LT1 og til og med LT2. "
+    "Høy intensitet er puls over LT2. Tid nær LT2 telles ikke på nytt. "
+    "Sekundene i hver sone summeres over de brukbare aktivitetene. "
+    "Prosentene beregnes deretter fra samlet gyldig pulstid. "
+    "Gjennomsnitt av aktivitetsprosenter brukes ikke. Ukjent pulstid inngår ikke i nevneren. "
+    "Sammenhengen undersøker bare andelen lav intensitet mot prosentvis fartsendring "
+    "ved den valgte standardiserte pulsen. Intensitetsandelene summerer til 100 prosent "
+    "og er derfor innbyrdes avhengige. Separate korrelasjoner for moderat og høy intensitet beregnes ikke."
+)
+INTENSITY_LIMITATIONS = (
+    "Analysen er deskriptiv og eksplorativ. Den beskriver historisk samvariasjon, ikke årsak. "
+    "Grensen mellom lav og moderat intensitet er estimert fra historisk terskelpuls. "
+    "Medianene for lav, moderat og høy intensitet er beregnet hver for seg over gyldige blokker "
+    "og summerer ikke nødvendigvis til 100 prosent. "
+    "Treningsmengde og andre treningsforhold kan påvirke sammenhengen. "
+    "Det gjøres ingen statistisk korreksjon. "
+    "Analysen klassifiserer ikke polarisert eller pyramidal trening og gir ingen treningsanbefaling."
 )
 
 
@@ -202,23 +232,66 @@ def measure_activity(
     fit_read_status: Optional[str] = None,
 ) -> dict[str, Any]:
     local_day = activity_local_date(activity)
-    _lt1, lt2 = thresholds_on_local_day(history, local_day)
+    lt1, lt2 = thresholds_on_local_day(history, local_day)
     observation = historical_lt2_observation(history, local_day)
     duration_minutes = validated_duration_minutes(activity.duration)
     duration_seconds = None if duration_minutes is None else duration_minutes * 60.0
     processing_failed = False
+    timeline = None
     try:
+        timeline = prepare_hr_timeline(series)
         measurement = calculate_threshold_time(
             series,
             lt2,
             activity.duration,
             elapsed_duration_seconds=activity.elapsed_duration,
+            timeline=timeline,
         )
     except Exception:
         processing_failed = True
         measurement = {
             "quality": QUALITY_MISSING,
             "near_lt2_time_seconds": None,
+            "valid_hr_seconds": None,
+            "hr_coverage_pct": None,
+            "quality_flags": [],
+        }
+    try:
+        observed_date = None
+        age_days = None
+        source = None
+        if observation is not None and observation.observed_at is not None:
+            observed_day = local_date_from_utc(observation.observed_at)
+            if observed_day <= local_day:
+                observed_date = observed_day.isoformat()
+                age_days = (local_day - observed_day).days
+                source = observation.source
+        zones = calculate_three_zone_distribution(
+            series,
+            lt1,
+            lt2,
+            activity.duration,
+            elapsed_duration_seconds=activity.elapsed_duration,
+            threshold_info=threshold_information(
+                lt1_hr_bpm=lt1,
+                lt2_hr_bpm=lt2,
+                lt2_source=source,
+                lt2_observed_date=observed_date,
+                lt2_age_days=age_days,
+                lt2_is_fallback=bool(observation.is_fallback) if observation is not None else False,
+            ),
+            timeline=timeline,
+        )
+    except Exception:
+        zones = {
+            "status": "INSUFFICIENT_DATA",
+            "quality": QUALITY_MISSING,
+            "low_intensity_seconds": None,
+            "moderate_intensity_seconds": None,
+            "high_intensity_seconds": None,
+            "low_intensity_pct": None,
+            "moderate_intensity_pct": None,
+            "high_intensity_pct": None,
             "valid_hr_seconds": None,
             "hr_coverage_pct": None,
             "quality_flags": [],
@@ -298,6 +371,24 @@ def measure_activity(
         "measurement_quality": quality,
         "measurement_usable": usable,
         "exclusion_reasons": ordered_reasons(reasons),
+        "intensity_status": zones.get("status"),
+        "intensity_quality": zones.get("quality") or QUALITY_MISSING,
+        "intensity_usable": (
+            zones.get("status") == THREE_ZONE_OK
+            and zones.get("quality") in USABLE_ACTIVITY_QUALITIES
+            and zones.get("low_intensity_seconds") is not None
+            and zones.get("moderate_intensity_seconds") is not None
+            and zones.get("high_intensity_seconds") is not None
+            and zones.get("valid_hr_seconds") is not None
+            and duration_seconds is not None
+        ),
+        "low_intensity_seconds": zones.get("low_intensity_seconds"),
+        "moderate_intensity_seconds": zones.get("moderate_intensity_seconds"),
+        "high_intensity_seconds": zones.get("high_intensity_seconds"),
+        "intensity_valid_hr_seconds": zones.get("valid_hr_seconds"),
+        "intensity_hr_coverage_pct": zones.get("hr_coverage_pct"),
+        "intensity_quality_flags": list(zones.get("quality_flags") or []),
+        "lt1_hr_bpm": lt1,
     }
 
 
@@ -435,6 +526,120 @@ def summarize_load_period(
         "threshold_time_quality": quality,
         "threshold_time_quality_reasons": list(dict.fromkeys(reasons)),
         "threshold_time_exclusion_reasons": [] if valid else list(dict.fromkeys(reasons)),
+    }
+
+
+def summarize_intensity_distribution(
+    block: dict[str, Any],
+    activities: list[Activity],
+    measurements: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Summer faktisk pulstid i intensitetssonene. Prosentene kommer fra samlet gyldig pulstid."""
+    rows = _block_activities(block, activities)
+    running_count = len(rows)
+    missing_duration = False
+    total_duration = 0.0
+    measured_duration = 0.0
+    valid_hr = 0.0
+    low_seconds = 0.0
+    moderate_seconds = 0.0
+    high_seconds = 0.0
+    measured_count = 0
+    estimated_lt1 = False
+    fit_count = 0
+    lt2_count = 0
+
+    for activity in rows:
+        measured = measurements[str(activity.activity_id)]
+        if measured.get("has_fit"):
+            fit_count += 1
+        if measured.get("has_historical_lt2"):
+            lt2_count += 1
+        duration = measured.get("duration_seconds")
+        if duration is None:
+            missing_duration = True
+        else:
+            total_duration += float(duration)
+        valid = _finite_number(measured.get("intensity_valid_hr_seconds"))
+        if valid is not None and valid > 0:
+            valid_hr += valid
+        if measured.get("intensity_usable"):
+            measured_count += 1
+            if duration is not None:
+                measured_duration += float(duration)
+            low_seconds += float(measured["low_intensity_seconds"])
+            moderate_seconds += float(measured["moderate_intensity_seconds"])
+            high_seconds += float(measured["high_intensity_seconds"])
+            if "ESTIMATED_LT1" in (measured.get("intensity_quality_flags") or []):
+                estimated_lt1 = True
+
+    activity_coverage = None if running_count == 0 else 100.0 * measured_count / running_count
+    duration_coverage = None if missing_duration or total_duration <= 0 else 100.0 * measured_duration / total_duration
+    hr_coverage = None if missing_duration or total_duration <= 0 else 100.0 * valid_hr / total_duration
+    included_valid = low_seconds + moderate_seconds + high_seconds
+    has_measurement = measured_count > 0 and included_valid > 0
+
+    reasons: list[str] = []
+    if not block.get("valid"):
+        reasons.extend(block.get("exclusion_reasons") or ["LOAD_SPEED_BLOCK_EXCLUDED"])
+    if running_count < 1:
+        reasons.append("NO_RUNNING_ACTIVITIES")
+    if missing_duration:
+        reasons.append("MISSING_ACTIVITY_DURATION")
+    if activity_coverage is None or activity_coverage < MIN_ACTIVITY_COVERAGE_PCT:
+        reasons.append("INSUFFICIENT_ACTIVITY_COVERAGE")
+    if duration_coverage is None or duration_coverage < MIN_DURATION_COVERAGE_PCT:
+        reasons.append("INSUFFICIENT_DURATION_COVERAGE")
+    if hr_coverage is None or hr_coverage < MIN_BLOCK_HR_COVERAGE_PCT:
+        reasons.append("INSUFFICIENT_HR_COVERAGE")
+    if lt2_count < running_count and running_count > 0:
+        reasons.append("MISSING_HISTORICAL_LT2")
+    if fit_count < running_count and running_count > 0:
+        reasons.append("MISSING_FIT_TIMESERIES")
+    if estimated_lt1:
+        reasons.append("ESTIMATED_LT1")
+
+    valid = (
+        bool(block.get("valid"))
+        and running_count >= 1
+        and not missing_duration
+        and activity_coverage is not None
+        and activity_coverage >= MIN_ACTIVITY_COVERAGE_PCT
+        and duration_coverage is not None
+        and duration_coverage >= MIN_DURATION_COVERAGE_PCT
+        and hr_coverage is not None
+        and hr_coverage >= MIN_BLOCK_HR_COVERAGE_PCT
+        and block.get("speed_change_pct") is not None
+        and has_measurement
+    )
+    if valid:
+        quality = QUALITY_GOOD if hr_coverage >= 95.0 else QUALITY_MODERATE
+    elif running_count == 0 or measured_count == 0:
+        quality = QUALITY_MISSING
+    elif missing_duration:
+        quality = QUALITY_UNCERTAIN
+    else:
+        quality = QUALITY_LOW
+
+    exclusion_reasons = [
+        reason for reason in dict.fromkeys(reasons) if reason != "ESTIMATED_LT1"
+    ]
+    return {
+        "low_intensity_seconds": low_seconds if has_measurement else None,
+        "moderate_intensity_seconds": moderate_seconds if has_measurement else None,
+        "high_intensity_seconds": high_seconds if has_measurement else None,
+        "valid_hr_seconds": included_valid if has_measurement else None,
+        "low_intensity_pct": None if not has_measurement else 100.0 * low_seconds / included_valid,
+        "moderate_intensity_pct": None if not has_measurement else 100.0 * moderate_seconds / included_valid,
+        "high_intensity_pct": None if not has_measurement else 100.0 * high_seconds / included_valid,
+        "measured_activity_count": measured_count,
+        "activity_coverage_pct": activity_coverage,
+        "duration_coverage_pct": duration_coverage,
+        "hr_coverage_pct": hr_coverage,
+        "quality": quality,
+        "quality_reasons": list(dict.fromkeys(reasons)),
+        "valid": valid,
+        "exclusion_reasons": [] if valid else exclusion_reasons,
     }
 
 
@@ -590,8 +795,67 @@ def threshold_time_response(
             fit_status.get(activity_id),
         )
 
-    blocks = [summarize_load_period(block, activities, measurements) for block in blocks_in]
+    blocks = []
+    for block in blocks_in:
+        summary = summarize_load_period(block, activities, measurements)
+        summary["intensity_distribution"] = summarize_intensity_distribution(summary, activities, measurements)
+        blocks.append(summary)
     valid_blocks = [block for block in blocks if block["threshold_time_valid"]]
+    intensity_blocks = [
+        block
+        for block in blocks
+        if block["intensity_distribution"]["valid"]
+        and block["intensity_distribution"]["low_intensity_pct"] is not None
+        and block.get("speed_change_pct") is not None
+    ]
+    intensity_exclusion_counts: dict[str, int] = {}
+    for block in blocks:
+        for reason in block["intensity_distribution"]["exclusion_reasons"]:
+            intensity_exclusion_counts[reason] = intensity_exclusion_counts.get(reason, 0) + 1
+    intensity_pairs = [
+        {
+            "low_intensity_pct": block["intensity_distribution"]["low_intensity_pct"],
+            "speed_change_pct": block["speed_change_pct"],
+        }
+        for block in intensity_blocks
+    ]
+    intensity_correlation = _correlation(
+        intensity_pairs,
+        exposure_key="low_intensity_pct",
+        min_levels=MIN_INTENSITY_LEVELS,
+        insufficient_levels_reason="INSUFFICIENT_INTENSITY_LEVELS",
+        minimum_levels_key="minimum_intensity_levels",
+    )
+    intensity_correlation["valid_block_count"] = len(intensity_blocks)
+    intensity_correlation["excluded_block_count"] = len(blocks) - len(intensity_blocks)
+    intensity_quality_reasons = list(intensity_correlation["quality_reasons"])
+    if any("ESTIMATED_LT1" in block["intensity_distribution"]["quality_reasons"] for block in intensity_blocks):
+        intensity_quality_reasons.append("ESTIMATED_LT1")
+    intensity_response = {
+        "status": intensity_correlation["status"],
+        "valid_block_count": len(intensity_blocks),
+        "excluded_block_count": len(blocks) - len(intensity_blocks),
+        "exclusion_counts": dict(sorted(intensity_exclusion_counts.items())),
+        "median_low_intensity_pct": (
+            None
+            if not intensity_blocks
+            else float(median([block["intensity_distribution"]["low_intensity_pct"] for block in intensity_blocks]))
+        ),
+        "median_moderate_intensity_pct": (
+            None
+            if not intensity_blocks
+            else float(median([block["intensity_distribution"]["moderate_intensity_pct"] for block in intensity_blocks]))
+        ),
+        "median_high_intensity_pct": (
+            None
+            if not intensity_blocks
+            else float(median([block["intensity_distribution"]["high_intensity_pct"] for block in intensity_blocks]))
+        ),
+        "correlation": intensity_correlation,
+        "quality_reasons": intensity_quality_reasons,
+        "limitations": INTENSITY_LIMITATIONS,
+        "method": INTENSITY_METHOD,
+    }
     exclusion_counts: dict[str, int] = {}
     for block in blocks:
         for reason in block["threshold_time_exclusion_reasons"]:
@@ -668,6 +932,7 @@ def threshold_time_response(
         "load_confounding": confounding,
         "dose_response": dose_response,
         "coverage_diagnostics": coverage_diagnostics,
+        "intensity_distribution_response": intensity_response,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,
@@ -680,6 +945,7 @@ def threshold_time_response(
             "usable_activity_qualities": sorted(USABLE_ACTIVITY_QUALITIES),
             "min_blocks_for_correlation": MIN_BLOCKS_FOR_CORRELATION,
             "min_threshold_time_levels": MIN_THRESHOLD_TIME_LEVELS,
+            "min_intensity_levels": MIN_INTENSITY_LEVELS,
             "high_load_confounding_abs_rho": HIGH_LOAD_CONFOUNDING_ABS_RHO,
             "fit_batch_size": FIT_BATCH_SIZE,
             "load_weeks": LOAD_WEEKS,

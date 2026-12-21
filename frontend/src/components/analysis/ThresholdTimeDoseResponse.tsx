@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import IntensityDistributionResponseView from "@/components/analysis/IntensityDistributionResponse";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
 import type {
   SpeedResponseAssociation,
@@ -331,6 +332,7 @@ export default function ThresholdTimeDoseResponse({ payload }: ThresholdTimeDose
       ) : null}
 
       {payload ? <CoverageDiagnostics diagnostics={payload.coverage_diagnostics} /> : null}
+      <IntensityDistributionResponseView response={payload?.intensity_distribution_response} />
     </section>
   );
 }

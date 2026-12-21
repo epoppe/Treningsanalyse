@@ -1466,6 +1466,38 @@ export interface ThresholdTimeCoverageDiagnostics {
   limitations: string[];
 }
 
+export interface IntensityDistributionBlock {
+  low_intensity_seconds: number | null;
+  moderate_intensity_seconds: number | null;
+  high_intensity_seconds: number | null;
+  valid_hr_seconds: number | null;
+  low_intensity_pct: number | null;
+  moderate_intensity_pct: number | null;
+  high_intensity_pct: number | null;
+  measured_activity_count: number;
+  activity_coverage_pct: number | null;
+  duration_coverage_pct: number | null;
+  hr_coverage_pct: number | null;
+  quality: string;
+  quality_reasons: string[];
+  valid: boolean;
+  exclusion_reasons: string[];
+}
+
+export interface IntensityDistributionResponse {
+  status: SpeedResponseStatus;
+  valid_block_count: number;
+  excluded_block_count: number;
+  exclusion_counts: Record<string, number>;
+  median_low_intensity_pct: number | null;
+  median_moderate_intensity_pct: number | null;
+  median_high_intensity_pct: number | null;
+  correlation: SpeedResponseCorrelation;
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+}
+
 export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayload, "dose_response"> {
   status: SpeedResponseStatus;
   running_activity_count: number;
@@ -1479,6 +1511,7 @@ export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayl
   load_confounding: SpeedResponseAssociation;
   dose_response: ThresholdTimeDoseResponsePayload;
   coverage_diagnostics?: ThresholdTimeCoverageDiagnostics;
+  intensity_distribution_response?: IntensityDistributionResponse;
   calculation_seconds?: number;
 }
 

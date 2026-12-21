@@ -98,8 +98,26 @@ Begrensningstekstene er deterministiske opptellinger. Teknisk lesefeil beskrives
 
 Diagnostikken returneres også når ingen blokker er gyldige, når FIT eller historisk LT2 mangler, og når korrelasjon eller dose-respons ikke kan beregnes.
 
+## Historisk intensitetsfordeling
+
+Hver analyseblokk kan også ha `intensity_distribution` for den samme 28-dagers belastningsperioden. Fordelingen gjenbruker de allerede innleste tidsseriene, den samme historikklisten og `calculate_three_zone_distribution()`. Pulstidsserien forbehandles én gang per aktivitet og brukes både til terskeltid og intensitetsfordeling.
+
+Historisk LT1 og LT2 bestemmes på aktivitetens lokale dato. Lav intensitet er puls til og med LT1. Moderat intensitet er puls over LT1 og til og med LT2. Høy intensitet er puls over LT2. Tid nær LT2 telles ikke på nytt.
+
+Sekundene i hver sone summeres over de brukbare aktivitetene. Prosentene beregnes deretter fra samlet gyldig pulstid. Gjennomsnitt av aktivitetsprosenter brukes ikke. Ukjent pulstid inngår ikke i nevneren. Manglende måling returneres som tom verdi, ikke som null sekunder.
+
+Bare aktiviteter med intensitetskvalitet `GOOD` eller `MODERATE` inngår. Blokken krever minst 90 prosent aktivitetsdekning, minst 95 prosent varighetsdekning og minst 90 prosent pulsdekning for aktivitetene som inngår i fordelingen, og belastningsblokken må allerede ha gyldig måling av løpsfremgang. `ESTIMATED_LT1` er et informasjonsflagg og ekskluderer ikke blokken alene.
+
+Intensitetsanalysen har egen gyldighetsstatus. Manglende intensitetsdata endrer ikke `threshold_time_valid`, `near_lt2_time_seconds` eller `speed_change_pct`.
+
+`intensity_distribution_response` undersøker bare andelen lav intensitet mot `speed_change_pct` ved den valgte standardiserte pulsen, med 150 slag som standard. Spearman-beregningen krever minst 8 gyldige blokker, minst 3 ulike andeler lav intensitet og variasjon i fartsendringen. Leave-one-out følger den eksisterende beregningen. Det beregnes ikke egne korrelasjoner for moderat og høy intensitet, fordi andelene summerer til 100 prosent og er innbyrdes avhengige.
+
+Medianene for lav, moderat og høy intensitet beregnes hver for seg over gyldige blokker og summerer ikke nødvendigvis til 100 prosent. Treningsmengde og andre treningsforhold kan påvirke sammenhengen. Analysen er deskriptiv og gir ingen treningsanbefaling.
+
 ## Visning
 
 Oversikten «Hva henger sammen med din løpsfremgang?» viser variabelen «Tid nær terskelpuls» ved siden av terskelfrekvens. Den historiske FIT-gjennomgangen starter først når brukeren velger «Beregn historisk tid nær terskelpuls». Cache-nøkkelen inneholder målpuls, historikk og referansedato, og endres ikke av manuell klassifisering eller FIT-reservekilde.
 
 Detaljvisningen har en sammenleggbar seksjon «Datadekning og manglende målinger» med FIT-dekning, historisk terskelpuls, brukbare målinger og gyldige analyseperioder. En egen sammenleggbar tabell viser månedlig dekning. Visningen bruker samme analysesvar og gjør ingen ekstra API-kall. Eldre svar uten `coverage_diagnostics` vises fortsatt.
+
+Samme detaljvisning viser «Intensitetsfordeling og løpsfremgang» med median andel lav, moderat og høy intensitet, antall gyldige analyseperioder, sammenhengen mellom lav intensitet og senere løpsfremgang og stabiliteten i sammenhengen. Ved utilstrekkelig grunnlag står det at det er for få perioder med tilstrekkelige pulsmålinger. Metodebegrensningen om estimert grense mellom lav og moderat intensitet vises alltid. Eldre svar uten `intensity_distribution_response` vises fortsatt. Analysen starter fortsatt bare når brukeren velger å beregne historisk tid nær terskelpuls.

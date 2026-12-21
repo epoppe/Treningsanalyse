@@ -244,6 +244,7 @@ def calculate_threshold_time(
     activity_duration_seconds: Any = None,
     *,
     elapsed_duration_seconds: Any = None,
+    timeline: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Beregn registrert tid i pulsintervall nær LT2 fra en normalisert tidsserie."""
     duration = _positive_duration(activity_duration_seconds)
@@ -258,23 +259,23 @@ def calculate_threshold_time(
         flags.append("INVALID_LT2")
         return _empty_result(status=STATUS_INSUFFICIENT, flags=flags, activity_duration_seconds=duration)
 
-    timeline = prepare_hr_timeline(series)
-    flags.extend(timeline["flags"])
-    if not timeline["ok"]:
+    prepared = timeline if timeline is not None else prepare_hr_timeline(series)
+    flags.extend(prepared["flags"])
+    if not prepared["ok"]:
         return _empty_result(
             status=STATUS_INSUFFICIENT,
             flags=flags,
             lt2_hr_bpm=lt2,
             activity_duration_seconds=duration,
-            elapsed_time_seconds=timeline.get("elapsed"),
+            elapsed_time_seconds=prepared.get("elapsed"),
         )
 
-    dt = timeline["dt"]
-    heart_rate = timeline["heart_rate"]
-    gap = timeline["gap"]
-    usable = timeline["usable"]
-    unknown = timeline["unknown"]
-    elapsed = timeline["elapsed"]
+    dt = prepared["dt"]
+    heart_rate = prepared["heart_rate"]
+    gap = prepared["gap"]
+    usable = prepared["usable"]
+    unknown = prepared["unknown"]
+    elapsed = prepared["elapsed"]
 
     lower, upper = near_lt2_bounds(lt2)
     below = usable & (heart_rate < lower)
