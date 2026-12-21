@@ -28,6 +28,7 @@ import type {
   ThresholdSpeedResponsePayload,
   Vo2SpeedResponsePayload,
   EasyVolumeSpeedResponsePayload,
+  ThresholdTimeResponsePayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -199,6 +200,12 @@ export const analysisApi = {
   vo2SpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
     const params = speedResponseParams(targetHrBpm, months, day, basis);
     return getJson<Vo2SpeedResponsePayload>(`/api/analysis/personal/vo2-speed-response?${params.toString()}`);
+  },
+  thresholdTimeResponse: (targetHrBpm = 150, months = 36, day?: string) => {
+    const params = speedResponseParams(targetHrBpm, months, day);
+    return getJson<ThresholdTimeResponsePayload>(
+      `/api/analysis/personal/threshold-time-response?${params.toString()}`,
+    );
   },
   easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
     const params = speedResponseParams(targetHrBpm, months, day, basis);

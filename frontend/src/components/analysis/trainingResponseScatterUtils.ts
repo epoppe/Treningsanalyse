@@ -9,7 +9,7 @@ import {
 import type { SpeedResponseBlock } from "@/types/analysis";
 
 export interface ScatterExposure {
-  key: "average_weekly_tss" | "threshold_session_count" | "vo2_session_count" | "easy_session_minutes_per_week" | "long_aerobic_minutes";
+  key: "average_weekly_tss" | "threshold_session_count" | "vo2_session_count" | "easy_session_minutes_per_week" | "long_aerobic_minutes" | "near_lt2_minutes_per_week";
   axisTitle: string;
   valueLabel: string;
   integer: boolean;
@@ -47,6 +47,7 @@ export const SCATTER_EXPOSURE: Record<TrainingResponseVariableId, ScatterExposur
   vo2: { key: "vo2_session_count", axisTitle: "VO2-økter på 28 dager", valueLabel: "VO2-økter", integer: true },
   easy: { key: "easy_session_minutes_per_week", axisTitle: "Rolig løping, minutter per uke", valueLabel: "Rolig løping", integer: false },
   long: { key: "long_aerobic_minutes", axisTitle: "Langturer, minutter på 28 dager", valueLabel: "Langturer", integer: false },
+  thresholdTime: { key: "near_lt2_minutes_per_week", axisTitle: "Minutter nær LT2 per uke", valueLabel: "Minutter nær LT2", integer: false },
 };
 
 export function finiteNumber(value: unknown): number | null {
@@ -113,6 +114,7 @@ function qualityReasonsFor(block: SpeedResponseBlock, variable: TrainingResponse
   if (variable === "threshold") return block.threshold_exclusion_reasons || block.quality_reasons || [];
   if (variable === "vo2") return block.vo2_exclusion_reasons || block.quality_reasons || [];
   if (variable === "easy" || variable === "long") return block.easy_volume_exclusion_reasons || block.quality_reasons || [];
+  if (variable === "thresholdTime") return block.threshold_time_exclusion_reasons || block.quality_reasons || [];
   return block.exclusion_reasons || block.quality_reasons || [];
 }
 

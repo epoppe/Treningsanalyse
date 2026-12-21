@@ -268,6 +268,21 @@ export function useVo2SpeedResponse(
   });
 }
 
+export function useThresholdTimeResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: ["analysis", "threshold-time-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.thresholdTimeResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useEasyVolumeSpeedResponse(
   targetHrBpm: number,
   months: number,

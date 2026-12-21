@@ -147,14 +147,16 @@ it("bytter mellom standardanalyse og valgt analyse", () => {
   expect(screen.queryByRole("button", { name: "19. juli – 26. september 2026" })).not.toBeInTheDocument();
 });
 
-it("bruker riktig X-verdi for alle fem variabler og speed_change_pct som Y", () => {
-  const blocks = [block()];
+it("bruker riktig X-verdi for alle treningsvariabler og speed_change_pct som Y", () => {
+  const blocks = [block({ near_lt2_minutes_per_week: 22.5, threshold_time_valid: true })];
   expect(buildTrainingResponseScatterPoints(blocks, "load")[0].x).toBe(315);
   expect(buildTrainingResponseScatterPoints(blocks, "threshold")[0].x).toBe(6);
+  expect(buildTrainingResponseScatterPoints(blocks, "thresholdTime")[0].x).toBe(22.5);
   expect(buildTrainingResponseScatterPoints(blocks, "vo2")[0].x).toBe(2);
   expect(buildTrainingResponseScatterPoints(blocks, "easy")[0].x).toBe(140);
   expect(buildTrainingResponseScatterPoints(blocks, "long")[0].x).toBe(180);
   expect(buildTrainingResponseScatterPoints(blocks, "threshold")[0].y).toBe(4.24);
+  expect(buildTrainingResponseScatterPoints(blocks, "thresholdTime")[0].y).toBe(4.24);
 });
 
 it("velger bare blokker som er gyldige for variabelen", () => {
