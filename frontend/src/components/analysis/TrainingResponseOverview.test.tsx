@@ -214,6 +214,10 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     calls.push({ hook: "thresholdTime", hr, months, enabled, fit: false, manual: false });
     return queries.thresholdTime;
   },
+  useSleepSpeedResponse: (hr: number, months: number, _day: string | undefined, enabled = false) => {
+    calls.push({ hook: "sleep", hr, months, enabled, fit: false, manual: false });
+    return { isLoading: false, isError: false, error: null, data: undefined, refetch: jest.fn(), isFetching: false };
+  },
   useEasyVolumeSpeedResponse: (
     hr: number,
     months: number,
@@ -422,7 +426,8 @@ it("åpner og lukker detaljer uten nye kall", () => {
   expect(screen.getByText(/Korrelasjonen varierte fra \+0,31 til \+0,55/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Skjul detaljer for Terskeltrening" }));
   expect(screen.queryByText("Hva som måles: Antall terskeløkter i belastningsperioden.")).not.toBeInTheDocument();
-  expect(calls.every((call) => call.hr === 150 && call.months === 36)).toBe(true);
+  expect(calls.filter((call) => call.hook !== "sleep").every((call) => call.hr === 150 && call.months === 36)).toBe(true);
+  expect(calls.filter((call) => call.hook === "sleep").every((call) => call.months === 12 && call.enabled === false)).toBe(true);
 });
 
 function block(start: string, end: string, flags: Partial<{ valid: boolean; threshold_valid: boolean; vo2_valid: boolean; easy_volume_valid: boolean }>) {

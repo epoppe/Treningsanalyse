@@ -174,6 +174,14 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     calls.push({ hook: "thresholdTime", hr, months, enabled });
     return queries.thresholdTime;
   },
+  useSleepSpeedResponse: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: undefined,
+    refetch: jest.fn(),
+    isFetching: false,
+  }),
 }));
 
 beforeEach(() => {

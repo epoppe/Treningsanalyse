@@ -1593,6 +1593,60 @@ export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayl
   calculation_seconds?: number;
 }
 
+export interface SleepSpeedGroup {
+  group: "SHORT" | "INTERMEDIATE" | "LONG" | string;
+  activity_count: number;
+  median_sleep_hours: number | null;
+  median_speed_kmh: number | null;
+  median_pace_seconds_per_km: number | null;
+  q1_speed_kmh: number | null;
+  q3_speed_kmh: number | null;
+  median_actual_hr: number | null;
+  median_temperature_c: number | null;
+  temperature_coverage_pct: number | null;
+  quality: string;
+  temperature_quality?: string;
+}
+
+export interface SleepSpeedResponsePayload {
+  status: string;
+  target_hr_bpm: number;
+  analysis_period: {
+    as_of_date: string;
+    months: number;
+    start: string;
+    end: string;
+  };
+  coverage: {
+    eligible_activity_count: number;
+    matched_sleep_count: number;
+    valid_observation_count: number;
+    sleep_coverage_pct: number | null;
+    excluded_activity_count: number;
+    exclusion_counts: Record<string, number>;
+    first_observation_date: string | null;
+    last_observation_date: string | null;
+    median_sleep_hours: number | null;
+    sleep_iqr_hours: number | null;
+    coverage_denominator: string;
+    coverage_definition: string;
+  };
+  correlation: {
+    status: string;
+    spearman_rho: number | null;
+    quality_reasons: string[];
+    minimum_observations: number;
+    minimum_span_days: number;
+    minimum_sleep_iqr_hours: number;
+  };
+  sleep_groups: SleepSpeedGroup[];
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+  parameters: Record<string, number | boolean>;
+  calculation_seconds: number;
+}
+
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   long_aerobic_correlation: SpeedResponseCorrelation;
   associations: {
