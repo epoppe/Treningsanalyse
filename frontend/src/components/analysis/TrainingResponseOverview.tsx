@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import HrvSpeedResponse from "@/components/analysis/HrvSpeedResponse";
 import SleepSpeedResponse from "@/components/analysis/SleepSpeedResponse";
 import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
 import ThresholdDoseResponse from "@/components/analysis/ThresholdDoseResponse";
@@ -1266,6 +1267,7 @@ export default function TrainingResponseOverview() {
       ) : null}
 
       <SleepSpeedResponse targetHrBpm={targetHr} />
+      <HrvSpeedResponse targetHrBpm={targetHr} />
     </section>
   );
 }

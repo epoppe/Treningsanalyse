@@ -1647,6 +1647,66 @@ export interface SleepSpeedResponsePayload {
   calculation_seconds: number;
 }
 
+export interface HrvSpeedGroup {
+  group: "BELOW_BASELINE" | "NEAR_BASELINE" | "ABOVE_BASELINE" | string;
+  activity_count: number;
+  median_hrv_ms: number | null;
+  median_baseline_hrv_ms: number | null;
+  median_hrv_deviation_pct: number | null;
+  median_speed_kmh: number | null;
+  median_pace_seconds_per_km: number | null;
+  q1_speed_kmh: number | null;
+  q3_speed_kmh: number | null;
+  median_actual_hr: number | null;
+  median_temperature_c: number | null;
+  median_sleep_hours: number | null;
+  quality: string;
+}
+
+export interface HrvSpeedResponsePayload {
+  status: string;
+  target_hr_bpm: number;
+  analysis_period: {
+    as_of_date: string;
+    months: number;
+    start: string;
+    end: string;
+  };
+  coverage: {
+    eligible_activity_count: number;
+    matched_hrv_count: number;
+    valid_baseline_count: number;
+    valid_observation_count: number;
+    hrv_coverage_pct: number | null;
+    baseline_coverage_pct: number | null;
+    excluded_activity_count: number;
+    exclusion_counts: Record<string, number>;
+    first_observation_date: string | null;
+    last_observation_date: string | null;
+  };
+  baseline_method: {
+    description: string;
+    window_days: number;
+    minimum_valid_nights: number;
+    excludes_current_night: boolean;
+    uses_garmin_baseline: boolean;
+  };
+  correlation: {
+    status: string;
+    spearman_rho: number | null;
+    quality_reasons: string[];
+    minimum_observations: number;
+    minimum_span_days: number;
+    minimum_deviation_iqr_pct: number;
+  };
+  hrv_groups: HrvSpeedGroup[];
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+  parameters: Record<string, number | boolean>;
+  calculation_seconds: number;
+}
+
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   long_aerobic_correlation: SpeedResponseCorrelation;
   associations: {

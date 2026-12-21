@@ -30,6 +30,7 @@ import type {
   EasyVolumeSpeedResponsePayload,
   ThresholdTimeResponsePayload,
   SleepSpeedResponsePayload,
+  HrvSpeedResponsePayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -207,6 +208,10 @@ export const analysisApi = {
     return getJson<ThresholdTimeResponsePayload>(
       `/api/analysis/personal/threshold-time-response?${params.toString()}`,
     );
+  },
+  hrvSpeedResponse: (targetHrBpm = 150, months = 12, day?: string) => {
+    const params = speedResponseParams(targetHrBpm, months, day);
+    return getJson<HrvSpeedResponsePayload>(`/api/analysis/personal/hrv-speed-response?${params.toString()}`);
   },
   sleepSpeedResponse: (targetHrBpm = 150, months = 12, day?: string) => {
     const params = speedResponseParams(targetHrBpm, months, day);
