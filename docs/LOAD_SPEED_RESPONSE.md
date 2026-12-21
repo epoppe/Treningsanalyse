@@ -1,6 +1,6 @@
 # Belastning og fart ved samme puls
 
-Fanen Personlig på `/analyse` viser denne analysen sammen med terskel-, VO2- og rolig-volumanalysene. Visningen endrer ikke beregningene.
+Fanen Personlig på `/analyse` viser denne analysen sammen med terskel-, VO2- og rolig-volumanalysene. Visningen endrer ikke beregningene. Samlet treningsbelastning bruker ikke manuelle øktvurderinger eller FIT-reservekilde.
 
 `GET /api/analysis/personal/load-speed-response` er en skrivebeskyttet, eksplorativ analyse av sammenhengen mellom gjennomsnittlig ukentlig treningsbelastning og senere endring i observert løpsfart ved konstant puls. Den skriver ingenting, leser ikke FIT-filer og kaller ikke Garmin. Den endrer ikke TSS-beregningen, coaching, readiness eller rangeringen av treningsresponser.
 

@@ -14,7 +14,7 @@ Query-parameteren `use_fit_interval_fallback` kan settes på:
 
 Standardverdien er `false`. Da er klassifisering, analyseblokker og beregninger de samme som før, og FIT leses ikke for intervalldeteksjon.
 
-`use_manual_session_reviews` er en egen valgfri parameter på de samme endepunktene. Den endrer ikke FIT-reservekilden. Se `docs/SESSION_TYPE_REVIEW.md`.
+`use_manual_session_reviews` er en egen valgfri parameter på de samme endepunktene. Den endrer ikke FIT-reservekilden. Se `docs/SESSION_TYPE_REVIEW.md`. Treningsresponsoversikten på fanen Personlig kan aktivere reservekilden og vise `interval_source_summary`. Aktivering betyr ikke at FIT faktisk ble brukt.
 
 Sammenligning:
 

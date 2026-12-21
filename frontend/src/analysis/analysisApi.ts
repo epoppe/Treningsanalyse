@@ -35,6 +35,45 @@ export type AnalysisRangeOpts = {
   startDate?: string;
 };
 
+export type ClassificationBasis = {
+  useFitIntervalFallback?: boolean;
+  useManualSessionReviews?: boolean;
+};
+
+export function speedResponseParams(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  basis?: ClassificationBasis,
+) {
+  const params = new URLSearchParams({
+    target_hr_bpm: String(targetHrBpm),
+    months: String(months),
+  });
+  if (day) params.set("day", day);
+  if (basis?.useFitIntervalFallback) params.set("use_fit_interval_fallback", "true");
+  if (basis?.useManualSessionReviews) params.set("use_manual_session_reviews", "true");
+  return params;
+}
+
+export function speedResponseQueryKey(
+  name: string,
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  basis?: ClassificationBasis,
+) {
+  return [
+    "analysis",
+    name,
+    targetHrBpm,
+    months,
+    day ?? null,
+    Boolean(basis?.useFitIntervalFallback),
+    Boolean(basis?.useManualSessionReviews),
+  ] as const;
+}
+
 function withRange(base: string, opts?: AnalysisRangeOpts): string {
   const url = new URL(base, "http://local");
   if (opts?.endDate) url.searchParams.set("end_date", opts.endDate);
@@ -148,37 +187,21 @@ export const analysisApi = {
     return getJson<SegmentHrHistoryPayload>(`/api/analysis/personal/segment-hr-history?${params.toString()}`);
   },
   loadSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
-    const params = new URLSearchParams({
-      target_hr_bpm: String(targetHrBpm),
-      months: String(months),
-    });
-    if (day) params.set("day", day);
+    const params = speedResponseParams(targetHrBpm, months, day);
     return getJson<LoadSpeedResponsePayload>(`/api/analysis/personal/load-speed-response?${params.toString()}`);
   },
-  thresholdSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
-    const params = new URLSearchParams({
-      target_hr_bpm: String(targetHrBpm),
-      months: String(months),
-    });
-    if (day) params.set("day", day);
+  thresholdSpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
+    const params = speedResponseParams(targetHrBpm, months, day, basis);
     return getJson<ThresholdSpeedResponsePayload>(
       `/api/analysis/personal/threshold-speed-response?${params.toString()}`,
     );
   },
-  vo2SpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
-    const params = new URLSearchParams({
-      target_hr_bpm: String(targetHrBpm),
-      months: String(months),
-    });
-    if (day) params.set("day", day);
+  vo2SpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
+    const params = speedResponseParams(targetHrBpm, months, day, basis);
     return getJson<Vo2SpeedResponsePayload>(`/api/analysis/personal/vo2-speed-response?${params.toString()}`);
   },
-  easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string) => {
-    const params = new URLSearchParams({
-      target_hr_bpm: String(targetHrBpm),
-      months: String(months),
-    });
-    if (day) params.set("day", day);
+  easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
+    const params = speedResponseParams(targetHrBpm, months, day, basis);
     return getJson<EasyVolumeSpeedResponsePayload>(
       `/api/analysis/personal/easy-volume-speed-response?${params.toString()}`,
     );

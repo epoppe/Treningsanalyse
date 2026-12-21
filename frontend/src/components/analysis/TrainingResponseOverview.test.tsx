@@ -9,7 +9,14 @@ import type {
 } from "@/types/analysis";
 import TrainingResponseOverview, { formatRho, normalizeTrainingResponses } from "./TrainingResponseOverview";
 
-const calls: Array<{ hook: string; hr: number; months: number }> = [];
+const calls: Array<{
+  hook: string;
+  hr: number;
+  months: number;
+  enabled: boolean;
+  fit: boolean;
+  manual: boolean;
+}> = [];
 
 function correlation(overrides: Partial<SpeedResponseCorrelation> = {}): SpeedResponseCorrelation {
   return {
@@ -102,22 +109,67 @@ const queries = {
   easy: { isLoading: false, isError: false, error: null as Error | null, data: easyPayload() as EasyVolumeSpeedResponsePayload | undefined, refetch: jest.fn() },
 };
 
+const selectedQueries = {
+  threshold: { isLoading: false, isError: false, error: null as Error | null, data: thresholdPayload() as ThresholdSpeedResponsePayload | undefined, refetch: jest.fn(), isFetching: false },
+  vo2: { isLoading: false, isError: false, error: null as Error | null, data: vo2Payload() as Vo2SpeedResponsePayload | undefined, refetch: jest.fn(), isFetching: false },
+  easy: { isLoading: false, isError: false, error: null as Error | null, data: easyPayload() as EasyVolumeSpeedResponsePayload | undefined, refetch: jest.fn(), isFetching: false },
+};
+
 jest.mock("@/hooks/useAnalysisWorkspace", () => ({
   useLoadSpeedResponse: (hr: number, months: number) => {
-    calls.push({ hook: "load", hr, months });
+    calls.push({ hook: "load", hr, months, enabled: true, fit: false, manual: false });
     return queries.load;
   },
-  useThresholdSpeedResponse: (hr: number, months: number) => {
-    calls.push({ hook: "threshold", hr, months });
-    return queries.threshold;
+  useThresholdSpeedResponse: (
+    hr: number,
+    months: number,
+    _day: string | undefined,
+    enabled = true,
+    basis?: { useFitIntervalFallback?: boolean; useManualSessionReviews?: boolean },
+  ) => {
+    calls.push({
+      hook: "threshold",
+      hr,
+      months,
+      enabled,
+      fit: Boolean(basis?.useFitIntervalFallback),
+      manual: Boolean(basis?.useManualSessionReviews),
+    });
+    return basis?.useFitIntervalFallback || basis?.useManualSessionReviews ? selectedQueries.threshold : queries.threshold;
   },
-  useVo2SpeedResponse: (hr: number, months: number) => {
-    calls.push({ hook: "vo2", hr, months });
-    return queries.vo2;
+  useVo2SpeedResponse: (
+    hr: number,
+    months: number,
+    _day: string | undefined,
+    enabled = true,
+    basis?: { useFitIntervalFallback?: boolean; useManualSessionReviews?: boolean },
+  ) => {
+    calls.push({
+      hook: "vo2",
+      hr,
+      months,
+      enabled,
+      fit: Boolean(basis?.useFitIntervalFallback),
+      manual: Boolean(basis?.useManualSessionReviews),
+    });
+    return basis?.useFitIntervalFallback || basis?.useManualSessionReviews ? selectedQueries.vo2 : queries.vo2;
   },
-  useEasyVolumeSpeedResponse: (hr: number, months: number) => {
-    calls.push({ hook: "easy", hr, months });
-    return queries.easy;
+  useEasyVolumeSpeedResponse: (
+    hr: number,
+    months: number,
+    _day: string | undefined,
+    enabled = true,
+    basis?: { useFitIntervalFallback?: boolean; useManualSessionReviews?: boolean },
+  ) => {
+    calls.push({
+      hook: "easy",
+      hr,
+      months,
+      enabled,
+      fit: Boolean(basis?.useFitIntervalFallback),
+      manual: Boolean(basis?.useManualSessionReviews),
+    });
+    return basis?.useFitIntervalFallback || basis?.useManualSessionReviews ? selectedQueries.easy : queries.easy;
   },
 }));
 
@@ -127,6 +179,9 @@ beforeEach(() => {
   queries.threshold = { isLoading: false, isError: false, error: null, data: thresholdPayload(), refetch: jest.fn() };
   queries.vo2 = { isLoading: false, isError: false, error: null, data: vo2Payload(), refetch: jest.fn() };
   queries.easy = { isLoading: false, isError: false, error: null, data: easyPayload(), refetch: jest.fn() };
+  selectedQueries.threshold = { isLoading: false, isError: false, error: null, data: thresholdPayload(), refetch: jest.fn(), isFetching: false };
+  selectedQueries.vo2 = { isLoading: false, isError: false, error: null, data: vo2Payload(), refetch: jest.fn(), isFetching: false };
+  selectedQueries.easy = { isLoading: false, isError: false, error: null, data: easyPayload(), refetch: jest.fn(), isFetching: false };
 });
 
 it("viser alle fem treningsvariabler i fast rekkefølge", () => {
@@ -137,7 +192,7 @@ it("viser alle fem treningsvariabler i fast rekkefølge", () => {
     expect(nodes[index].compareDocumentPosition(nodes[index + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
   expect(screen.getByText("Hva henger sammen med din løpsfremgang?")).toBeInTheDocument();
-  expect(calls.filter((call) => call.hr === 150 && call.months === 36)).toHaveLength(4);
+  expect(calls.filter((call) => call.enabled && call.hr === 150 && call.months === 36 && !call.fit && !call.manual)).toHaveLength(4);
 });
 
 it("lager fem resultater fra fire API-responser", () => {
@@ -307,6 +362,337 @@ it("åpner og lukker detaljer uten nye kall", () => {
   fireEvent.click(screen.getByRole("button", { name: "Skjul detaljer for Terskeltrening" }));
   expect(screen.queryByText("Hva som måles: Antall terskeløkter i belastningsperioden.")).not.toBeInTheDocument();
   expect(calls.every((call) => call.hr === 150 && call.months === 36)).toBe(true);
+});
+
+function block(start: string, end: string, flags: Partial<{ valid: boolean; threshold_valid: boolean; vo2_valid: boolean; easy_volume_valid: boolean }>) {
+  return { start_date: start, end_date: end, load_start: start, load_end: end, ...flags };
+}
+
+function enableManual() {
+  fireEvent.click(screen.getByLabelText(/Bruk mine vurderinger av økttype/));
+}
+
+it("bevarer standardvisningen og sender ikke klassifiseringsparametere", () => {
+  render(<TrainingResponseOverview />);
+  expect(screen.getByText("Automatisk klassifisering")).toBeInTheDocument();
+  expect(screen.getByLabelText(/Sammenlign med standardanalysen/)).toBeDisabled();
+  expect(calls.filter((call) => call.enabled).every((call) => !call.fit && !call.manual)).toBe(true);
+  expect(screen.queryByText("Standard")).not.toBeInTheDocument();
+});
+
+it("aktiverer manuelle vurderinger, FIT-reservekilde og begge", () => {
+  render(<TrainingResponseOverview />);
+  enableManual();
+  expect(screen.getByText("Automatisk klassifisering med dine vurderinger")).toBeInTheDocument();
+  expect(calls.some((call) => call.enabled && call.manual && !call.fit && call.hook === "threshold")).toBe(true);
+
+  fireEvent.click(screen.getByLabelText(/Bruk FIT-data ved manglende intervallinformasjon/));
+  expect(screen.getByText("Dine vurderinger og FIT-reservekilde er aktivert")).toBeInTheDocument();
+  expect(calls.some((call) => call.enabled && call.manual && call.fit && call.hook === "vo2")).toBe(true);
+
+  fireEvent.click(screen.getByLabelText(/Bruk mine vurderinger av økttype/));
+  expect(screen.getByText("Automatisk klassifisering med FIT-reservekilde")).toBeInTheDocument();
+});
+
+it("tilbakestiller til standard og henter ikke TSS på nytt grunnlag", () => {
+  render(<TrainingResponseOverview />);
+  const loadCallsBefore = calls.filter((call) => call.hook === "load").length;
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Bruk mine vurderinger av økttype/));
+  expect(screen.getByText("Automatisk klassifisering")).toBeInTheDocument();
+  expect(calls.filter((call) => call.hook === "load").every((call) => !call.fit && !call.manual)).toBe(true);
+  expect(calls.filter((call) => call.hook === "load").length).toBeGreaterThan(loadCallsBefore);
+  expect(calls.filter((call) => call.enabled && call.hook !== "load" && !call.fit && !call.manual).length).toBeGreaterThan(0);
+});
+
+it("bruker ett easy-volume-kall for rolig volum og langturer", () => {
+  render(<TrainingResponseOverview />);
+  const enabledEasy = calls.filter((call) => call.enabled && call.hook === "easy");
+  expect(enabledEasy).toHaveLength(1);
+  expect(screen.getByText("Rolig løpsvolum")).toBeInTheDocument();
+  expect(screen.getByText("Langturer")).toBeInTheDocument();
+});
+
+it("henter bare nødvendige analyser og gjenbruker standard ved sammenligning", () => {
+  render(<TrainingResponseOverview />);
+  calls.length = 0;
+  enableManual();
+  const afterManual = calls.slice();
+  expect(afterManual.filter((call) => call.enabled && call.hook === "threshold" && call.manual)).toHaveLength(1);
+  expect(afterManual.filter((call) => call.enabled && call.hook === "threshold" && !call.manual && !call.fit)).toHaveLength(0);
+  expect(afterManual.filter((call) => call.enabled && call.hook === "easy")).toHaveLength(1);
+  expect(afterManual.filter((call) => call.hook === "load").every((call) => !call.fit && !call.manual)).toBe(true);
+
+  calls.length = 0;
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(calls.filter((call) => call.enabled && call.hook === "threshold" && !call.manual)).toHaveLength(1);
+  expect(calls.filter((call) => call.enabled && call.hook === "threshold" && call.manual)).toHaveLength(1);
+  expect(calls.filter((call) => call.enabled && call.hook !== "load")).toHaveLength(6);
+  expect(calls.filter((call) => call.hook === "load")).toHaveLength(1);
+});
+
+it("viser sammenligning med positiv og negativ endring", () => {
+  selectedQueries.threshold.data = thresholdPayload({ correlation: correlation({ spearman_rho: 0.61 }) });
+  selectedQueries.vo2.data = vo2Payload({ correlation: correlation({ spearman_rho: -0.5, direction_stable: false }) });
+  queries.threshold.data = thresholdPayload({ correlation: correlation({ spearman_rho: 0.38 }) });
+  queries.vo2.data = vo2Payload({ correlation: correlation({ spearman_rho: 0.2 }) });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Standard");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("+0,38");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("+0,61");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Endring i ρ: +0,23");
+  expect(screen.getByText("VO2-intervaller").closest("li")?.textContent).toContain("Endring i ρ: −0,70");
+  expect(screen.getByText("VO2-intervaller").closest("li")?.textContent).toContain("Sammenhengen skifter retning.");
+});
+
+it("viser gyldig null og lar være å beregne endring når korrelasjon mangler", () => {
+  queries.easy.data = easyPayload({
+    correlation: correlation({ spearman_rho: 0 }),
+    long_aerobic_correlation: correlation({
+      status: "INSUFFICIENT_DATA",
+      spearman_rho: null,
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+    }),
+  });
+  selectedQueries.easy.data = easyPayload({
+    correlation: correlation({ spearman_rho: 0.1 }),
+    long_aerobic_correlation: correlation({ spearman_rho: 0.4 }),
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Rolig løpsvolum").closest("li")?.textContent).toContain("0,00");
+  expect(screen.getByText("Rolig løpsvolum").closest("li")?.textContent).toContain("Endring i ρ: +0,10");
+  expect(screen.getByText("Langturer").closest("li")?.textContent).toContain("Endring i ρ vises bare når begge analysene har gyldig korrelasjon.");
+  expect(screen.getByText("Langturer").closest("li")?.textContent).toContain("+0,40");
+});
+
+it("skiller identiske og forskjellige blokkutvalg", () => {
+  const shared = [
+    block("2024-01-01", "2024-03-10", { threshold_valid: true }),
+    block("2024-03-11", "2024-05-19", { threshold_valid: true }),
+  ];
+  queries.threshold.data = thresholdPayload({ blocks: shared, valid_block_count: 2 });
+  selectedQueries.threshold.data = thresholdPayload({
+    blocks: shared,
+    valid_block_count: 2,
+    correlation: correlation({ spearman_rho: 0.7 }),
+  });
+  const { rerender } = render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain(
+    "Periodene som inngår er de samme.",
+  );
+
+  selectedQueries.threshold.data = thresholdPayload({
+    blocks: [
+      block("2024-01-01", "2024-03-10", { threshold_valid: true }),
+      block("2024-05-20", "2024-07-28", { threshold_valid: true }),
+    ],
+    valid_block_count: 2,
+    correlation: correlation({ spearman_rho: 0.7 }),
+  });
+  rerender(<TrainingResponseOverview />);
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain(
+    "Analysene bygger på delvis forskjellige perioder.",
+  );
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Felles gyldige blokker: 1");
+});
+
+it("viser ulikt antall gyldige blokker og endret stabilitet", () => {
+  queries.threshold.data = thresholdPayload({
+    valid_block_count: 9,
+    correlation: correlation({ spearman_rho: 0.4, direction_stable: true }),
+  });
+  selectedQueries.threshold.data = thresholdPayload({
+    valid_block_count: 8,
+    correlation: correlation({ spearman_rho: 0.42, direction_stable: false }),
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  const text = screen.getByText("Terskeltrening").closest("li")?.textContent || "";
+  expect(text).toContain("9 gyldige analyseperioder");
+  expect(text).toContain("8 gyldige analyseperioder");
+  expect(text).toContain("Resultatet er mer følsomt for enkeltperioder med det valgte datagrunnlaget.");
+});
+
+it("viser diagnostikk uten å dobbelttelle like oppsummeringer", () => {
+  const manual = {
+    reviewed_activity_count: 4,
+    confirmed_activity_count: 3,
+    corrected_activity_count: 1,
+    classification_changed_count: 0,
+    manual_review_coverage_pct: 20,
+    manual_classified_without_thresholds_count: 0,
+  };
+  const fit = {
+    evaluated_activity_count: 30,
+    fit_fallback_attempted_count: 2,
+    fit_fallback_used_count: 0,
+    fit_unavailable_count: 2,
+    fit_quality_rejected_count: 0,
+    fit_processing_error_count: 0,
+  };
+  selectedQueries.threshold.data = thresholdPayload({
+    manual_session_review_summary: manual,
+    interval_source_summary: fit,
+  });
+  selectedQueries.vo2.data = vo2Payload({
+    manual_session_review_summary: manual,
+    interval_source_summary: fit,
+  });
+  selectedQueries.easy.data = easyPayload({
+    manual_session_review_summary: manual,
+    interval_source_summary: fit,
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Bruk FIT-data ved manglende intervallinformasjon/));
+  expect(screen.getByText("Dine vurderinger er aktivert, men ingen aktiviteter fikk endret klassifisering.")).toBeInTheDocument();
+  expect(screen.getByText(/FIT-reservekilden er aktivert, men ingen aktiviteter hadde tilstrekkelig FIT-grunnlag/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Hva ble endret i datagrunnlaget?" }));
+  expect(screen.getAllByText("Vurderte aktiviteter: 4")).toHaveLength(1);
+  expect(screen.getAllByText("Evaluerte aktiviteter: 30")).toHaveLength(1);
+  expect(screen.getByText(/Manuelle vurderinger · Terskeltrening, VO2-intervaller, Rolig løpsvolum og langturer/)).toBeInTheDocument();
+});
+
+it("viser separate diagnostikkoppsummeringer når grunnlaget er ulikt", () => {
+  selectedQueries.threshold.data = thresholdPayload({
+    manual_session_review_summary: {
+      reviewed_activity_count: 4,
+      confirmed_activity_count: 3,
+      corrected_activity_count: 1,
+      classification_changed_count: 1,
+      manual_review_coverage_pct: 20,
+      manual_classified_without_thresholds_count: 0,
+    },
+  });
+  selectedQueries.vo2.data = vo2Payload({
+    manual_session_review_summary: {
+      reviewed_activity_count: 2,
+      confirmed_activity_count: 2,
+      corrected_activity_count: 0,
+      classification_changed_count: 0,
+      manual_review_coverage_pct: 10,
+      manual_classified_without_thresholds_count: 0,
+    },
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByRole("button", { name: "Hva ble endret i datagrunnlaget?" }));
+  expect(screen.getByText("Vurderte aktiviteter: 4")).toBeInTheDocument();
+  expect(screen.getByText("Vurderte aktiviteter: 2")).toBeInTheDocument();
+});
+
+it("viser standardresultat når bare standardanalysen er gyldig", () => {
+  selectedQueries.threshold.data = thresholdPayload({
+    correlation: correlation({
+      status: "INSUFFICIENT_DATA",
+      spearman_rho: null,
+      quality_reasons: ["INSUFFICIENT_THRESHOLD_LEVELS"],
+    }),
+    valid_block_count: 4,
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  const text = screen.getByText("Terskeltrening").closest("li")?.textContent || "";
+  expect(text).toContain("+0,68");
+  expect(text).toContain("Den valgte analysen mangler tilstrekkelig grunnlag.");
+  expect(text).toContain("For liten variasjon i antall terskeløkter");
+  expect(text).toContain("Endring i ρ vises bare når begge analysene har gyldig korrelasjon.");
+});
+
+it("viser kvalitetsårsaker når begge analysene mangler gyldig resultat", () => {
+  queries.threshold.data = thresholdPayload({
+    correlation: correlation({
+      status: "INSUFFICIENT_DATA",
+      spearman_rho: null,
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+    }),
+    valid_block_count: 5,
+  });
+  selectedQueries.threshold.data = thresholdPayload({
+    correlation: correlation({
+      status: "INSUFFICIENT_DATA",
+      spearman_rho: null,
+      quality_reasons: ["INSUFFICIENT_CLASSIFICATION_COVERAGE"],
+    }),
+    valid_block_count: 3,
+  });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  const text = screen.getByText("Terskeltrening").closest("li")?.textContent || "";
+  expect(text).toContain("For få godkjente analyseblokker");
+  expect(text).toContain("Utilstrekkelig klassifiseringsdekning");
+  expect(text).toContain("Endring i ρ vises bare når begge analysene har gyldig korrelasjon.");
+  expect(text).not.toContain("Endring i ρ:");
+});
+
+it("viser valgt resultat når bare den alternative analysen er gyldig", () => {
+  queries.threshold.data = thresholdPayload({
+    correlation: correlation({
+      status: "INSUFFICIENT_DATA",
+      spearman_rho: null,
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+    }),
+    valid_block_count: 5,
+  });
+  selectedQueries.threshold.data = thresholdPayload({ correlation: correlation({ spearman_rho: 0.5 }) });
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  const text = screen.getByText("Terskeltrening").closest("li")?.textContent || "";
+  expect(text).toContain("+0,50");
+  expect(text).toContain("Standardanalysen mangler tilstrekkelig grunnlag.");
+  expect(text).toContain("Endring i ρ vises bare når begge analysene har gyldig korrelasjon.");
+});
+
+it("bevarer standardresultat når den valgte forespørselen feiler", () => {
+  selectedQueries.vo2.isError = true;
+  selectedQueries.vo2.error = new Error("HTTP 500");
+  selectedQueries.vo2.data = undefined;
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Kunne ikke hente vo2-intervaller")).toBeInTheDocument();
+  expect(screen.getByText("VO2-intervaller").closest("li")?.textContent).toContain("−0,34");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("+0,68");
+});
+
+it("viser ikke forrige resultat mens nytt grunnlag lastes", () => {
+  const { rerender } = render(<TrainingResponseOverview />);
+  expect(screen.getByText("+0,68")).toBeInTheDocument();
+  selectedQueries.threshold = {
+    isLoading: true,
+    isError: false,
+    error: null,
+    data: undefined,
+    refetch: jest.fn(),
+    isFetching: true,
+  };
+  enableManual();
+  rerender(<TrainingResponseOverview />);
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Laster…");
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).not.toContain("+0,68");
+  expect(screen.getByText("Beregner valgt analysegrunnlag…")).toBeInTheDocument();
+});
+
+it("lar være å sammenligne perioder når blokkidentitet mangler", () => {
+  render(<TrainingResponseOverview />);
+  enableManual();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain(
+    "Blokkidentitet mangler i minst én av responsene",
+  );
+  expect(screen.getByText("Terskeltrening").closest("li")?.textContent).not.toContain(
+    "Periodene som inngår er de samme.",
+  );
 });
 
 it("formaterer korrelasjon med norsk desimaltegn", () => {

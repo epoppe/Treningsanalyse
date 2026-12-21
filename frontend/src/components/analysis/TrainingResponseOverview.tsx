@@ -8,10 +8,23 @@ import {
   useThresholdSpeedResponse,
   useVo2SpeedResponse,
 } from "@/hooks/useAnalysisWorkspace";
+import type { ClassificationBasis } from "@/analysis/analysisApi";
+import {
+  basisLabel,
+  compareBlockSets,
+  correlationDelta,
+  groupFitSummaries,
+  groupManualSummaries,
+  includedBlockIds,
+  loadBlockIds,
+  sensitivityNotes,
+  type BlockValidity,
+} from "@/components/analysis/trainingResponseBasis";
 import type {
   EasyVolumeSpeedResponsePayload,
   LoadSpeedResponsePayload,
   SpeedResponseAssociation,
+  SpeedResponseBlock,
   SpeedResponseCorrelation,
   ThresholdSpeedResponsePayload,
   Vo2SpeedResponsePayload,
@@ -385,6 +398,116 @@ export function insufficientSummary(variable: TrainingResponseVariable) {
   return "For lite datagrunnlag";
 }
 
+function ComparisonBlock({
+  title,
+  baseline,
+  selected,
+  loadIndependent,
+  baselineBlocks,
+  selectedBlocks,
+  blocksComparable,
+  onRetryBaseline,
+}: {
+  title: string;
+  baseline: TrainingResponseVariable;
+  selected: TrainingResponseVariable;
+  loadIndependent: boolean;
+  baselineBlocks: string[];
+  selectedBlocks: string[];
+  blocksComparable: boolean;
+  onRetryBaseline: () => void;
+}) {
+  const baselineValid = rowValid(baseline);
+  const selectedValid = rowValid(selected);
+  const bothReady = baseline.loadState === "ready" && selected.loadState === "ready";
+  const delta = bothReady
+    ? correlationDelta(baseline.spearmanRho, selected.spearmanRho, baselineValid, selectedValid)
+    : null;
+  const blockComparison = bothReady && blocksComparable ? compareBlockSets(baselineBlocks, selectedBlocks) : null;
+  const notes = baselineValid && selectedValid
+    ? sensitivityNotes({
+        baselineRho: baseline.spearmanRho as number,
+        selectedRho: selected.spearmanRho as number,
+        baselineStable: baseline.directionStable,
+        selectedStable: selected.directionStable,
+        blocksIdentical: blockComparison ? blockComparison.identical : null,
+      })
+    : [];
+
+  return (
+    <div className="mt-2 space-y-1 text-xs text-slate-700">
+      {loadIndependent ? (
+        <p>Samlet treningsbelastning påvirkes ikke av klassifiseringsgrunnlaget.</p>
+      ) : null}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div>
+          <p className="font-medium">Standard</p>
+          {baseline.loadState === "loading" ? <p>Laster…</p> : null}
+          {baseline.loadState === "error" ? (
+            <AnalysisError title={`Kunne ikke hente standard ${title.toLowerCase()}`} description={baseline.errorMessage} onRetry={onRetryBaseline} />
+          ) : null}
+          {baseline.loadState === "ready" ? (
+            <>
+              <p className="tabular-nums">{baselineValid ? formatRho(baseline.spearmanRho as number) : insufficientSummary(baseline)}</p>
+              <CorrelationBar
+                rho={baselineValid ? baseline.spearmanRho : null}
+                label={`${title}, standard: ${baselineValid ? formatRho(baseline.spearmanRho as number) : insufficientSummary(baseline)}`}
+              />
+              <p>{baseline.validBlockCount ?? "—"} gyldige analyseperioder</p>
+              {!baselineValid && baseline.qualityReasons[0] ? <p>{translateReason(baseline.qualityReasons[0])}</p> : null}
+            </>
+          ) : null}
+        </div>
+        <div>
+          <p className="font-medium">Valgt</p>
+          {selected.loadState === "loading" ? <p>Laster…</p> : null}
+          {selected.loadState === "error" ? <p>API-feil</p> : null}
+          {selected.loadState === "ready" ? (
+            <>
+              <p className="tabular-nums">{selectedValid ? formatRho(selected.spearmanRho as number) : insufficientSummary(selected)}</p>
+              <CorrelationBar
+                rho={selectedValid ? selected.spearmanRho : null}
+                label={`${title}, valgt: ${selectedValid ? formatRho(selected.spearmanRho as number) : insufficientSummary(selected)}`}
+              />
+              <p>{selected.validBlockCount ?? "—"} gyldige analyseperioder</p>
+              {!selectedValid && selected.qualityReasons[0] ? <p>{translateReason(selected.qualityReasons[0])}</p> : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+      {bothReady && delta == null ? (
+        <p>Endring i ρ vises bare når begge analysene har gyldig korrelasjon.</p>
+      ) : null}
+      {delta != null ? <p className="tabular-nums">Endring i ρ: {formatRho(delta)}</p> : null}
+      {bothReady && !baselineValid && selectedValid ? (
+        <p>Standardanalysen mangler tilstrekkelig grunnlag.</p>
+      ) : null}
+      {bothReady && !selectedValid && baselineValid ? (
+        <p>Den valgte analysen mangler tilstrekkelig grunnlag.</p>
+      ) : null}
+      {bothReady && !blocksComparable ? (
+        <p>Blokkidentitet mangler i minst én av responsene, så periodeutvalget kan ikke sammenlignes direkte.</p>
+      ) : null}
+      {blockComparison ? (
+        blockComparison.identical ? (
+          <p>Periodene som inngår er de samme. Endringen er direkte sammenlignbar med hensyn til hvilke perioder som inngår.</p>
+        ) : (
+          <>
+            <p>Analysene bygger på delvis forskjellige perioder. Endringen kan skyldes både klassifisering og datagrunnlag.</p>
+            <p>
+              Felles gyldige blokker: {blockComparison.sharedCount}. Nye gyldige blokker: {blockComparison.addedCount}.
+              Bortfalte blokker: {blockComparison.removedCount}.
+            </p>
+          </>
+        )
+      ) : null}
+      {notes.map((note) => (
+        <p key={note}>{note}</p>
+      ))}
+    </div>
+  );
+}
+
 function CorrelationBar({ rho, label }: { rho: number | null; label: string }) {
   const clamped = rho == null ? 0 : Math.max(-1, Math.min(1, rho));
   const width = `${Math.abs(clamped) * 50}%`;
@@ -409,18 +532,18 @@ function CorrelationBar({ rho, label }: { rho: number | null; label: string }) {
   );
 }
 
-export default function TrainingResponseOverview() {
-  const [targetHr, setTargetHr] = useState<(typeof HEART_RATES)[number]>(150);
-  const [months, setMonths] = useState<(typeof MONTH_OPTIONS)[number]>(36);
-  const [openId, setOpenId] = useState<TrainingResponseId | null>(null);
-  const [methodOpen, setMethodOpen] = useState(false);
+function queryMessage(query: { isError: boolean; error: unknown }) {
+  if (!query.isError) return undefined;
+  return query.error instanceof Error ? query.error.message : "API-feil";
+}
 
-  const loadQuery = useLoadSpeedResponse(targetHr, months);
-  const thresholdQuery = useThresholdSpeedResponse(targetHr, months);
-  const vo2Query = useVo2SpeedResponse(targetHr, months);
-  const easyQuery = useEasyVolumeSpeedResponse(targetHr, months);
-
-  const rows = normalizeTrainingResponses({
+function rowsFromQueries(
+  loadQuery: { data?: LoadSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  thresholdQuery: { data?: ThresholdSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  vo2Query: { data?: Vo2SpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  easyQuery: { data?: EasyVolumeSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+) {
+  return normalizeTrainingResponses({
     load: loadQuery.data,
     threshold: thresholdQuery.data,
     vo2: vo2Query.data,
@@ -429,18 +552,95 @@ export default function TrainingResponseOverview() {
     thresholdLoading: thresholdQuery.isLoading,
     vo2Loading: vo2Query.isLoading,
     easyLoading: easyQuery.isLoading,
-    loadError: loadQuery.isError ? (loadQuery.error instanceof Error ? loadQuery.error.message : "API-feil") : undefined,
-    thresholdError: thresholdQuery.isError
-      ? thresholdQuery.error instanceof Error
-        ? thresholdQuery.error.message
-        : "API-feil"
-      : undefined,
-    vo2Error: vo2Query.isError ? (vo2Query.error instanceof Error ? vo2Query.error.message : "API-feil") : undefined,
-    easyError: easyQuery.isError ? (easyQuery.error instanceof Error ? easyQuery.error.message : "API-feil") : undefined,
+    loadError: queryMessage(loadQuery),
+    thresholdError: queryMessage(thresholdQuery),
+    vo2Error: queryMessage(vo2Query),
+    easyError: queryMessage(easyQuery),
   });
+}
+
+function validityFor(id: TrainingResponseId): BlockValidity {
+  if (id === "threshold") return "threshold_valid";
+  if (id === "vo2") return "vo2_valid";
+  if (id === "easy" || id === "long") return "easy_volume_valid";
+  return "valid";
+}
+
+function blocksFor(
+  id: TrainingResponseId,
+  load?: LoadSpeedResponsePayload,
+  threshold?: ThresholdSpeedResponsePayload,
+  vo2?: Vo2SpeedResponsePayload,
+  easy?: EasyVolumeSpeedResponsePayload,
+): SpeedResponseBlock[] | undefined {
+  if (id === "load") return load?.blocks;
+  if (id === "threshold") return threshold?.blocks;
+  if (id === "vo2") return vo2?.blocks;
+  return easy?.blocks;
+}
+
+function hasBlocks(blocks: SpeedResponseBlock[] | undefined) {
+  return Array.isArray(blocks);
+}
+
+function rowValid(row: TrainingResponseVariable) {
+  return row.status === "VALID" && row.spearmanRho != null;
+}
+
+function formatCoverage(value: number | null) {
+  if (value == null) return "ikke beregnet";
+  return `${new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 1 }).format(value)} %`;
+}
+
+export default function TrainingResponseOverview() {
+  const [targetHr, setTargetHr] = useState<(typeof HEART_RATES)[number]>(150);
+  const [months, setMonths] = useState<(typeof MONTH_OPTIONS)[number]>(36);
+  const [openId, setOpenId] = useState<TrainingResponseId | null>(null);
+  const [methodOpen, setMethodOpen] = useState(false);
+  const [manualReviews, setManualReviews] = useState(false);
+  const [fitFallback, setFitFallback] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+
+  const alternative = manualReviews || fitFallback;
+  const comparing = compare && alternative;
+  const selectedBasis: ClassificationBasis = {
+    useFitIntervalFallback: fitFallback,
+    useManualSessionReviews: manualReviews,
+  };
+
+  const loadQuery = useLoadSpeedResponse(targetHr, months);
+  const baselineThreshold = useThresholdSpeedResponse(targetHr, months, undefined, !alternative || comparing);
+  const baselineVo2 = useVo2SpeedResponse(targetHr, months, undefined, !alternative || comparing);
+  const baselineEasy = useEasyVolumeSpeedResponse(targetHr, months, undefined, !alternative || comparing);
+  const selectedThreshold = useThresholdSpeedResponse(targetHr, months, undefined, alternative, selectedBasis);
+  const selectedVo2 = useVo2SpeedResponse(targetHr, months, undefined, alternative, selectedBasis);
+  const selectedEasy = useEasyVolumeSpeedResponse(targetHr, months, undefined, alternative, selectedBasis);
+
+  const thresholdQuery = alternative ? selectedThreshold : baselineThreshold;
+  const vo2Query = alternative ? selectedVo2 : baselineVo2;
+  const easyQuery = alternative ? selectedEasy : baselineEasy;
+
+  const rows = rowsFromQueries(loadQuery, thresholdQuery, vo2Query, easyQuery);
+  const baselineRows = comparing ? rowsFromQueries(loadQuery, baselineThreshold, baselineVo2, baselineEasy) : rows;
 
   const allLoading = rows.every((row) => row.loadState === "loading");
   if (allLoading) return <AnalysisSkeleton className="h-72" />;
+
+  const manualGroups = groupManualSummaries([
+    { source: "Terskeltrening", summary: thresholdQuery.data?.manual_session_review_summary },
+    { source: "VO2-intervaller", summary: vo2Query.data?.manual_session_review_summary },
+    { source: "Rolig løpsvolum og langturer", summary: easyQuery.data?.manual_session_review_summary },
+  ]);
+  const fitGroups = groupFitSummaries([
+    { source: "Terskeltrening", summary: thresholdQuery.data?.interval_source_summary },
+    { source: "VO2-intervaller", summary: vo2Query.data?.interval_source_summary },
+    { source: "Rolig løpsvolum og langturer", summary: easyQuery.data?.interval_source_summary },
+  ]);
+  const fitUsed = fitGroups.some((group) => group.summary.fit_fallback_used_count > 0);
+  const fitSummaryReady = fitFallback && fitGroups.length > 0;
+  const manualChanged = manualGroups.some((group) => group.summary.classification_changed_count > 0);
+  const manualSummaryReady = manualReviews && manualGroups.length > 0;
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -449,10 +649,20 @@ export default function TrainingResponseOverview() {
         Se hvordan treningsmengde og forskjellige typer trening har samvariert med senere endringer i løpsfart
         ved samme puls.
       </p>
-      <p className="mt-2 text-xs text-slate-500">
-        Analysen bruker automatisk klassifisering uten valgfri FIT-reservekilde. Valg av alternative
-        klassifiseringsgrunnlag kommer senere.
-      </p>
+      <p className="mt-2 text-xs text-slate-500">{basisLabel(manualReviews, fitFallback)}</p>
+      {fitSummaryReady && !fitUsed ? (
+        <p className="mt-1 text-xs text-slate-500">
+          FIT-reservekilden er aktivert, men ingen aktiviteter hadde tilstrekkelig FIT-grunnlag for å erstatte rundedata.
+        </p>
+      ) : null}
+      {manualSummaryReady && !manualChanged ? (
+        <p className="mt-1 text-xs text-slate-500">
+          Dine vurderinger er aktivert, men ingen aktiviteter fikk endret klassifisering.
+        </p>
+      ) : null}
+      {alternative && (selectedThreshold.isFetching || selectedVo2.isFetching || selectedEasy.isFetching) ? (
+        <p className="mt-1 text-xs text-slate-500" role="status">Beregner valgt analysegrunnlag…</p>
+      ) : null}
 
       <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Målpuls for treningsrespons">
         {HEART_RATES.map((hr) => (
@@ -479,6 +689,56 @@ export default function TrainingResponseOverview() {
             {option} mnd
           </button>
         ))}
+      </div>
+
+      <div className="mt-3 rounded-lg border border-slate-200 p-3">
+        <p className="text-xs font-medium text-slate-800">Analysegrunnlag</p>
+        <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+          <input
+            type="checkbox"
+            checked={manualReviews}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setManualReviews(next);
+              if (!next && !fitFallback) setCompare(false);
+            }}
+          />
+          <span>
+            Bruk mine vurderinger av økttype
+            <span className="mt-0.5 block text-slate-500">Bruk økttypene du selv har bekreftet eller korrigert.</span>
+          </span>
+        </label>
+        <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+          <input
+            type="checkbox"
+            checked={fitFallback}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setFitFallback(next);
+              if (!next && !manualReviews) setCompare(false);
+            }}
+          />
+          <span>
+            Bruk FIT-data ved manglende intervallinformasjon
+            <span className="mt-0.5 block text-slate-500">
+              Undersøk hastighetsdata fra aktiviteten når registrerte runder gir utilstrekkelig informasjon om intervaller.
+            </span>
+          </span>
+        </label>
+        <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+          <input
+            type="checkbox"
+            checked={comparing}
+            disabled={!alternative}
+            onChange={(event) => setCompare(event.target.checked)}
+          />
+          <span>
+            Sammenlign med standardanalysen
+            <span className="mt-0.5 block text-slate-500">
+              Se hvordan resultatet endres sammenlignet med den ordinære automatiske klassifiseringen.
+            </span>
+          </span>
+        </label>
       </div>
 
       <div className="mt-3 space-y-1 text-xs text-slate-600">
@@ -519,6 +779,42 @@ export default function TrainingResponseOverview() {
                     if (row.id === "threshold") thresholdQuery.refetch();
                     if (row.id === "vo2") vo2Query.refetch();
                     if (row.id === "easy" || row.id === "long") easyQuery.refetch();
+                  }}
+                />
+              ) : null}
+
+              {comparing ? (
+                <ComparisonBlock
+                  title={row.title}
+                  baseline={baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable}
+                  selected={row}
+                  loadIndependent={row.id === "load"}
+                  baselineBlocks={
+                    row.id === "load"
+                      ? loadBlockIds(loadQuery.data)
+                      : includedBlockIds(
+                          blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data),
+                          validityFor(row.id),
+                        )
+                  }
+                  selectedBlocks={
+                    row.id === "load"
+                      ? loadBlockIds(loadQuery.data)
+                      : includedBlockIds(
+                          blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data),
+                          validityFor(row.id),
+                        )
+                  }
+                  blocksComparable={
+                    row.id === "load"
+                      ? hasBlocks(loadQuery.data?.blocks)
+                      : hasBlocks(blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data))
+                        && hasBlocks(blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data))
+                  }
+                  onRetryBaseline={() => {
+                    if (row.id === "threshold") baselineThreshold.refetch();
+                    if (row.id === "vo2") baselineVo2.refetch();
+                    if (row.id === "easy" || row.id === "long") baselineEasy.refetch();
                   }}
                 />
               ) : null}
@@ -605,9 +901,75 @@ export default function TrainingResponseOverview() {
         })}
       </ul>
 
+      {comparing ? (
+        <p className="mt-3 text-xs text-slate-500">
+          Markeringene er operative og bygger ikke på statistisk signifikanstesting. En liten endring betyr ikke at sammenhengen er sikker.
+        </p>
+      ) : null}
+
+      {alternative ? (
+        <>
+          <button
+            type="button"
+            className="mt-4 block text-xs font-medium text-slate-700 underline"
+            aria-expanded={diagnosticsOpen}
+            onClick={() => setDiagnosticsOpen((open) => !open)}
+          >
+            {diagnosticsOpen ? "Skjul hva som ble endret i datagrunnlaget" : "Hva ble endret i datagrunnlaget?"}
+          </button>
+          {diagnosticsOpen ? (
+            <div className="mt-2 space-y-3 text-xs text-slate-700">
+              <p>
+                Manuelle vurderinger telles blant unike løpeaktiviteter i belastningsperiodene.
+                FIT-diagnostikken telles blant evaluerte løpeaktiviteter i analysevinduet.
+                Tallene summeres ikke på tvers av analysene.
+              </p>
+              {manualReviews ? (
+                manualGroups.length > 0 ? (
+                  manualGroups.map((group) => (
+                    <div key={`manual-${group.source}`}>
+                      <p className="font-medium">Manuelle vurderinger · {group.source}</p>
+                      <p>Vurderte aktiviteter: {group.summary.reviewed_activity_count}</p>
+                      <p>Bekreftede aktiviteter: {group.summary.confirmed_activity_count}</p>
+                      <p>Korrigerte aktiviteter: {group.summary.corrected_activity_count}</p>
+                      <p>Aktiviteter med endret klassifisering: {group.summary.classification_changed_count}</p>
+                      <p>Dekning av manuelle vurderinger: {formatCoverage(group.summary.manual_review_coverage_pct)}</p>
+                      <p>
+                        Manuelt klassifisert uten historiske terskler:{" "}
+                        {group.summary.manual_classified_without_thresholds_count}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <p>Oppsummering av manuelle vurderinger er ikke tilgjengelig ennå.</p>
+                )
+              ) : null}
+              {fitFallback ? (
+                fitGroups.length > 0 ? (
+                  fitGroups.map((group) => (
+                    <div key={`fit-${group.source}`}>
+                      <p className="font-medium">FIT-reservekilde · {group.source}</p>
+                      <p>Evaluerte aktiviteter: {group.summary.evaluated_activity_count}</p>
+                      <p>FIT-analyse forsøkt: {group.summary.fit_fallback_attempted_count}</p>
+                      <p>Aktiviteter der FIT-strukturen ble valgt: {group.summary.fit_fallback_used_count}</p>
+                      <p>FIT utilgjengelig: {group.summary.fit_unavailable_count}</p>
+                      <p>FIT avvist på kvalitet: {group.summary.fit_quality_rejected_count}</p>
+                      <p>FIT-behandlingsfeil: {group.summary.fit_processing_error_count}</p>
+                      <p>Antall valgte FIT-strukturer er ikke det samme som antall endrede klassifiseringer.</p>
+                    </div>
+                  ))
+                ) : (
+                  <p>Oppsummering av FIT-reservekilden er ikke tilgjengelig ennå.</p>
+                )
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
       <button
         type="button"
-        className="mt-4 text-xs font-medium text-slate-700 underline"
+        className="mt-4 block text-xs font-medium text-slate-700 underline"
         aria-expanded={methodOpen}
         onClick={() => setMethodOpen((open) => !open)}
       >
