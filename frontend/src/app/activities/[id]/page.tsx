@@ -7,6 +7,7 @@ import ActivityAnalytics from "@/components/ActivityAnalytics";
 import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
+import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection";
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
 import type { AsyncLoadState } from "@/utils/metricState";
 
@@ -106,6 +107,7 @@ const ActivityDetailPage = () => {
 
       <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">
         <SessionClassificationReview activityId={String(id)} />
+        <ThresholdTimeSection activityId={String(id)} />
       </InterpretationBlock>
 
       <InterpretationBlock eyebrow="Hvordan føltes økten?" title="Subjektiv feedback">

@@ -23,3 +23,5 @@ Fanen Personlig på `/analyse` leser tre endepunkter. De skriver ingenting og br
 - `GET /api/analysis/personal/advice` — lagrede anbefalinger mot faktisk økt og senere respons. Resultatet er observasjonelt. Ingen adaptiv modell trenes eller aktiveres.
 
 Sammenlignbare økter på aktivitetsiden bruker bare tidligere økter med samme underlag, og viser usikkerhet når grunnlaget er tynt.
+
+Aktivitetsdetaljene viser også registrert tid nær historisk terskelpuls for den åpne løpeaktiviteten. Se `docs/THRESHOLD_TIME.md`. Målingen er ikke en dose-respons-analyse og endrer ikke øktklassifiseringen.
