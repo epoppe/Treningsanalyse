@@ -42,6 +42,7 @@ MIN_GROUP_FOR_MEDIAN = 5
 MIN_GROUP_FOR_QUARTILES = 8
 TEMPORAL_MEDIAN_DIFF_DAYS = 90
 SLEEP_MARGIN_DAYS = 2
+SLEEP_HISTORY_DAYS = 40
 
 GROUP_SHORT = "SHORT"
 GROUP_INTERMEDIATE = "INTERMEDIATE"
@@ -282,12 +283,18 @@ def sleep_speed_response(
     sleep_rows = (
         db.query(Sleep)
         .filter(
-            Sleep.sleep_date >= window["start"] - timedelta(days=SLEEP_MARGIN_DAYS),
+            Sleep.sleep_date >= window["start"] - timedelta(days=SLEEP_HISTORY_DAYS),
             Sleep.sleep_date <= window["end"] + timedelta(days=1),
         )
         .all()
     )
-    sleeps = [_sleep_record(row) for row in sleep_rows]
+    history_sleeps = [_sleep_record(row) for row in sleep_rows]
+    last_night_start = window["start"] - timedelta(days=SLEEP_MARGIN_DAYS)
+    sleeps = [
+        row
+        for row in history_sleeps
+        if isinstance(row.get("sleep_date"), date) and row["sleep_date"] >= last_night_start
+    ]
 
     matched_candidates = []
     for observation in observations:
@@ -363,6 +370,9 @@ def sleep_speed_response(
     quality_reasons = list(dict.fromkeys(reasons + confounders))
     eligible = len(observations)
     excluded = eligible - len(valid)
+    from .cumulative_sleep_deviation import cumulative_sleep_response
+
+    cumulative = cumulative_sleep_response(observations, starts, history_sleeps, match_sleep_for_activity)
     elapsed = time.perf_counter() - started
     return {
         "status": "VALID" if rho is not None else "INSUFFICIENT_DATA",
@@ -414,7 +424,9 @@ def sleep_speed_response(
             "min_group_for_median": MIN_GROUP_FOR_MEDIAN,
             "min_group_for_quartiles": MIN_GROUP_FOR_QUARTILES,
             "sleep_margin_days": SLEEP_MARGIN_DAYS,
+            "sleep_history_days": SLEEP_HISTORY_DAYS,
             "date_only_in_primary_analysis": False,
         },
+        "cumulative_sleep_response": cumulative,
         "calculation_seconds": round(elapsed, 4),
     }

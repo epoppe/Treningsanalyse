@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database.models import Activity, ActivityType, Base, Sleep, SteadyRunningSegmentRecord, SteadyRunningSegmentState
 from app.services.segment_speed_at_hr_service import load_speed_observations, segment_speed_at_hr
+from app.services.cumulative_sleep_deviation import deviation_group
 from app.services.sleep_speed_response_service import (
     match_sleep_for_activity,
     sleep_group,
@@ -124,6 +125,16 @@ class SleepSpeedResponseTests(unittest.TestCase):
 
     def payload(self, months=12):
         return sleep_speed_response(self.db, AS_OF, months, 150)
+
+    def add_night(self, day, hours):
+        wake = datetime.combine(day, datetime.min.time()).replace(hour=6)
+        self.add_sleep(day, wake=wake, bedtime=wake - timedelta(hours=8), hours=hours)
+
+    def seed_three_night_history(self, wake_day, *, night_hours, baseline_hours=7.0, baseline_nights=28):
+        for offset in range(3):
+            self.add_night(wake_day - timedelta(days=offset), night_hours[offset])
+        for offset in range(3, 3 + baseline_nights):
+            self.add_night(wake_day - timedelta(days=offset), baseline_hours)
 
     def test_matches_previous_night_and_converts_seconds(self):
         day = date(2026, 6, 10)
@@ -383,8 +394,150 @@ class SleepSpeedResponseTests(unittest.TestCase):
         ):
             self.assertIn(key, body)
         self.assertNotIn("sleep_series", body)
+        self.assertIn("cumulative_sleep_response", body)
         bad = client.get("/api/analysis/personal/sleep-speed-response", params={"target_hr_bpm": 155, "as_of_date": AS_OF.isoformat()})
         self.assertEqual(bad.status_code, 400)
+
+    def test_three_night_deviation_uses_personal_baseline(self):
+        wake_day = date(2026, 6, 20)
+        self.seed_three_night_history(wake_day, night_hours=(6.0, 6.0, 6.0))
+        self.add_run("three", datetime(2026, 6, 20, 8, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        result = self.payload()
+        self.assertEqual(result["coverage"]["valid_observation_count"], 1)
+        cumulative = result["cumulative_sleep_response"]
+        self.assertEqual(cumulative["coverage"]["valid_observation_count"], 1)
+        self.assertEqual(cumulative["coverage"]["complete_three_night_count"], 1)
+        self.assertAlmostEqual(cumulative["sleep_groups"][0]["activity_count"] + cumulative["sleep_groups"][1]["activity_count"] + cumulative["sleep_groups"][2]["activity_count"], 1)
+        self.assertEqual(deviation_group(-1.5), "NEAR_USUAL")
+        self.assertEqual(deviation_group(-1.51), "BELOW_USUAL")
+        self.assertEqual(deviation_group(1.5), "NEAR_USUAL")
+        self.assertEqual(deviation_group(1.51), "ABOVE_USUAL")
+        below = next(item for item in cumulative["sleep_groups"] if item["group"] == "BELOW_USUAL")
+        self.assertEqual(below["activity_count"], 1)
+        self.assertIsNone(below["median_sleep_deviation_3d_hours"])
+
+    def test_missing_earlier_night_is_not_replaced(self):
+        wake_day = date(2026, 6, 21)
+        self.add_night(wake_day, 7.0)
+        self.add_night(wake_day - timedelta(days=2), 7.0)
+        for offset in range(3, 31):
+            self.add_night(wake_day - timedelta(days=offset), 7.0)
+        self.add_run("missing-night", datetime(2026, 6, 21, 8, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        result = self.payload()
+        self.assertEqual(result["coverage"]["valid_observation_count"], 1)
+        cumulative = result["cumulative_sleep_response"]
+        self.assertEqual(cumulative["coverage"]["valid_observation_count"], 0)
+        self.assertEqual(cumulative["coverage"]["exclusion_counts"]["MISSING_EARLIER_NIGHTS"], 1)
+        self.assertIsNone(cumulative["correlation"]["spearman_rho"])
+
+    def test_baseline_requires_twenty_one_nights_and_excludes_current_window(self):
+        wake_day = date(2026, 7, 20)
+        self.seed_three_night_history(wake_day, night_hours=(4.0, 4.0, 4.0), baseline_hours=7.0, baseline_nights=20)
+        self.add_run("short-baseline", datetime(2026, 7, 20, 8, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        short = self.payload()["cumulative_sleep_response"]
+        self.assertEqual(short["coverage"]["complete_three_night_count"], 1)
+        self.assertEqual(short["coverage"]["valid_observation_count"], 0)
+        self.assertEqual(short["coverage"]["exclusion_counts"]["INSUFFICIENT_BASELINE_HISTORY"], 1)
+
+        self.db.query(Sleep).delete()
+        self.db.query(SteadyRunningSegmentRecord).delete()
+        self.db.query(SteadyRunningSegmentState).delete()
+        self.db.query(Activity).delete()
+        self.db.commit()
+        self.seed_three_night_history(wake_day, night_hours=(4.0, 4.0, 4.0), baseline_hours=7.0, baseline_nights=21)
+        self.add_night(wake_day + timedelta(days=1), 12.0)
+        self.add_run("enough-baseline", datetime(2026, 7, 20, 8, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        full = self.payload()["cumulative_sleep_response"]
+        self.assertEqual(full["coverage"]["valid_observation_count"], 1)
+        self.assertEqual(full["sleep_groups"][0]["group"], "BELOW_USUAL")
+        self.assertEqual(full["sleep_groups"][0]["activity_count"], 1)
+
+    def test_date_only_night_does_not_establish_wake_date(self):
+        wake_day = date(2026, 8, 10)
+        self.add_night(wake_day, 7.0)
+        self.add_sleep(wake_day - timedelta(days=1), wake=None, bedtime=None, hours=7.0)
+        self.add_night(wake_day - timedelta(days=2), 7.0)
+        for offset in range(3, 31):
+            self.add_night(wake_day - timedelta(days=offset), 7.0)
+        self.add_run("date-only-earlier", datetime(2026, 8, 10, 8, 0), local_day=wake_day, speed=12.0)
+        self.db.commit()
+        result = self.payload()
+        self.assertEqual(result["coverage"]["valid_observation_count"], 1)
+        cumulative = result["cumulative_sleep_response"]
+        self.assertEqual(cumulative["coverage"]["valid_observation_count"], 0)
+        self.assertEqual(cumulative["coverage"]["exclusion_counts"]["MISSING_EARLIER_NIGHTS"], 1)
+
+    def test_one_run_per_wake_date_and_last_night_result_stays(self):
+        wake_day = date(2026, 8, 12)
+        self.seed_three_night_history(wake_day, night_hours=(7.0, 7.0, 7.0))
+        self.add_run("morning", datetime(2026, 8, 12, 8, 0), local_day=wake_day, speed=11.5)
+        self.add_run("afternoon", datetime(2026, 8, 12, 16, 0), local_day=wake_day, speed=12.5)
+        self.db.commit()
+        result = self.payload()
+        self.assertEqual(result["coverage"]["valid_observation_count"], 1)
+        self.assertEqual(result["coverage"]["exclusion_counts"]["MULTIPLE_ACTIVITIES_AFTER_SAME_SLEEP"], 1)
+        cumulative = result["cumulative_sleep_response"]
+        self.assertEqual(cumulative["coverage"]["matched_last_night_count"], 2)
+        self.assertEqual(cumulative["coverage"]["valid_observation_count"], 1)
+        self.assertEqual(cumulative["coverage"]["exclusion_counts"]["MULTIPLE_ACTIVITIES_ON_SAME_WAKE_DATE"], 1)
+
+    def test_older_sleep_outside_last_night_window_does_not_change_single_night(self):
+        day = date(2026, 6, 10)
+        self.add_sleep(day, wake=datetime(2026, 6, 10, 6, 0), bedtime=datetime(2026, 6, 9, 22, 0), hours=7.0)
+        self.add_run("current", datetime(2026, 6, 10, 8, 0), local_day=day, speed=12.0)
+        old = date(2025, 12, 1)
+        self.add_sleep(old, wake=datetime(2025, 12, 1, 6, 0), bedtime=datetime(2025, 12, 1, 7, 0), hours=7.0)
+        self.db.commit()
+        result = self.payload()
+        self.assertEqual(result["coverage"]["valid_observation_count"], 1)
+        self.assertAlmostEqual(result["coverage"]["median_sleep_hours"], 7.0)
+        self.assertNotIn("CONFLICTING_SLEEP_TIMES", result["coverage"]["exclusion_counts"])
+
+    def test_cumulative_correlation_and_query_count(self):
+        start = date(2026, 3, 1)
+        last = start + timedelta(days=29 * 3)
+        day = start - timedelta(days=30)
+        while day <= last:
+            hours = 5.5 if ((day - start).days // 6) % 2 == 0 else 8.2
+            self.add_night(day, hours)
+            day += timedelta(days=1)
+        for index in range(30):
+            run_day = start + timedelta(days=index * 3)
+            self.add_run(
+                f"cum-{index}",
+                datetime.combine(run_day, datetime.min.time()).replace(hour=8),
+                local_day=run_day,
+                speed=11.0 + index * 0.04,
+            )
+        self.db.commit()
+        result = self.payload()
+        cumulative = result["cumulative_sleep_response"]
+        self.assertGreaterEqual(cumulative["coverage"]["valid_observation_count"], 30)
+        self.assertIsNotNone(cumulative["correlation"]["spearman_rho"])
+        self.assertEqual(result["coverage"]["valid_observation_count"], 30)
+
+        statements = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", capture)
+        sleep_speed_response(self.db, AS_OF, 12, 150)
+        short = sum(1 for statement in statements if statement.lstrip().upper().startswith("SELECT"))
+        statements.clear()
+        extra_day = last + timedelta(days=3)
+        self.add_night(extra_day, 7.0)
+        self.add_run("cum-extra", datetime.combine(extra_day, datetime.min.time()).replace(hour=8), local_day=extra_day, speed=12.2)
+        self.db.commit()
+        statements.clear()
+        sleep_speed_response(self.db, AS_OF, 12, 150)
+        long = sum(1 for statement in statements if statement.lstrip().upper().startswith("SELECT"))
+        event.remove(self.engine, "before_cursor_execute", capture)
+        self.assertEqual(short, long)
 
 
 if __name__ == "__main__":
