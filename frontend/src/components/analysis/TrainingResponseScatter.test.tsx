@@ -6,7 +6,7 @@ import {
   formatPaceLabel,
   paceSecondsForDisplay,
   scatterDomain,
-} from "./trainingResponseScatter";
+} from "./trainingResponseScatterUtils";
 import { formatPace } from "./SegmentSpeedAtHr";
 import type { SpeedResponseBlock } from "@/types/analysis";
 
