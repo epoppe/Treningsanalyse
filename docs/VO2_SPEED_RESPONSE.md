@@ -101,6 +101,26 @@ Detaljvisningen for VO2-intervaller viser tabellen under spredningsdiagrammet. D
 
 Felles gruppering, median, kvartiler, datakvalitet, sensitivitet og sammenligning ligger i `session_frequency_dose_response`. Terskelanalysen bruker samme hjelpere med sine egne gruppegrenser og feltnavn.
 
+## Samlet høyintensiv arbeidstid
+
+Samme svar kan inneholde `work_duration_response`. Frekvensanalysen og `vo2_valid` er uendret. Arbeidstidsanalysen har egen status og feltet `high_intensity_work_valid`.
+
+Historisk klassifisering gjenbruker `classifier._interval_structure()` og `build_interval_work_summary()`. Bare aggregater lagres: `work_duration_seconds`, `high_intensity_work_duration_seconds`, `work_duration_complete`, `work_duration_quality`, `work_hr_coverage_pct`, `interval_intensity_class`, `interval_intensity_quality`, `interval_structure_quality` og `interval_structure_source`. Individuelle arbeidsdrag returneres ikke for hele historikken. Strukturen leses ikke på nytt fra FIT når den allerede finnes.
+
+Eksponeringen er `high_intensity_work_minutes_per_week`. Den er summen av dokumentert `high_intensity_work_duration_seconds` for aktiviteter med effektiv økttype `vo2_intervals` i belastningsperioden, delt på 60 og deretter på fire. Kvalitetskravene er de samme som i `docs/INTERVAL_WORK_SUMMARY.md`. Arbeidstid konstrueres ikke fra aktivitetsvarighet, antall arbeidsdrag, gjennomsnittspuls, Training Effect eller manuell klassifisering alene. En manuelt klassifisert VO2-økt uten dokumentert arbeidstid er en manglende måling.
+
+Tre mål holdes atskilt: antall klassifiserte VO2-intervalløkter, samlet dokumentert arbeidstid i disse øktene, og registrert tid med puls over LT2. De summeres ikke. Arbeidstid er hele varigheten av identifiserte arbeidsdrag i en samlet høyintensiv intervallstruktur. Det er ikke fysiologisk tid ved VO2max.
+
+En blokk må være `vo2_valid` før `high_intensity_work_valid` kan være sann. Når blokken har identifiserte VO2-økter, kreves dokumentert høyintensiv arbeidstid for samtlige. Delvis arbeidstid beholdes diagnostisk, men blokken utelates. Observert arbeidstid skaleres ikke opp.
+
+Ingen identifiserte VO2-økter kan være en gyldig nullobservasjon når `vo2_valid` er sann, alle relevante løpeaktiviteter er klassifisert og det ikke finnes uavklarte målinger som tilsier mulig manglende høyintensiv arbeidstid. Da returneres null registrerte minutter med forklaringen «Ingen identifiserte VO2-økter i perioden.» Det betyr ikke at høyintensiv trening ikke er gjennomført. Uklassifiserte aktiviteter gir usikkert grunnlag. Klassifiserte VO2-økter med manglende arbeidstid gir manglende eksponeringsverdi, ikke null minutter.
+
+Spearman mellom `high_intensity_work_minutes_per_week` og `speed_change_pct` krever minst 8 gyldige blokker, minst 3 ulike eksponeringsnivåer og variasjon i fartsendringen. `matched_block_comparison` beregner frekvens mot fart, arbeidstid mot fart og frekvens mot arbeidstid på nøyaktig de samme arbeidstidsgodkjente blokkene. Den opprinnelige frekvensanalysen beholder sitt eget blokkutvalg. Samvariasjon med ukentlig TSS, antall terskeløkter og øktfrekvens flagges ved absolutt korrelasjon på minst 0,7. Dette er ikke statistisk justering.
+
+Dose-respons grupperer uavrundet arbeidstid per uke i 0, over 0 til under 10, 10 til under 20, 20 til under 30 og 30 minutter eller mer. Grensene er beskrivende kategorier, ikke anbefalte treningsdoser.
+
+Detaljvisningen har et lokalt valg mellom antall økter og samlet arbeidstid. Standard er antall økter. Valget gjør ingen nytt API-kall.
+
 ## Begrensninger
 
-Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke treningstyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling.
+Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke treningstyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling. Registrert arbeidstid er ikke fysiologisk tid ved VO2max.

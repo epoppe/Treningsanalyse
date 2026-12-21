@@ -5,11 +5,12 @@ import {
   blockIdentity,
   validityFor,
   type TrainingResponseVariableId,
+  type BlockValidity,
 } from "@/components/analysis/trainingResponseBasis";
 import type { SpeedResponseBlock } from "@/types/analysis";
 
 export interface ScatterExposure {
-  key: "average_weekly_tss" | "threshold_session_count" | "vo2_session_count" | "easy_session_minutes_per_week" | "long_aerobic_minutes" | "near_lt2_minutes_per_week";
+  key: "average_weekly_tss" | "threshold_session_count" | "vo2_session_count" | "easy_session_minutes_per_week" | "long_aerobic_minutes" | "near_lt2_minutes_per_week" | "high_intensity_work_minutes_per_week";
   axisTitle: string;
   valueLabel: string;
   integer: boolean;
@@ -121,9 +122,10 @@ function qualityReasonsFor(block: SpeedResponseBlock, variable: TrainingResponse
 export function buildTrainingResponseScatterPoints(
   blocks: SpeedResponseBlock[] | undefined,
   variable: TrainingResponseVariableId,
+  options?: { exposure?: ScatterExposure; validity?: BlockValidity },
 ): TrainingResponseScatterPoint[] {
-  const exposure = SCATTER_EXPOSURE[variable];
-  const validity = validityFor(variable);
+  const exposure = options?.exposure || SCATTER_EXPOSURE[variable];
+  const validity = options?.validity || validityFor(variable);
   const points = (blocks || [])
     .filter((block) => block[validity] === true)
     .flatMap((block) => {

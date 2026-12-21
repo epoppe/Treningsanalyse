@@ -31,6 +31,7 @@ from .load_speed_response_service import (
     spearman_rho,
 )
 from .vo2_dose_response_service import analyze_vo2_dose_response
+from .vo2_work_duration_response_service import analyze_work_duration_response, block_work_duration
 
 MIN_VO2_LEVELS = 3
 HIGH_CONFOUNDING_ABS_RHO = 0.7
@@ -169,6 +170,7 @@ def _block_training(
     }
     if use_manual_session_reviews:
         result.update(manual_review_block_diagnostics(rows))
+    result.update(block_work_duration(result, rows))
     return result
 
 
@@ -301,6 +303,7 @@ def vo2_speed_response(
         "load_confounding": load_confounding,
         "threshold_confounding": threshold_confounding,
         "dose_response": dose_response,
+        "work_duration_response": analyze_work_duration_response(blocks),
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

@@ -12,7 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { CHART_AXIS, CHART_GRID, CHART_PRIMARY } from "@/components/charts/chartTheme";
-import { blockIdentity, type TrainingResponseVariableId } from "@/components/analysis/trainingResponseBasis";
+import { blockIdentity, type BlockValidity, type TrainingResponseVariableId } from "@/components/analysis/trainingResponseBasis";
 import {
   SCATTER_EXPOSURE,
   buildTrainingResponseScatterPoints,
@@ -24,6 +24,7 @@ import {
   formatSignedNumber,
   formatSignedPercent,
   scatterDomain,
+  type ScatterExposure,
   type TrainingResponseScatterPoint,
 } from "@/components/analysis/trainingResponseScatterUtils";
 import type { SpeedResponseBlock } from "@/types/analysis";
@@ -44,6 +45,8 @@ interface TrainingResponseScatterProps {
   baseline?: ScatterAnalysisView;
   comparisonBasis?: "selected" | "baseline";
   onComparisonBasisChange?: (basis: "selected" | "baseline") => void;
+  exposure?: ScatterExposure;
+  validity?: BlockValidity;
 }
 
 function formatRho(value: number) {
@@ -158,6 +161,8 @@ export default function TrainingResponseScatter({
   baseline,
   comparisonBasis,
   onComparisonBasisChange,
+  exposure: exposureOverride,
+  validity,
 }: TrainingResponseScatterProps) {
   const [internalBasis, setInternalBasis] = useState<"selected" | "baseline">("selected");
   const basis = comparisonBasis ?? internalBasis;
@@ -176,18 +181,19 @@ export default function TrainingResponseScatter({
     setSelectedId(null);
     setSingleDismissed(false);
   }, [blockKey, basis, targetHr]);
-  const exposure = SCATTER_EXPOSURE[variable];
+  const exposure = exposureOverride || SCATTER_EXPOSURE[variable];
+  const scatterOptions = useMemo(() => ({ exposure, validity }), [exposure, validity]);
   const points = useMemo(
-    () => buildTrainingResponseScatterPoints(active.blocks, variable),
-    [active.blocks, variable],
+    () => buildTrainingResponseScatterPoints(active.blocks, variable, scatterOptions),
+    [active.blocks, variable, scatterOptions],
   );
   const baselinePoints = useMemo(
-    () => (baseline ? buildTrainingResponseScatterPoints(baseline.blocks, variable) : []),
-    [baseline, variable],
+    () => (baseline ? buildTrainingResponseScatterPoints(baseline.blocks, variable, scatterOptions) : []),
+    [baseline, variable, scatterOptions],
   );
   const selectedPoints = useMemo(
-    () => buildTrainingResponseScatterPoints(selected.blocks, variable),
-    [selected.blocks, variable],
+    () => buildTrainingResponseScatterPoints(selected.blocks, variable, scatterOptions),
+    [selected.blocks, variable, scatterOptions],
   );
   const domainPoints = comparing ? [...selectedPoints, ...baselinePoints] : points;
   const xDomain = scatterDomain(domainPoints.map((point) => point.x), false, exposure.integer, true);

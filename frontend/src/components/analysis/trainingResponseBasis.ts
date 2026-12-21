@@ -13,7 +13,7 @@ export type TrainingResponseVariableId = "load" | "threshold" | "thresholdTime" 
 export const RHO_CHANGE_MARK = 0.2;
 export const SIGN_CHANGE_MIN_ABS_RHO = 0.1;
 
-export type BlockValidity = "valid" | "threshold_valid" | "vo2_valid" | "easy_volume_valid" | "threshold_time_valid";
+export type BlockValidity = "valid" | "threshold_valid" | "vo2_valid" | "easy_volume_valid" | "threshold_time_valid" | "high_intensity_work_valid";
 
 export interface BlockSetComparison {
   identical: boolean;
