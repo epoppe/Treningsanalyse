@@ -30,6 +30,7 @@ from .load_speed_response_service import (
     load_speed_response,
     spearman_rho,
 )
+from .vo2_dose_response_service import analyze_vo2_dose_response
 
 MIN_VO2_LEVELS = 3
 HIGH_CONFOUNDING_ABS_RHO = 0.7
@@ -259,11 +260,16 @@ def vo2_speed_response(
         "threshold_session_count",
         "HIGH_THRESHOLD_CONFOUNDING_RISK",
     )
+    dose_response = analyze_vo2_dose_response(valid_blocks)
     quality_reasons = list(correlation["quality_reasons"])
     if load_confounding["confounding_risk"]:
         quality_reasons.append("HIGH_LOAD_CONFOUNDING_RISK")
+        if "HIGH_LOAD_CONFOUNDING_RISK" not in dose_response["quality_flags"]:
+            dose_response["quality_flags"].append("HIGH_LOAD_CONFOUNDING_RISK")
     if threshold_confounding["confounding_risk"]:
         quality_reasons.append("HIGH_THRESHOLD_CONFOUNDING_RISK")
+        if "HIGH_THRESHOLD_CONFOUNDING_RISK" not in dose_response["quality_flags"]:
+            dose_response["quality_flags"].append("HIGH_THRESHOLD_CONFOUNDING_RISK")
     if any("MISSING_HISTORICAL_THRESHOLDS" in block["vo2_exclusion_reasons"] for block in blocks):
         quality_reasons.append("HISTORICAL_CLASSIFICATION_UNCERTAIN")
 
@@ -294,6 +300,7 @@ def vo2_speed_response(
         "correlation": correlation,
         "load_confounding": load_confounding,
         "threshold_confounding": threshold_confounding,
+        "dose_response": dose_response,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

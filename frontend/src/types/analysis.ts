@@ -1238,9 +1238,69 @@ export interface ThresholdSpeedResponsePayload extends ClassifiedSpeedResponsePa
   dose_response?: ThresholdDoseResponsePayload | null;
 }
 
+export type Vo2DoseGroupId = "ZERO" | "ONE_TO_TWO" | "THREE_TO_FOUR" | "FIVE_OR_MORE";
+
+export interface Vo2DoseResponseGroup {
+  group_id: Vo2DoseGroupId;
+  min_session_count: number;
+  max_session_count: number | null;
+  block_count: number;
+  median_vo2_session_count: number | null;
+  median_vo2_sessions_per_week: number | null;
+  median_threshold_session_count: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  mean_speed_change_pct: number | null;
+  q1_speed_change_pct: number | null;
+  q3_speed_change_pct: number | null;
+  min_speed_change_pct: number | null;
+  max_speed_change_pct: number | null;
+  improved_block_count: number;
+  unchanged_block_count: number;
+  declined_block_count: number;
+  improvement_rate_pct: number | null;
+  median_classification_coverage_pct: number | null;
+  fully_classified_block_count: number;
+  partially_classified_block_count: number;
+  unknown_running_activity_count: number;
+  block_ids: string[];
+  data_quality: ThresholdDoseDataQuality;
+  quality_flags: string[];
+  leave_one_out_median_min_pct: number | null;
+  leave_one_out_median_max_pct: number | null;
+  median_direction_stable: boolean | null;
+}
+
+export interface Vo2DoseComparison {
+  from_group: Vo2DoseGroupId;
+  to_group: Vo2DoseGroupId;
+  median_vo2_session_count_difference: number | null;
+  median_threshold_session_count_difference: number | null;
+  median_speed_change_difference_pp: number | null;
+  median_weekly_tss_difference: number | null;
+  comparison_available: boolean;
+  quality_flags: string[];
+}
+
+export interface Vo2DoseResponsePayload {
+  status: ThresholdDoseStatus;
+  method: string;
+  exposure_unit: string;
+  valid_block_count: number;
+  minimum_comparison_group_size: number;
+  populated_group_count: number;
+  comparable_group_count: number;
+  groups: Vo2DoseResponseGroup[];
+  comparisons: Vo2DoseComparison[];
+  quality_flags: string[];
+  quality_reasons: string[];
+  limitations: string;
+}
+
 export interface Vo2SpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   load_confounding: SpeedResponseAssociation;
   threshold_confounding: SpeedResponseAssociation;
+  dose_response?: Vo2DoseResponsePayload | null;
 }
 
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
