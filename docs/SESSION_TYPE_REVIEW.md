@@ -104,6 +104,10 @@ Når funksjonen er aktivert, returnerer hver analyseblokk `running_activity_coun
 
 `manual_session_review_summary` summerer unike aktiviteter og viser `classification_transitions`, for eksempel `easy_aerobic -> threshold`. Overgangene beskriver hvordan vurderingene endrer analysegrunnlaget. De er ikke et mål på algoritmens treffsikkerhet.
 
+## Samsvar med manuelle vurderinger
+
+`GET /api/analysis/personal/session-classification-quality` sammenligner lagret `predicted_session_type_at_review` med brukerens vurdering. Se `docs/SESSION_CLASSIFICATION_QUALITY.md`. Analysen kjører ikke klassifiseringen på nytt og bruker ikke `effective_session_type` som prediksjon.
+
 ## Begrensninger
 
 - Klassifiseringsalgoritmen er uendret.
