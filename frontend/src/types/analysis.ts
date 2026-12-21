@@ -1055,6 +1055,47 @@ export interface IntervalSourceSummary {
   no_usable_structure_count?: number;
 }
 
+export type LoadDoseGroupId = "LOWER_LOAD" | "MIDDLE_LOAD" | "HIGHER_LOAD";
+
+export interface LoadDoseResponseGroup {
+  group_id: LoadDoseGroupId;
+  block_count: number;
+  min_weekly_tss: number;
+  max_weekly_tss: number;
+  median_weekly_tss: number;
+  median_speed_change_pct: number;
+  mean_speed_change_pct: number;
+  q1_speed_change_pct: number;
+  q3_speed_change_pct: number;
+  min_speed_change_pct: number;
+  max_speed_change_pct: number;
+  improved_block_count: number;
+  unchanged_block_count: number;
+  declined_block_count: number;
+  improvement_rate_pct: number;
+  block_ids: string[];
+  leave_one_out_median_min_pct: number | null;
+  leave_one_out_median_max_pct: number | null;
+  median_direction_stable: boolean | null;
+}
+
+export interface LoadDoseResponsePayload {
+  status: SpeedResponseStatus;
+  method: string;
+  valid_block_count: number;
+  minimum_block_count: number;
+  minimum_group_size: number;
+  groups: LoadDoseResponseGroup[];
+  comparisons: {
+    middle_minus_lower_pp: number | null;
+    higher_minus_middle_pp: number | null;
+    higher_minus_lower_pp: number | null;
+  };
+  quality_reasons: string[];
+  quality_flags: string[];
+  limitations: string;
+}
+
 export interface LoadSpeedResponsePayload {
   as_of_date: string;
   target_hr_bpm: number;
@@ -1068,6 +1109,7 @@ export interface LoadSpeedResponsePayload {
   quality: SpeedResponseStatus;
   quality_reasons: string[];
   correlation: SpeedResponseCorrelation;
+  dose_response?: LoadDoseResponsePayload | null;
   blocks?: SpeedResponseBlock[];
   method?: string;
   limitations?: string;

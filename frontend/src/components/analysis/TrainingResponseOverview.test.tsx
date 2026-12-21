@@ -754,6 +754,227 @@ it("bevarer sammenligningsvisningen når diagrammet åpnes", () => {
   expect(screen.getByText("Terskeltrening").closest("li")?.textContent).toContain("Standard");
 });
 
+it("viser belastningsgrupper under spredningsdiagrammet uten nye kall", () => {
+  queries.load.data = loadPayload({
+    valid_block_count: 9,
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      valid: true,
+      average_weekly_tss: 180,
+      speed_change_pct: 0.6,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.07,
+    }],
+    dose_response: {
+      status: "VALID",
+      method: "test",
+      valid_block_count: 9,
+      minimum_block_count: 9,
+      minimum_group_size: 3,
+      groups: [
+        {
+          group_id: "LOWER_LOAD",
+          block_count: 3,
+          min_weekly_tss: 180,
+          max_weekly_tss: 210,
+          median_weekly_tss: 190,
+          median_speed_change_pct: 0.6,
+          mean_speed_change_pct: 0.5,
+          q1_speed_change_pct: 0.2,
+          q3_speed_change_pct: 0.8,
+          min_speed_change_pct: 0.1,
+          max_speed_change_pct: 0.9,
+          improved_block_count: 2,
+          unchanged_block_count: 1,
+          declined_block_count: 0,
+          improvement_rate_pct: 66.6,
+          block_ids: ["a", "b", "c"],
+          leave_one_out_median_min_pct: 0.4,
+          leave_one_out_median_max_pct: 0.7,
+          median_direction_stable: true,
+        },
+        {
+          group_id: "MIDDLE_LOAD",
+          block_count: 3,
+          min_weekly_tss: 220,
+          max_weekly_tss: 260,
+          median_weekly_tss: 240,
+          median_speed_change_pct: 1.2,
+          mean_speed_change_pct: 1.1,
+          q1_speed_change_pct: 0.8,
+          q3_speed_change_pct: 1.4,
+          min_speed_change_pct: 0.7,
+          max_speed_change_pct: 1.5,
+          improved_block_count: 3,
+          unchanged_block_count: 0,
+          declined_block_count: 0,
+          improvement_rate_pct: 100,
+          block_ids: ["d", "e", "f"],
+          leave_one_out_median_min_pct: 1,
+          leave_one_out_median_max_pct: 1.3,
+          median_direction_stable: true,
+        },
+        {
+          group_id: "HIGHER_LOAD",
+          block_count: 3,
+          min_weekly_tss: 280,
+          max_weekly_tss: 320,
+          median_weekly_tss: 300,
+          median_speed_change_pct: 0.4,
+          mean_speed_change_pct: 0.3,
+          q1_speed_change_pct: 0.1,
+          q3_speed_change_pct: 0.6,
+          min_speed_change_pct: -0.2,
+          max_speed_change_pct: 0.8,
+          improved_block_count: 2,
+          unchanged_block_count: 0,
+          declined_block_count: 1,
+          improvement_rate_pct: 66.6,
+          block_ids: ["g", "h", "i"],
+          leave_one_out_median_min_pct: 0.2,
+          leave_one_out_median_max_pct: 0.5,
+          median_direction_stable: true,
+        },
+      ],
+      comparisons: {
+        middle_minus_lower_pp: 0.6,
+        higher_minus_middle_pp: -0.8,
+        higher_minus_lower_pp: -0.2,
+      },
+      quality_reasons: [],
+      quality_flags: ["SMALL_GROUP_SIZE"],
+      limitations: "test",
+    },
+  });
+  render(<TrainingResponseOverview />);
+  const signature = (call: (typeof calls)[number]) => `${call.hook}:${call.hr}:${call.months}:${call.enabled}:${call.fit}:${call.manual}`;
+  const before = new Set(calls.map(signature));
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Samlet treningsbelastning" }));
+  expect(screen.getByTestId("scatter-load")).toBeInTheDocument();
+  expect(screen.getByText("Fremgang ved ulike belastningsnivåer")).toBeInTheDocument();
+  expect(screen.getByText("+0,60 %")).toBeInTheDocument();
+  expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
+});
+
+it("beholder spredningsdiagram når dose-respons mangler eller er utilstrekkelig", () => {
+  queries.load.data = loadPayload({
+    valid_block_count: 8,
+    correlation: correlation({ spearman_rho: 0.42 }),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      valid: true,
+      average_weekly_tss: 200,
+      speed_change_pct: 1,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.12,
+    }],
+  });
+  const { rerender } = render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Samlet treningsbelastning" }));
+  expect(screen.getByTestId("scatter-load")).toBeInTheDocument();
+  expect(screen.getByText(/finnes ikke i denne analyseresponsen/)).toBeInTheDocument();
+  expect(screen.getByText("+0,42")).toBeInTheDocument();
+
+  queries.load.data = loadPayload({
+    valid_block_count: 8,
+    blocks: queries.load.data.blocks,
+    dose_response: {
+      status: "INSUFFICIENT_DATA",
+      method: "test",
+      valid_block_count: 8,
+      minimum_block_count: 9,
+      minimum_group_size: 3,
+      groups: [],
+      comparisons: {
+        middle_minus_lower_pp: null,
+        higher_minus_middle_pp: null,
+        higher_minus_lower_pp: null,
+      },
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+      quality_flags: [],
+      limitations: "test",
+    },
+  });
+  rerender(<TrainingResponseOverview />);
+  expect(screen.getByTestId("scatter-load")).toBeInTheDocument();
+  expect(screen.getByText("Godkjente analyseperioder: 8")).toBeInTheDocument();
+  expect(screen.getByText("+0,42")).toBeInTheDocument();
+});
+
+it("viser oppdatert belastningsgruppe når målpuls eller historikk endrer responsen", () => {
+  queries.load.data = loadPayload({
+    dose_response: {
+      status: "INSUFFICIENT_DATA",
+      method: "test",
+      valid_block_count: 5,
+      minimum_block_count: 9,
+      minimum_group_size: 3,
+      groups: [],
+      comparisons: {
+        middle_minus_lower_pp: null,
+        higher_minus_middle_pp: null,
+        higher_minus_lower_pp: null,
+      },
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+      quality_flags: [],
+      limitations: "test",
+    },
+  });
+  const { rerender } = render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Samlet treningsbelastning" }));
+  expect(screen.getByText("Godkjente analyseperioder: 5")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "140 bpm" }));
+  queries.load.data = loadPayload({
+    target_hr_bpm: 140,
+    dose_response: {
+      status: "INSUFFICIENT_DATA",
+      method: "test",
+      valid_block_count: 7,
+      minimum_block_count: 9,
+      minimum_group_size: 3,
+      groups: [],
+      comparisons: {
+        middle_minus_lower_pp: null,
+        higher_minus_middle_pp: null,
+        higher_minus_lower_pp: null,
+      },
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+      quality_flags: [],
+      limitations: "test",
+    },
+  });
+  rerender(<TrainingResponseOverview />);
+  expect(screen.getByText("Godkjente analyseperioder: 7")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "24 mnd" }));
+  queries.load.data = loadPayload({
+    months: 24,
+    dose_response: {
+      status: "INSUFFICIENT_DATA",
+      method: "test",
+      valid_block_count: 3,
+      minimum_block_count: 9,
+      minimum_group_size: 3,
+      groups: [],
+      comparisons: {
+        middle_minus_lower_pp: null,
+        higher_minus_middle_pp: null,
+        higher_minus_lower_pp: null,
+      },
+      quality_reasons: ["INSUFFICIENT_BLOCKS"],
+      quality_flags: [],
+      limitations: "test",
+    },
+  });
+  rerender(<TrainingResponseOverview />);
+  expect(screen.getByText("Godkjente analyseperioder: 3")).toBeInTheDocument();
+});
+
 it("formaterer korrelasjon med norsk desimaltegn", () => {
   expect(formatRho(0.68)).toBe("+0,68");
   expect(formatRho(-0.34)).toBe("−0,34");

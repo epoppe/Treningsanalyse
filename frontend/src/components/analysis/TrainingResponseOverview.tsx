@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import {
@@ -900,6 +901,13 @@ export default function TrainingResponseOverview() {
                           qualityReasons: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).qualityReasons.map((reason) => translateReason(reason)),
                         } : undefined}
                       />
+                      {row.id === "load" ? (
+                        <LoadDoseResponse
+                          key={`dose-${targetHr}-${months}`}
+                          doseResponse={loadQuery.data?.dose_response}
+                          validBlockCount={loadQuery.data?.valid_block_count}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
                 </>
