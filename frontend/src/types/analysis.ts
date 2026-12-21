@@ -886,3 +886,88 @@ export interface HistoryAnnotationsPayload {
   items: HistoryAnnotation[];
   disclaimer?: string;
 }
+
+export type SessionClassificationDataVolume =
+  | "NO_DATA"
+  | "VERY_LIMITED"
+  | "LIMITED"
+  | "MODERATE"
+  | "EXTENSIVE";
+
+export interface SessionClassificationTypeQuality {
+  session_type: string;
+  actual_count: number;
+  predicted_count: number;
+  true_positive: number;
+  false_positive: number;
+  false_negative: number;
+  precision: number | null;
+  recall: number | null;
+  f1_score: number | null;
+}
+
+export interface SessionClassificationConfusion {
+  manual_session_type: string;
+  predicted_session_type: string;
+  count: number;
+  percentage_of_manual_type: number | null;
+}
+
+export interface SessionClassificationConfidenceBin {
+  lower_bound: number;
+  upper_bound: number;
+  upper_bound_inclusive: boolean;
+  activity_count: number;
+  mean_confidence: number | null;
+  matched_count: number;
+  observed_agreement_pct: number | null;
+}
+
+export interface SessionClassificationVersionQuality {
+  classifier_version: string;
+  activity_count: number;
+  comparable_count: number;
+  agreement_pct: number | null;
+}
+
+export interface SessionClassificationQualityPayload {
+  as_of_date: string;
+  months: number;
+  start_date: string;
+  end_date: string;
+  total_running_activity_count: number;
+  reviewed_activity_count: number;
+  unreviewed_activity_count: number;
+  invalid_review_count: number;
+  review_coverage_pct: number | null;
+  confirmed_count: number;
+  corrected_count: number;
+  known_prediction_count: number;
+  unknown_prediction_count: number;
+  missing_prediction_count: number;
+  matched_count: number;
+  mismatched_count: number;
+  agreement_pct: number | null;
+  end_to_end_agreement_pct: number | null;
+  agreement_label?: string;
+  per_session_type: SessionClassificationTypeQuality[];
+  confusion_matrix: {
+    manual_session_types: string[];
+    predicted_session_types: string[];
+    counts: Record<string, Record<string, number>>;
+  };
+  common_confusions: SessionClassificationConfusion[];
+  unknown_predictions: SessionClassificationConfusion[];
+  confidence_bins: SessionClassificationConfidenceBin[];
+  missing_confidence_count?: number;
+  invalid_confidence_count?: number;
+  classifier_versions: SessionClassificationVersionQuality[];
+  missing_classifier_version_count?: number;
+  missing_classifier_version_comparable_count?: number;
+  missing_classifier_version_agreement_pct?: number | null;
+  comparable_review_count: number;
+  data_volume: SessionClassificationDataVolume;
+  quality_flags: string[];
+  method?: string;
+  limitations?: string;
+}

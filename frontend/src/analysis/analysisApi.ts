@@ -23,6 +23,7 @@ import type {
   SegmentHrTrendPayload,
   SegmentSpeedAdjustmentMode,
   SegmentSpeedAtHrPayload,
+  SessionClassificationQualityPayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -141,6 +142,13 @@ export const analysisApi = {
     const mode = adjustmentMode === true ? "temperature" : adjustmentMode === false ? "none" : adjustmentMode;
     if (mode !== "none") params.set("adjustment_mode", mode);
     return getJson<SegmentHrHistoryPayload>(`/api/analysis/personal/segment-hr-history?${params.toString()}`);
+  },
+  sessionClassificationQuality: (months = 36, day?: string) => {
+    const params = new URLSearchParams({ months: String(months) });
+    if (day) params.set("day", day);
+    return getJson<SessionClassificationQualityPayload>(
+      `/api/analysis/personal/session-classification-quality?${params.toString()}`,
+    );
   },
   personalGoals: () => getJson<PersonalGoalsPayload>(`/api/analysis/personal/goals`),
   personalAdvice: () => getJson<PersonalAdvicePayload>(`/api/analysis/personal/advice`),

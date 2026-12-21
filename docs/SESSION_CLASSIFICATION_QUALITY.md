@@ -99,6 +99,16 @@ Versjonene grupperes etter `classifier_version_at_review`. For hver versjon retu
 
 Brukeren ser algoritmens forslag før vurderingen og kan påvirkes av det. Resultatet er samsvar med manuelt vurderte økter, ikke dokumentert treffsikkerhet for alle aktiviteter.
 
+## Visning i appen
+
+Fanen Personlig på `/analyse` viser samsvaret etter «Fart ved samme puls» og før målhistorikken. Komponenten heter `SessionClassificationQuality` og leser det samme endepunktet. Den skriver ingenting og endrer ikke beregningene.
+
+Standardperiode er 36 måneder. Tillatte perioder er 3, 6, 12, 24 og 36. Referansedato sendes som `day` når den finnes; ellers bruker API-et dagens dato.
+
+Hovedvisningen viser `agreement_pct` sammen med antall samsvar og kjente prediksjoner, antall vurderte løpeturer og `review_coverage_pct`. Stolpene per økttype bruker `recall`, som returneres fra 0 til 1 og vises som prosent. `agreement_pct` og `review_coverage_pct` returneres allerede fra 0 til 100.
+
+Resultatet er samsvar med manuelt vurderte økter. Det er ikke dokumentert treffsikkerhet for alle aktiviteter. Manglende prosent vises som strek, ikke som 0 prosent.
+
 ## API
 
 `GET /api/analysis/personal/session-classification-quality`

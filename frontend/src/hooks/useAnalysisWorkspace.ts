@@ -226,6 +226,16 @@ export function useSegmentHrHistory(
   });
 }
 
+export function useSessionClassificationQuality(months: number, day?: string) {
+  return useQuery({
+    queryKey: ["analysis", "session-classification-quality", months, day ?? null],
+    queryFn: () => analysisApi.sessionClassificationQuality(months, day),
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: 1,
+  });
+}
+
 export function usePersonalGoals() {
   return useQuery({
     queryKey: ["analysis", "personal-goals"],
