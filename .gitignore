@@ -152,6 +152,7 @@ test_*.py
 !backend/tests/test_load_speed_response.py
 !backend/tests/test_load_dose_response.py
 !backend/tests/test_threshold_speed_response.py
+!backend/tests/test_threshold_dose_response.py
 !backend/tests/test_vo2_speed_response.py
 !backend/tests/test_interval_structure.py
 !backend/tests/test_interval_intensity.py

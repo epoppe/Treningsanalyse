@@ -73,8 +73,9 @@ function loadPayload(overrides: Partial<LoadSpeedResponsePayload> = {}): LoadSpe
 }
 
 function thresholdPayload(overrides: Partial<ThresholdSpeedResponsePayload> = {}): ThresholdSpeedResponsePayload {
+  const { dose_response: _doseResponse, ...base } = basePayload();
   return {
-    ...basePayload(),
+    ...base,
     status: "VALID",
     correlation: correlation({ spearman_rho: 0.68 }),
     load_confounding: association({ high_load_confounding_risk: false, spearman_rho: 0.2 }),
@@ -1001,6 +1002,109 @@ it("viser oppdatert belastningsgruppe når målpuls eller historikk endrer respo
   });
   rerender(<TrainingResponseOverview />);
   expect(screen.getByText("Godkjente analyseperioder: 3")).toBeInTheDocument();
+});
+
+function thresholdDose(labelChange: number) {
+  return {
+    status: "DESCRIPTIVE_ONLY" as const,
+    method: "test",
+    exposure_unit: "threshold_sessions_per_28_days",
+    valid_block_count: 3,
+    minimum_comparison_group_size: 3,
+    populated_group_count: 1,
+    comparable_group_count: 1,
+    groups: [{
+      group_id: "THREE_TO_FOUR" as const,
+      min_session_count: 3,
+      max_session_count: 4,
+      block_count: 3,
+      median_threshold_session_count: 3,
+      median_threshold_sessions_per_week: 0.75,
+      median_weekly_tss: 240,
+      median_speed_change_pct: labelChange,
+      mean_speed_change_pct: labelChange,
+      q1_speed_change_pct: labelChange,
+      q3_speed_change_pct: labelChange,
+      min_speed_change_pct: labelChange,
+      max_speed_change_pct: labelChange,
+      improved_block_count: 2,
+      unchanged_block_count: 1,
+      declined_block_count: 0,
+      improvement_rate_pct: 66.7,
+      median_classification_coverage_pct: 100,
+      fully_classified_block_count: 3,
+      partially_classified_block_count: 0,
+      unknown_running_activity_count: 0,
+      block_ids: ["a", "b", "c"],
+      data_quality: "LIMITED" as const,
+      quality_flags: ["LIMITED"],
+      leave_one_out_median_min_pct: labelChange,
+      leave_one_out_median_max_pct: labelChange,
+      median_direction_stable: true,
+    }],
+    comparisons: [],
+    quality_flags: ["LIMITED"],
+    quality_reasons: ["NO_COMPARABLE_ADJACENT_GROUPS"],
+    limitations: "test",
+  };
+}
+
+it("viser terskelfrekvens fra samme analysegrunnlag som diagrammet uten nye kall", () => {
+  queries.threshold.data = thresholdPayload({
+    dose_response: thresholdDose(0.4),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      threshold_valid: true,
+      threshold_session_count: 3,
+      speed_change_pct: 0.4,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.05,
+    }],
+  });
+  selectedQueries.threshold.data = thresholdPayload({
+    dose_response: thresholdDose(1.6),
+    blocks: [{
+      start_date: "2026-03-01",
+      end_date: "2026-05-09",
+      load_start: "2026-03-22",
+      load_end: "2026-04-18",
+      threshold_valid: true,
+      threshold_session_count: 4,
+      speed_change_pct: 1.6,
+      speed_before_kmh: 12,
+      speed_after_kmh: 12.19,
+    }],
+  });
+  render(<TrainingResponseOverview />);
+  const signature = (call: (typeof calls)[number]) => `${call.hook}:${call.hr}:${call.months}:${call.enabled}:${call.fit}:${call.manual}`;
+  const before = new Set(calls.map(signature));
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByTestId("threshold-dose-response")).toHaveAttribute("data-analysis-basis", "Automatisk klassifisering");
+  expect(screen.getByText("+0,40 %")).toBeInTheDocument();
+  expect(calls.map(signature).every((item) => before.has(item))).toBe(true);
+  fireEvent.click(screen.getByLabelText(/Bruk mine vurderinger av økttype/));
+  expect(screen.getByTestId("threshold-dose-response")).toHaveAttribute(
+    "data-analysis-basis",
+    "Automatisk klassifisering med dine vurderinger",
+  );
+  expect(screen.getByText("+1,60 %")).toBeInTheDocument();
+  expect(screen.queryByText("+0,40 %")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText(/Sammenlign med standardanalysen/));
+  fireEvent.click(screen.getByRole("button", { name: "Standardanalyse" }));
+  expect(screen.getByTestId("threshold-dose-response")).toHaveAttribute("data-analysis-basis", "Automatisk klassifisering");
+  expect(screen.getByText("+0,40 %")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Valgt analyse" }));
+  expect(screen.getByText("+1,60 %")).toBeInTheDocument();
+  expect(screen.getByTestId("scatter-threshold")).toBeInTheDocument();
+});
+
+it("viser manglende terskel-dose i eldre API-respons", () => {
+  render(<TrainingResponseOverview />);
+  fireEvent.click(screen.getByRole("button", { name: "Vis detaljer for Terskeltrening" }));
+  expect(screen.getByText(/Grupperingen av terskelfrekvens finnes ikke/)).toBeInTheDocument();
 });
 
 it("formaterer korrelasjon med norsk desimaltegn", () => {

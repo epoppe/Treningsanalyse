@@ -31,6 +31,7 @@ from .load_speed_response_service import (
     load_speed_response,
     spearman_rho,
 )
+from .threshold_dose_response_service import analyze_threshold_dose_response
 
 MIN_THRESHOLD_LEVELS = 3
 HIGH_LOAD_CONFOUNDING_ABS_RHO = 0.7
@@ -185,9 +186,12 @@ def threshold_speed_response(
     correlation["valid_block_count"] = len(valid_blocks)
     correlation["excluded_block_count"] = len(blocks) - len(valid_blocks)
     confounding = _confounding(valid_blocks)
+    dose_response = analyze_threshold_dose_response(valid_blocks)
     quality_reasons = list(correlation["quality_reasons"])
     if confounding["high_load_confounding_risk"]:
         quality_reasons.append("HIGH_LOAD_CONFOUNDING_RISK")
+        if "HIGH_LOAD_CONFOUNDING_RISK" not in dose_response["quality_flags"]:
+            dose_response["quality_flags"].append("HIGH_LOAD_CONFOUNDING_RISK")
     if any("HISTORICAL_CLASSIFICATION_UNDOCUMENTED" in block["threshold_exclusion_reasons"] for block in blocks):
         quality_reasons.append("HISTORICAL_CLASSIFICATION_UNCERTAIN")
 
@@ -217,6 +221,7 @@ def threshold_speed_response(
         "status": correlation["status"],
         "correlation": correlation,
         "load_confounding": confounding,
+        "dose_response": dose_response,
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

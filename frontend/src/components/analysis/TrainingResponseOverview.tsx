@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
+import ThresholdDoseResponse from "@/components/analysis/ThresholdDoseResponse";
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import {
@@ -178,7 +179,7 @@ function fromCorrelation(
   title: string,
   description: string,
   unit: string,
-  payload: LoadSpeedResponsePayload | null | undefined,
+  payload: Omit<LoadSpeedResponsePayload, "dose_response"> | null | undefined,
   correlation: SpeedResponseCorrelation | null | undefined,
   warnings: ConfoundingWarning[],
   extraReasons: string[] = [],
@@ -584,6 +585,7 @@ export default function TrainingResponseOverview() {
   const [fitFallback, setFitFallback] = useState(false);
   const [compare, setCompare] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [thresholdCompareBasis, setThresholdCompareBasis] = useState<"selected" | "baseline">("selected");
 
   const alternative = manualReviews || fitFallback;
   const comparing = compare && alternative;
@@ -601,6 +603,10 @@ export default function TrainingResponseOverview() {
   const selectedEasy = useEasyVolumeSpeedResponse(targetHr, months, undefined, alternative, selectedBasis);
 
   const thresholdQuery = alternative ? selectedThreshold : baselineThreshold;
+  const thresholdDoseQuery = comparing && thresholdCompareBasis === "baseline" ? baselineThreshold : thresholdQuery;
+  const thresholdDoseBasis = comparing && thresholdCompareBasis === "baseline"
+    ? basisLabel(false, false)
+    : basisLabel(manualReviews, fitFallback);
   const vo2Query = alternative ? selectedVo2 : baselineVo2;
   const easyQuery = alternative ? selectedEasy : baselineEasy;
 
@@ -653,7 +659,10 @@ export default function TrainingResponseOverview() {
             key={hr}
             type="button"
             aria-pressed={targetHr === hr}
-            onClick={() => setTargetHr(hr)}
+            onClick={() => {
+              setTargetHr(hr);
+              setThresholdCompareBasis("selected");
+            }}
             className={`rounded-md px-2 py-1 text-xs ${targetHr === hr ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
           >
             {hr} bpm
@@ -666,7 +675,10 @@ export default function TrainingResponseOverview() {
             key={option}
             type="button"
             aria-pressed={months === option}
-            onClick={() => setMonths(option)}
+            onClick={() => {
+              setMonths(option);
+              setThresholdCompareBasis("selected");
+            }}
             className={`rounded-md px-2 py-1 text-xs ${months === option ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
           >
             {option} mnd
@@ -713,7 +725,10 @@ export default function TrainingResponseOverview() {
             type="checkbox"
             checked={comparing}
             disabled={!alternative}
-            onChange={(event) => setCompare(event.target.checked)}
+            onChange={(event) => {
+              setCompare(event.target.checked);
+              setThresholdCompareBasis("selected");
+            }}
           />
           <span>
             Sammenlign med standardanalysen
@@ -880,6 +895,8 @@ export default function TrainingResponseOverview() {
                         variable={row.id}
                         title={row.title}
                         targetHr={targetHr}
+                        comparisonBasis={row.id === "threshold" ? thresholdCompareBasis : undefined}
+                        onComparisonBasisChange={row.id === "threshold" ? setThresholdCompareBasis : undefined}
                         selected={{
                           blocks: blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data),
                           spearmanRho: row.spearmanRho,
@@ -906,6 +923,14 @@ export default function TrainingResponseOverview() {
                           key={`dose-${targetHr}-${months}`}
                           doseResponse={loadQuery.data?.dose_response}
                           validBlockCount={loadQuery.data?.valid_block_count}
+                        />
+                      ) : null}
+                      {row.id === "threshold" ? (
+                        <ThresholdDoseResponse
+                          key={`threshold-dose-${targetHr}-${months}-${thresholdCompareBasis}`}
+                          doseResponse={thresholdDoseQuery.data?.dose_response}
+                          loadConfounding={thresholdDoseQuery.data?.load_confounding}
+                          analysisBasis={thresholdDoseBasis}
                         />
                       ) : null}
                     </div>
