@@ -3,6 +3,7 @@
 import { useState } from "react";
 import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
 import ThresholdDoseResponse from "@/components/analysis/ThresholdDoseResponse";
+import ThresholdTimeDoseResponse from "@/components/analysis/ThresholdTimeDoseResponse";
 import Vo2DoseResponse from "@/components/analysis/Vo2DoseResponse";
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
@@ -10,6 +11,7 @@ import {
   useEasyVolumeSpeedResponse,
   useLoadSpeedResponse,
   useThresholdSpeedResponse,
+  useThresholdTimeResponse,
   useVo2SpeedResponse,
 } from "@/hooks/useAnalysisWorkspace";
 import type { ClassificationBasis } from "@/analysis/analysisApi";
@@ -32,6 +34,7 @@ import type {
   SpeedResponseBlock,
   SpeedResponseCorrelation,
   ThresholdSpeedResponsePayload,
+  ThresholdTimeResponsePayload,
   Vo2SpeedResponsePayload,
 } from "@/types/analysis";
 
@@ -39,7 +42,7 @@ const HEART_RATES = [120, 130, 140, 150, 160, 170] as const;
 const MONTH_OPTIONS = [24, 36] as const;
 const MIN_BLOCKS = 8;
 
-export type TrainingResponseId = "load" | "threshold" | "vo2" | "easy" | "long";
+export type TrainingResponseId = "load" | "threshold" | "thresholdTime" | "vo2" | "easy" | "long";
 
 export interface ConfoundingWarning {
   id: string;
@@ -61,7 +64,7 @@ export interface TrainingResponseVariable {
   directionStable: boolean | null;
   qualityReasons: string[];
   confoundingWarnings: ConfoundingWarning[];
-  loadState: "loading" | "error" | "ready";
+  loadState: "loading" | "error" | "ready" | "idle";
   errorMessage?: string;
 }
 
@@ -72,6 +75,14 @@ const REASON_LABELS: Record<string, string> = {
   INSUFFICIENT_VO2_LEVELS: "For liten variasjon i antall VO2-økter",
   INSUFFICIENT_EASY_VOLUME_LEVELS: "For liten variasjon i rolig løpsvolum",
   INSUFFICIENT_LONG_AEROBIC_LEVELS: "For liten variasjon i langturer",
+  INSUFFICIENT_THRESHOLD_TIME_LEVELS: "For liten variasjon i tid nær terskelpuls",
+  INSUFFICIENT_ACTIVITY_COVERAGE: "For lav aktivitetsdekning for tid nær terskelpuls",
+  INSUFFICIENT_DURATION_COVERAGE: "For lav varighetsdekning for tid nær terskelpuls",
+  INSUFFICIENT_HR_COVERAGE: "For lav samlet pulsdekning",
+  MISSING_ACTIVITY_DURATION: "Manglende aktivitetsvarighet",
+  MISSING_FIT_TIMESERIES: "Manglende FIT-tidsserie",
+  MISSING_HISTORICAL_LT2: "Manglende historisk terskelpuls",
+  ZERO_OBSERVED_WITH_INCOMPLETE_COVERAGE: "Null observerte minutter med ufullstendig dekning er ikke dokumentert fravær av trening nær terskelpuls",
   NO_SPEED_CHANGE_VARIATION: "For liten variasjon i løpsfremgang",
   INSUFFICIENT_DATA: "Utilstrekkelig datagrunnlag",
   MISSING_HISTORICAL_THRESHOLDS: "Manglende historiske terskelverdier",
@@ -397,6 +408,7 @@ export function normalizeTrainingResponses(input: {
 }
 
 export function insufficientSummary(variable: TrainingResponseVariable) {
+  if (variable.loadState === "idle") return "Ikke beregnet";
   if (variable.validBlockCount != null && variable.validBlockCount < MIN_BLOCKS) {
     return `${variable.validBlockCount} av ${MIN_BLOCKS} nødvendige analyseperioder`;
   }
@@ -542,13 +554,99 @@ function queryMessage(query: { isError: boolean; error: unknown }) {
   return query.error instanceof Error ? query.error.message : "API-feil";
 }
 
+function thresholdTimeRow(
+  query: { data?: ThresholdTimeResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  activated: boolean,
+): TrainingResponseVariable {
+  const description = "Registrert tid med puls nær historisk terskelpuls i alle relevante løpeturer.";
+  const unit = "Minutter nær LT2 per uke";
+  if (!activated) {
+    return {
+      id: "thresholdTime",
+      title: "Tid nær terskelpuls",
+      description,
+      unit,
+      status: null,
+      spearmanRho: null,
+      validBlockCount: null,
+      possibleBlockCount: null,
+      excludedBlockCount: null,
+      leaveOneOutMinRho: null,
+      leaveOneOutMaxRho: null,
+      directionStable: null,
+      qualityReasons: [],
+      confoundingWarnings: [],
+      loadState: "idle",
+    };
+  }
+  if (query.isLoading) {
+    return {
+      id: "thresholdTime",
+      title: "Tid nær terskelpuls",
+      description,
+      unit,
+      status: null,
+      spearmanRho: null,
+      validBlockCount: null,
+      possibleBlockCount: null,
+      excludedBlockCount: null,
+      leaveOneOutMinRho: null,
+      leaveOneOutMaxRho: null,
+      directionStable: null,
+      qualityReasons: [],
+      confoundingWarnings: [],
+      loadState: "loading",
+    };
+  }
+  if (query.isError) {
+    return {
+      id: "thresholdTime",
+      title: "Tid nær terskelpuls",
+      description,
+      unit,
+      status: null,
+      spearmanRho: null,
+      validBlockCount: null,
+      possibleBlockCount: null,
+      excludedBlockCount: null,
+      leaveOneOutMinRho: null,
+      leaveOneOutMaxRho: null,
+      directionStable: null,
+      qualityReasons: [],
+      confoundingWarnings: [],
+      loadState: "error",
+      errorMessage: queryMessage(query),
+    };
+  }
+  const warnings = query.data?.load_confounding?.high_load_confounding_risk
+    ? [{
+        id: "threshold-time-load",
+        text: (query.data.load_confounding.spearman_rho ?? 0) < 0
+          ? "Perioder med flere minutter nær terskelpuls hadde også lavere samlet treningsbelastning. Det er vanskelig å skille betydningen av disse."
+          : "Perioder med flere minutter nær terskelpuls hadde også høyere samlet treningsbelastning. Det er vanskelig å skille betydningen av disse.",
+      }]
+    : [];
+  return fromCorrelation(
+    "thresholdTime",
+    "Tid nær terskelpuls",
+    description,
+    unit,
+    query.data,
+    query.data?.correlation,
+    warnings,
+    query.data?.quality_reasons || [],
+  );
+}
+
 function rowsFromQueries(
   loadQuery: { data?: LoadSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
   thresholdQuery: { data?: ThresholdSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
   vo2Query: { data?: Vo2SpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
   easyQuery: { data?: EasyVolumeSpeedResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  thresholdTimeQuery: { data?: ThresholdTimeResponsePayload; isLoading: boolean; isError: boolean; error: unknown },
+  thresholdTimeActivated: boolean,
 ) {
-  return normalizeTrainingResponses({
+  const rows = normalizeTrainingResponses({
     load: loadQuery.data,
     threshold: thresholdQuery.data,
     vo2: vo2Query.data,
@@ -562,6 +660,9 @@ function rowsFromQueries(
     vo2Error: queryMessage(vo2Query),
     easyError: queryMessage(easyQuery),
   });
+  const thresholdIndex = rows.findIndex((row) => row.id === "threshold");
+  rows.splice(thresholdIndex + 1, 0, thresholdTimeRow(thresholdTimeQuery, thresholdTimeActivated));
+  return rows;
 }
 
 function hasBlocks(blocks: SpeedResponseBlock[] | undefined) {
@@ -588,6 +689,7 @@ export default function TrainingResponseOverview() {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [thresholdCompareBasis, setThresholdCompareBasis] = useState<"selected" | "baseline">("selected");
   const [vo2CompareBasis, setVo2CompareBasis] = useState<"selected" | "baseline">("selected");
+  const [thresholdTimeActivated, setThresholdTimeActivated] = useState(false);
 
   const alternative = manualReviews || fitFallback;
   const comparing = compare && alternative;
@@ -615,11 +717,14 @@ export default function TrainingResponseOverview() {
     ? basisLabel(false, false)
     : basisLabel(manualReviews, fitFallback);
   const easyQuery = alternative ? selectedEasy : baselineEasy;
+  const thresholdTimeQuery = useThresholdTimeResponse(targetHr, months, undefined, thresholdTimeActivated);
 
-  const rows = rowsFromQueries(loadQuery, thresholdQuery, vo2Query, easyQuery);
-  const baselineRows = comparing ? rowsFromQueries(loadQuery, baselineThreshold, baselineVo2, baselineEasy) : rows;
+  const rows = rowsFromQueries(loadQuery, thresholdQuery, vo2Query, easyQuery, thresholdTimeQuery, thresholdTimeActivated);
+  const baselineRows = comparing
+    ? rowsFromQueries(loadQuery, baselineThreshold, baselineVo2, baselineEasy, thresholdTimeQuery, thresholdTimeActivated)
+    : rows;
 
-  const allLoading = rows.every((row) => row.loadState === "loading");
+  const allLoading = rows.filter((row) => row.loadState !== "idle").every((row) => row.loadState === "loading");
   if (allLoading) return <AnalysisSkeleton className="h-72" />;
 
   const manualGroups = groupManualSummaries([
@@ -777,6 +882,16 @@ export default function TrainingResponseOverview() {
                 </p>
               </div>
 
+              {row.id === "thresholdTime" && !thresholdTimeActivated ? (
+                <button
+                  type="button"
+                  className="mt-2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white"
+                  onClick={() => setThresholdTimeActivated(true)}
+                >
+                  Beregn historisk tid nær terskelpuls
+                </button>
+              ) : null}
+
               {row.loadState === "error" ? (
                 <AnalysisError
                   title={`Kunne ikke hente ${row.title.toLowerCase()}`}
@@ -786,6 +901,7 @@ export default function TrainingResponseOverview() {
                     if (row.id === "threshold") thresholdQuery.refetch();
                     if (row.id === "vo2") vo2Query.refetch();
                     if (row.id === "easy" || row.id === "long") easyQuery.refetch();
+                    if (row.id === "thresholdTime") thresholdTimeQuery.refetch();
                   }}
                 />
               ) : null}
@@ -795,12 +911,12 @@ export default function TrainingResponseOverview() {
                   title={row.title}
                   baseline={baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable}
                   selected={row}
-                  loadIndependent={row.id === "load"}
+                  loadIndependent={row.id === "load" || row.id === "thresholdTime"}
                   baselineBlocks={
                     row.id === "load"
                       ? loadBlockIds(loadQuery.data)
                       : includedBlockIds(
-                          blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data),
+                          blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data, thresholdTimeQuery.data),
                           validityFor(row.id),
                         )
                   }
@@ -808,15 +924,15 @@ export default function TrainingResponseOverview() {
                     row.id === "load"
                       ? loadBlockIds(loadQuery.data)
                       : includedBlockIds(
-                          blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data),
+                          blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data, thresholdTimeQuery.data),
                           validityFor(row.id),
                         )
                   }
                   blocksComparable={
                     row.id === "load"
                       ? hasBlocks(loadQuery.data?.blocks)
-                      : hasBlocks(blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data))
-                        && hasBlocks(blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data))
+                      : hasBlocks(blocksFor(row.id, loadQuery.data, baselineThreshold.data, baselineVo2.data, baselineEasy.data, thresholdTimeQuery.data))
+                        && hasBlocks(blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data, thresholdTimeQuery.data))
                   }
                   onRetryBaseline={() => {
                     if (row.id === "threshold") baselineThreshold.refetch();
@@ -919,7 +1035,7 @@ export default function TrainingResponseOverview() {
                               : undefined
                         }
                         selected={{
-                          blocks: blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data),
+                          blocks: blocksFor(row.id, loadQuery.data, thresholdQuery.data, vo2Query.data, easyQuery.data, thresholdTimeQuery.data),
                           spearmanRho: row.spearmanRho,
                           status: row.status,
                           validBlockCount: row.validBlockCount,
@@ -932,6 +1048,7 @@ export default function TrainingResponseOverview() {
                             baselineThreshold.data,
                             baselineVo2.data,
                             baselineEasy.data,
+                            thresholdTimeQuery.data,
                           ),
                           spearmanRho: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).spearmanRho,
                           status: (baselineRows.find((item) => item.id === row.id) as TrainingResponseVariable).status,
@@ -953,6 +1070,9 @@ export default function TrainingResponseOverview() {
                           loadConfounding={thresholdDoseQuery.data?.load_confounding}
                           analysisBasis={thresholdDoseBasis}
                         />
+                      ) : null}
+                      {row.id === "thresholdTime" ? (
+                        <ThresholdTimeDoseResponse payload={thresholdTimeQuery.data} />
                       ) : null}
                       {row.id === "vo2" ? (
                         <Vo2DoseResponse

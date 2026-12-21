@@ -2,7 +2,7 @@
 
 `GET /api/activities/{activity_id}/threshold-time` er skrivebeskyttet. Endepunktet beregner registrert tid med puls nær historisk LT2 for én løpeaktivitet. Det skriver ikke til databasen, kaller ikke Garmin og leser ikke aktivitetslisten.
 
-Dette er ikke en historisk dose-respons-analyse, og målingen endrer ikke øktklassifisering, pulssoner, TSS, coaching eller readiness.
+Dette er ikke en historisk dose-respons-analyse, og målingen endrer ikke øktklassifisering, pulssoner, TSS, coaching eller readiness. Den historiske sammenhengen mellom ukentlig tid nær terskelpuls og senere løpsfart er beskrevet i `docs/THRESHOLD_TIME_RESPONSE.md`.
 
 ## Forskjell fra eksisterende intensitetsfordeling
 

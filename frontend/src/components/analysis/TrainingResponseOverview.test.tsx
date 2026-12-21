@@ -162,6 +162,7 @@ const queries = {
   threshold: { isLoading: false, isError: false, error: null as Error | null, data: thresholdPayload() as ThresholdSpeedResponsePayload | undefined, refetch: jest.fn() },
   vo2: { isLoading: false, isError: false, error: null as Error | null, data: vo2Payload() as Vo2SpeedResponsePayload | undefined, refetch: jest.fn() },
   easy: { isLoading: false, isError: false, error: null as Error | null, data: easyPayload() as EasyVolumeSpeedResponsePayload | undefined, refetch: jest.fn() },
+  thresholdTime: { isLoading: false, isError: false, error: null as Error | null, data: undefined as undefined, refetch: jest.fn() },
 };
 
 const selectedQueries = {
@@ -209,6 +210,10 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     });
     return basis?.useFitIntervalFallback || basis?.useManualSessionReviews ? selectedQueries.vo2 : queries.vo2;
   },
+  useThresholdTimeResponse: (hr: number, months: number, _day: string | undefined, enabled = false) => {
+    calls.push({ hook: "thresholdTime", hr, months, enabled, fit: false, manual: false });
+    return queries.thresholdTime;
+  },
   useEasyVolumeSpeedResponse: (
     hr: number,
     months: number,
@@ -234,6 +239,7 @@ beforeEach(() => {
   queries.threshold = { isLoading: false, isError: false, error: null, data: thresholdPayload(), refetch: jest.fn() };
   queries.vo2 = { isLoading: false, isError: false, error: null, data: vo2Payload(), refetch: jest.fn() };
   queries.easy = { isLoading: false, isError: false, error: null, data: easyPayload(), refetch: jest.fn() };
+  queries.thresholdTime = { isLoading: false, isError: false, error: null, data: undefined, refetch: jest.fn() };
   selectedQueries.threshold = { isLoading: false, isError: false, error: null, data: thresholdPayload(), refetch: jest.fn(), isFetching: false };
   selectedQueries.vo2 = { isLoading: false, isError: false, error: null, data: vo2Payload(), refetch: jest.fn(), isFetching: false };
   selectedQueries.easy = { isLoading: false, isError: false, error: null, data: easyPayload(), refetch: jest.fn(), isFetching: false };
@@ -241,7 +247,7 @@ beforeEach(() => {
 
 it("viser alle fem treningsvariabler i fast rekkefølge", () => {
   render(<TrainingResponseOverview />);
-  const titles = ["Samlet treningsbelastning", "Terskeltrening", "VO2-intervaller", "Rolig løpsvolum", "Langturer"];
+  const titles = ["Samlet treningsbelastning", "Terskeltrening", "Tid nær terskelpuls", "VO2-intervaller", "Rolig løpsvolum", "Langturer"];
   const nodes = titles.map((title) => screen.getByText(title));
   for (let index = 0; index < nodes.length - 1; index += 1) {
     expect(nodes[index].compareDocumentPosition(nodes[index + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

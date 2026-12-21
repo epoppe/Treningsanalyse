@@ -8,12 +8,12 @@ import type {
   Vo2SpeedResponsePayload,
 } from "@/types/analysis";
 
-export type TrainingResponseVariableId = "load" | "threshold" | "vo2" | "easy" | "long";
+export type TrainingResponseVariableId = "load" | "threshold" | "thresholdTime" | "vo2" | "easy" | "long";
 
 export const RHO_CHANGE_MARK = 0.2;
 export const SIGN_CHANGE_MIN_ABS_RHO = 0.1;
 
-export type BlockValidity = "valid" | "threshold_valid" | "vo2_valid" | "easy_volume_valid";
+export type BlockValidity = "valid" | "threshold_valid" | "vo2_valid" | "easy_volume_valid" | "threshold_time_valid";
 
 export interface BlockSetComparison {
   identical: boolean;
@@ -170,6 +170,7 @@ export function validityFor(id: TrainingResponseVariableId): BlockValidity {
   if (id === "threshold") return "threshold_valid";
   if (id === "vo2") return "vo2_valid";
   if (id === "easy" || id === "long") return "easy_volume_valid";
+  if (id === "thresholdTime") return "threshold_time_valid";
   return "valid";
 }
 
@@ -179,9 +180,11 @@ export function blocksFor(
   threshold?: ThresholdSpeedResponsePayload,
   vo2?: Vo2SpeedResponsePayload,
   easy?: EasyVolumeSpeedResponsePayload,
+  thresholdTime?: { blocks?: SpeedResponseBlock[] } | null,
 ): SpeedResponseBlock[] | undefined {
   if (id === "load") return load?.blocks;
   if (id === "threshold") return threshold?.blocks;
   if (id === "vo2") return vo2?.blocks;
+  if (id === "thresholdTime") return thresholdTime?.blocks;
   return easy?.blocks;
 }

@@ -1013,6 +1013,10 @@ export interface SpeedResponseBlock {
   vo2_session_count?: number | null;
   easy_session_minutes_per_week?: number | null;
   long_aerobic_minutes?: number | null;
+  near_lt2_minutes_per_week?: number | null;
+  hr_coverage_pct?: number | null;
+  threshold_time_valid?: boolean;
+  threshold_time_exclusion_reasons?: string[];
   speed_before_kmh?: number | null;
   speed_after_kmh?: number | null;
   speed_change_kmh?: number | null;
@@ -1301,6 +1305,52 @@ export interface Vo2SpeedResponsePayload extends ClassifiedSpeedResponsePayload 
   load_confounding: SpeedResponseAssociation;
   threshold_confounding: SpeedResponseAssociation;
   dose_response?: Vo2DoseResponsePayload | null;
+}
+
+export type ThresholdTimeDoseGroupId =
+  | "UNDER_15"
+  | "FROM_15_TO_30"
+  | "FROM_30_TO_45"
+  | "FROM_45_TO_60"
+  | "FROM_60";
+
+export interface ThresholdTimeDoseResponseGroup {
+  group_id: ThresholdTimeDoseGroupId;
+  lower_bound_minutes: number;
+  upper_bound_minutes: number | null;
+  block_count: number;
+  median_near_lt2_minutes_per_week: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  q1_speed_change_pct: number | null;
+  q3_speed_change_pct: number | null;
+  improved_block_count: number;
+  improvement_rate_pct: number | null;
+  median_hr_coverage_pct: number | null;
+  block_ids: string[];
+  data_quality: ThresholdDoseDataQuality;
+}
+
+export interface ThresholdTimeDoseResponsePayload {
+  status: "INSUFFICIENT_DATA" | "DESCRIPTIVE_ONLY";
+  groups: ThresholdTimeDoseResponseGroup[];
+  group_count_with_data: number;
+  limitations: string;
+}
+
+export interface ThresholdTimeResponsePayload extends Omit<LoadSpeedResponsePayload, "dose_response"> {
+  status: SpeedResponseStatus;
+  running_activity_count: number;
+  activities_with_fit_count: number;
+  activities_with_historical_lt2_count: number;
+  measurable_activity_count: number;
+  fit_coverage_pct: number | null;
+  historical_lt2_coverage_pct: number | null;
+  hr_coverage_pct: number | null;
+  median_near_lt2_minutes_per_week: number | null;
+  load_confounding: SpeedResponseAssociation;
+  dose_response: ThresholdTimeDoseResponsePayload;
+  calculation_seconds?: number;
 }
 
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
