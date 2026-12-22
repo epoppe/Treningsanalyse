@@ -314,6 +314,21 @@ export function useQualitySessionSpacing(
   });
 }
 
+export function useRestingHrSpeedResponse(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: ["analysis", "resting-hr-speed-response", targetHrBpm, months, day ?? null],
+    queryFn: () => analysisApi.restingHrSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useSleepSpeedResponse(
   targetHrBpm: number,
   months: number,
