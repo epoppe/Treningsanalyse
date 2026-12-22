@@ -153,6 +153,7 @@ test_*.py
 !backend/tests/test_load_dose_response.py
 !backend/tests/test_individual_load_range.py
 !backend/tests/test_individual_session_frequency.py
+!backend/tests/test_training_response_evidence.py
 !backend/tests/test_threshold_speed_response.py
 !backend/tests/test_threshold_dose_response.py
 !backend/tests/test_vo2_speed_response.py
@@ -239,6 +240,7 @@ test_*.py
 !docs/RESTING_HR_SPEED_RESPONSE.md
 !docs/QUALITY_SESSION_SPACING.md
 !docs/RECOVERY_ANALYSIS_COVERAGE.md
+!docs/TRAINING_RESPONSE_EVIDENCE.md
 !docs/COACHING_V8_AUDIT.md
 !docs/COACHING_V9_OPERATIONAL_AUDIT.md
 !docs/COACHING_MODEL_GOVERNANCE.md

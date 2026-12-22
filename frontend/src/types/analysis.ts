@@ -1170,6 +1170,7 @@ export interface IndividualLoadRangeGroup {
   early_period_summary: IndividualLoadRangeHalfSummary;
   late_period_summary: IndividualLoadRangeHalfSummary;
   quality_reasons: string[];
+  block_ids?: string[];
 }
 
 export interface IndividualLoadRangesPayload {
@@ -1325,6 +1326,7 @@ export interface IndividualFrequencyGroup {
   quality_reasons: string[];
   quality_flags: string[];
   median_threshold_session_count?: number | null;
+  block_ids?: string[];
 }
 
 export interface IndividualFrequencyRangesPayload {
@@ -2048,6 +2050,91 @@ export interface RecoveryAnalysisCoveragePayload {
   sleep_calculation_count: number;
   limitations: string;
   calculation_seconds: number;
+}
+
+export interface TrainingResponseEvidenceGroup {
+  group_id: string | null;
+  block_count: number;
+  early_block_count?: number | null;
+  late_block_count?: number | null;
+  early_median_speed_change_pct?: number | null;
+  late_median_speed_change_pct?: number | null;
+  observed_min_weekly_tss?: number | null;
+  observed_max_weekly_tss?: number | null;
+  observed_min_session_count?: number | null;
+  observed_max_session_count?: number | null;
+}
+
+export interface TrainingResponseEvidenceAnalysis {
+  analysis_id: string;
+  status: string;
+  original_status: string | null;
+  possible_block_count: number | null;
+  valid_block_count: number | null;
+  consistency_block_count: number | null;
+  qualified_group_count: number | null;
+  qualified_groups: TrainingResponseEvidenceGroup[];
+  quality_flags: string[];
+  quality_reasons: string[];
+  limitations: string | null;
+  block_ids: string[] | null;
+  provenance_complete: boolean;
+  exclusion_counts?: Record<string, number>;
+}
+
+export interface TrainingResponseEvidenceOverlap {
+  known: boolean;
+  reason: string | null;
+  membership_sum: number | null;
+  unique_block_count: number | null;
+  unique_counts: Record<string, number | null>;
+  pairwise_shared_counts: Record<string, number> | null;
+  shared_by_all_three: number | null;
+  blocks_in_exactly_one: number | null;
+  blocks_in_exactly_two: number | null;
+  blocks_in_exactly_three: number | null;
+}
+
+export interface TrainingResponseEvidencePayload {
+  status: string;
+  analysis_context: {
+    as_of_date: string;
+    target_hr_bpm: number;
+    months: number;
+    start_date: string | null;
+    end_date: string | null;
+    reference_days: number;
+    load_days: number;
+    follow_up_days: number;
+    threshold_classification_basis: {
+      use_fit_interval_fallback: boolean;
+      use_manual_session_reviews: boolean;
+    };
+    vo2_classification_basis: {
+      use_fit_interval_fallback: boolean;
+      use_manual_session_reviews: boolean;
+    };
+  };
+  analyses: TrainingResponseEvidenceAnalysis[];
+  evidence_overlap: TrainingResponseEvidenceOverlap;
+  observed_co_occurrences: Array<{
+    block_count: number;
+    observed_together: Record<string, string[]>;
+  }> | null;
+  quality_reasons: string[];
+  quality_flags: string[];
+  limitations: string;
+  recovery_context: {
+    status: string;
+    note: string;
+  };
+  calculation_seconds: number;
+  load_counts?: {
+    segment_load_count: number;
+    daily_load_count: number;
+    classification_count: number;
+    garmin_call_count: number;
+  };
 }
 
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {

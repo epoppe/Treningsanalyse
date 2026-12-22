@@ -214,6 +214,22 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     refetch: jest.fn(),
     isFetching: false,
   }),
+  useTrainingResponseEvidence: (
+    hr: number,
+    months: number,
+    _day: string | undefined,
+    enabled = false,
+  ) => {
+    calls.push({ hook: "evidence", hr, months, enabled });
+    return {
+      isLoading: false,
+      isError: false,
+      error: null,
+      data: undefined,
+      refetch: jest.fn(),
+      isFetching: false,
+    };
+  },
 }));
 
 beforeEach(() => {

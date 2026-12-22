@@ -212,6 +212,7 @@ def _group_result(
             continue
         qualified.append(
             {
+                "identity": identity,
                 "session_count": int(session_count(block.get(count_key)) or 0),
                 "threshold_session_count": _integer_count(block.get("threshold_session_count")),
                 "average_weekly_tss": float(block["average_weekly_tss"]),
@@ -263,6 +264,7 @@ def _group_result(
         "late_period_summary": late_summary,
         "quality_reasons": reasons,
         "quality_flags": warnings,
+        "block_ids": [row["identity"] for row in qualified],
     }
     if include_threshold:
         threshold_counts = [

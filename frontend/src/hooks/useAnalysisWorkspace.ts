@@ -268,6 +268,22 @@ export function useVo2SpeedResponse(
   });
 }
 
+export function useTrainingResponseEvidence(
+  targetHrBpm: number,
+  months: number,
+  day?: string,
+  enabled = false,
+  basis?: ClassificationBasis,
+) {
+  return useQuery({
+    queryKey: speedResponseQueryKey("training-response-evidence", targetHrBpm, months, day, basis),
+    queryFn: () => analysisApi.trainingResponseEvidence(targetHrBpm, months, day, basis),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
 export function useThresholdTimeResponse(
   targetHrBpm: number,
   months: number,

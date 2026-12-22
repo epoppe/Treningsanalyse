@@ -12,6 +12,7 @@ import ThresholdTimeDoseResponse from "@/components/analysis/ThresholdTimeDoseRe
 import Vo2DoseResponse from "@/components/analysis/Vo2DoseResponse";
 import Vo2WorkDurationResponse from "@/components/analysis/Vo2WorkDurationResponse";
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
+import TrainingResponseEvidence from "@/components/analysis/TrainingResponseEvidence";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import {
   useEasyVolumeSpeedResponse,
@@ -1272,6 +1273,7 @@ export default function TrainingResponseOverview() {
         </div>
       ) : null}
 
+      <TrainingResponseEvidence targetHrBpm={targetHr} months={months} basis={selectedBasis} />
       <RecoveryAnalysisCoverage targetHrBpm={targetHr} basis={selectedBasis} />
       <SleepSpeedResponse targetHrBpm={targetHr} />
       <HrvSpeedResponse targetHrBpm={targetHr} />
