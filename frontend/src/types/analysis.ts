@@ -1769,6 +1769,67 @@ export interface HrvSpeedResponsePayload {
   calculation_seconds: number;
 }
 
+export interface RestingHrSpeedGroup {
+  group: "BELOW_BASELINE" | "NEAR_BASELINE" | "ABOVE_BASELINE" | string;
+  activity_count: number;
+  median_resting_hr_bpm: number | null;
+  median_baseline_hr_bpm: number | null;
+  median_deviation_bpm: number | null;
+  median_speed_kmh: number | null;
+  median_pace_seconds_per_km: number | null;
+  q1_speed_kmh: number | null;
+  q3_speed_kmh: number | null;
+  median_actual_hr: number | null;
+  median_temperature_c: number | null;
+  temperature_coverage_pct: number | null;
+  quality: string;
+}
+
+export interface RestingHrSpeedResponsePayload {
+  status: string;
+  target_hr_bpm: number;
+  analysis_period: {
+    as_of_date: string;
+    months: number;
+    start: string;
+    end: string;
+  };
+  coverage: {
+    eligible_activity_count: number;
+    eligible_day_count: number;
+    matched_resting_hr_count: number;
+    valid_baseline_count: number;
+    valid_observation_count: number;
+    resting_hr_coverage_pct: number | null;
+    analysis_coverage_pct: number | null;
+    excluded_activity_count: number;
+    exclusion_counts: Record<string, number>;
+    first_observation_date: string | null;
+    last_observation_date: string | null;
+  };
+  baseline_method: {
+    description: string;
+    window_days: number;
+    minimum_valid_days: number;
+    excludes_exposure_day: boolean;
+    uses_seven_day_average: boolean;
+  };
+  correlation: {
+    status: string;
+    spearman_rho: number | null;
+    quality_reasons: string[];
+    minimum_observations: number;
+    minimum_span_days: number;
+    minimum_deviation_iqr_bpm: number;
+  };
+  resting_hr_groups: RestingHrSpeedGroup[];
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+  parameters: Record<string, number | boolean>;
+  calculation_seconds: number;
+}
+
 export interface QualitySessionSpacingGroup {
   group: "SHORT" | "AROUND_48H" | "AROUND_72H" | "AROUND_96H" | "LONG" | string;
   session_pair_count: number;

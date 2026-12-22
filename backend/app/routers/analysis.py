@@ -35,6 +35,10 @@ from ..services.quality_session_spacing_response_service import (
     DEFAULT_MONTHS as QUALITY_SPACING_DEFAULT_MONTHS,
     quality_session_spacing_response,
 )
+from ..services.resting_hr_speed_response_service import (
+    DEFAULT_MONTHS as RESTING_HR_SPEED_DEFAULT_MONTHS,
+    resting_hr_speed_response,
+)
 from ..services.sleep_speed_response_service import (
     DEFAULT_MONTHS as SLEEP_SPEED_DEFAULT_MONTHS,
     sleep_speed_response,
@@ -637,6 +641,22 @@ def get_hrv_speed_response(
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
     try:
         return hrv_speed_response(db, as_of_date or day or date.today(), months, target_hr_bpm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/resting-hr-speed-response")
+def get_resting_hr_speed_response(
+    target_hr_bpm: float = Query(DEFAULT_TARGET_HR_BPM),
+    months: int = Query(RESTING_HR_SPEED_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return resting_hr_speed_response(db, as_of_date or day or date.today(), months, target_hr_bpm)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
