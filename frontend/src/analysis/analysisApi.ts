@@ -33,6 +33,7 @@ import type {
   HrvSpeedResponsePayload,
   RestingHrSpeedResponsePayload,
   QualitySessionSpacingPayload,
+  RecoveryAnalysisCoveragePayload,
 } from "@/types/analysis";
 
 export type AnalysisRangeOpts = {
@@ -59,6 +60,21 @@ export function speedResponseParams(
   if (basis?.useFitIntervalFallback) params.set("use_fit_interval_fallback", "true");
   if (basis?.useManualSessionReviews) params.set("use_manual_session_reviews", "true");
   return params;
+}
+
+export function recoveryCoverageQueryKey(
+  targetHrBpm: number,
+  day?: string,
+  basis?: ClassificationBasis,
+) {
+  return [
+    "analysis",
+    "recovery-analysis-coverage",
+    targetHrBpm,
+    day ?? null,
+    Boolean(basis?.useFitIntervalFallback),
+    Boolean(basis?.useManualSessionReviews),
+  ] as const;
 }
 
 export function speedResponseQueryKey(
@@ -226,6 +242,15 @@ export const analysisApi = {
   qualitySessionSpacing: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
     const params = speedResponseParams(targetHrBpm, months, day, basis);
     return getJson<QualitySessionSpacingPayload>(`/api/analysis/personal/quality-session-spacing?${params.toString()}`);
+  },
+  recoveryAnalysisCoverage: (targetHrBpm = 150, day?: string, basis?: ClassificationBasis) => {
+    const params = new URLSearchParams({ target_hr_bpm: String(targetHrBpm) });
+    if (day) params.set("day", day);
+    if (basis?.useFitIntervalFallback) params.set("use_fit_interval_fallback", "true");
+    if (basis?.useManualSessionReviews) params.set("use_manual_session_reviews", "true");
+    return getJson<RecoveryAnalysisCoveragePayload>(
+      `/api/analysis/personal/recovery-analysis-coverage?${params.toString()}`,
+    );
   },
   easyVolumeSpeedResponse: (targetHrBpm = 150, months = 36, day?: string, basis?: ClassificationBasis) => {
     const params = speedResponseParams(targetHrBpm, months, day, basis);

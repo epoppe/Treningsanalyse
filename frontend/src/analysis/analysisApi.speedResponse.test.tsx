@@ -1,4 +1,4 @@
-import { speedResponseParams, speedResponseQueryKey } from "./analysisApi";
+import { recoveryCoverageQueryKey, speedResponseParams, speedResponseQueryKey } from "./analysisApi";
 
 it("sender klassifiseringsparametere bare når de er aktivert", () => {
   expect(speedResponseParams(150, 36).toString()).toBe("target_hr_bpm=150&months=36");
@@ -50,4 +50,12 @@ it("skiller cache-nøkler på puls, historikk, dato og klassifiseringsgrunnlag",
     false,
     false,
   ]);
+});
+
+it("skiller dekningsnøkkel på puls, dato og klassifisering", () => {
+  const baseline = recoveryCoverageQueryKey(150);
+  expect(recoveryCoverageQueryKey(140)).not.toEqual(baseline);
+  expect(recoveryCoverageQueryKey(150, "2026-12-21")).not.toEqual(baseline);
+  expect(recoveryCoverageQueryKey(150, undefined, { useManualSessionReviews: true })).not.toEqual(baseline);
+  expect(recoveryCoverageQueryKey(150, undefined, { useFitIntervalFallback: true })).not.toEqual(baseline);
 });

@@ -310,6 +310,7 @@ def hrv_speed_response(
     as_of: date,
     months: int = DEFAULT_MONTHS,
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
+    loaded: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     if months not in ALLOWED_HISTORY_MONTHS:
@@ -319,7 +320,8 @@ def hrv_speed_response(
         raise ValueError("target_hr_bpm må være 120, 130, 140, 150, 160 eller 170")
 
     window = history_window(as_of, months)
-    loaded = load_speed_observations(db, as_of, window["start"], window["end"])
+    if loaded is None:
+        loaded = load_speed_observations(db, as_of, window["start"], window["end"])
     observations = [row for row in loaded["observations"] if row["target_hr_bpm"] == target]
     activity_ids = [row["activity_id"] for row in observations]
     starts: dict[str, datetime] = {}
@@ -482,6 +484,7 @@ def hrv_speed_response(
         "coverage": {
             "eligible_activity_count": eligible,
             "matched_hrv_count": len(matched_candidates),
+            "selected_night_count": len(selected),
             "valid_baseline_count": baseline_ready,
             "valid_observation_count": len(valid),
             "hrv_coverage_pct": None if eligible == 0 else 100.0 * len(matched_candidates) / eligible,

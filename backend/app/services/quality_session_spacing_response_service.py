@@ -257,6 +257,7 @@ def quality_session_spacing_response(
     storage: Optional[DataStorage] = None,
     use_fit_interval_fallback: bool = False,
     use_manual_session_reviews: bool = False,
+    loaded: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     if months not in ALLOWED_HISTORY_MONTHS:
@@ -277,7 +278,8 @@ def quality_session_spacing_response(
         use_manual_session_reviews=use_manual_session_reviews,
         as_of_date=as_of,
     )
-    loaded = load_speed_observations(db, as_of, window["start"], window["end"])
+    if loaded is None:
+        loaded = load_speed_observations(db, as_of, window["start"], window["end"])
     speed_by_id = {
         row["activity_id"]: row
         for row in loaded["observations"]

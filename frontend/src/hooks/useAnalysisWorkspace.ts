@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { analysisApi, speedResponseQueryKey, type AnalysisRangeOpts, type ClassificationBasis } from "@/analysis/analysisApi";
+import { analysisApi, recoveryCoverageQueryKey, speedResponseQueryKey, type AnalysisRangeOpts, type ClassificationBasis } from "@/analysis/analysisApi";
 
 export function useAnalysisCatalog() {
   return useQuery({
@@ -323,6 +323,21 @@ export function useRestingHrSpeedResponse(
   return useQuery({
     queryKey: ["analysis", "resting-hr-speed-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.restingHrSpeedResponse(targetHrBpm, months, day),
+    enabled,
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function useRecoveryAnalysisCoverage(
+  targetHrBpm: number,
+  day?: string,
+  enabled = false,
+  basis?: ClassificationBasis,
+) {
+  return useQuery({
+    queryKey: recoveryCoverageQueryKey(targetHrBpm, day, basis),
+    queryFn: () => analysisApi.recoveryAnalysisCoverage(targetHrBpm, day, basis),
     enabled,
     staleTime: 60_000,
     retry: 1,
