@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
+import IndividualFrequencyRanges from "@/components/analysis/IndividualFrequencyRanges";
 import type {
+  IndividualFrequencyRangesPayload,
   SpeedResponseAssociation,
   ThresholdDoseGroupId,
   ThresholdDoseResponseGroup,
@@ -42,6 +44,7 @@ interface ThresholdDoseResponseProps {
   doseResponse?: ThresholdDoseResponsePayload | null;
   loadConfounding?: SpeedResponseAssociation | null;
   analysisBasis?: string;
+  individualFrequencyRanges?: IndividualFrequencyRangesPayload | null;
 }
 
 function groupLabel(groupId: string) {
@@ -86,6 +89,7 @@ export default function ThresholdDoseResponse({
   doseResponse,
   loadConfounding,
   analysisBasis,
+  individualFrequencyRanges,
 }: ThresholdDoseResponseProps) {
   const [open, setOpen] = useState(false);
   const populated = (doseResponse?.groups || []).filter((group) => group.block_count > 0);
@@ -248,6 +252,8 @@ export default function ThresholdDoseResponse({
           ))}
         </ul>
       ) : null}
+
+      <IndividualFrequencyRanges ranges={individualFrequencyRanges} groupLabels={GROUP_LABELS} />
     </section>
   );
 }

@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
+import IndividualFrequencyRanges from "@/components/analysis/IndividualFrequencyRanges";
 import type {
+  IndividualFrequencyRangesPayload,
   SpeedResponseAssociation,
   Vo2DoseGroupId,
   Vo2DoseResponseGroup,
@@ -42,6 +44,7 @@ interface Vo2DoseResponseProps {
   loadConfounding?: SpeedResponseAssociation | null;
   thresholdConfounding?: SpeedResponseAssociation | null;
   analysisBasis?: string;
+  individualFrequencyRanges?: IndividualFrequencyRangesPayload | null;
 }
 
 function groupLabel(groupId: string) {
@@ -108,6 +111,7 @@ export default function Vo2DoseResponse({
   loadConfounding,
   thresholdConfounding,
   analysisBasis,
+  individualFrequencyRanges,
 }: Vo2DoseResponseProps) {
   const [open, setOpen] = useState(false);
   const populated = (doseResponse?.groups || []).filter((group) => group.block_count > 0);
@@ -280,6 +284,12 @@ export default function Vo2DoseResponse({
           ))}
         </ul>
       ) : null}
+
+      <IndividualFrequencyRanges
+        ranges={individualFrequencyRanges}
+        groupLabels={GROUP_LABELS}
+        showThresholdContext
+      />
     </section>
   );
 }

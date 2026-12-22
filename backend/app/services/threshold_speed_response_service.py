@@ -31,6 +31,7 @@ from .load_speed_response_service import (
     load_speed_response,
     spearman_rho,
 )
+from .individual_session_frequency_service import analyze_threshold_individual_frequencies
 from .threshold_dose_response_service import analyze_threshold_dose_response
 
 MIN_THRESHOLD_LEVELS = 3
@@ -222,6 +223,13 @@ def threshold_speed_response(
         "correlation": correlation,
         "load_confounding": confounding,
         "dose_response": dose_response,
+        "individual_frequency_ranges": analyze_threshold_individual_frequencies(
+            valid_blocks,
+            dose_response,
+            {"start": base["start_date"], "end": base["end_date"]},
+            quality_flags=list(dose_response.get("quality_flags") or []),
+            quality_reasons=quality_reasons,
+        ),
         "blocks": blocks,
         "method": METHOD,
         "limitations": LIMITATIONS,

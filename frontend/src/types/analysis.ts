@@ -1288,9 +1288,71 @@ export interface ThresholdDoseResponsePayload {
   limitations: string;
 }
 
+export type IndividualFrequencyGroupStatus =
+  | "REPEATED_POSITIVE_HISTORY"
+  | "NO_CLEAR_REPEATED_POSITIVE_HISTORY"
+  | "INSUFFICIENT_DATA";
+
+export interface IndividualFrequencyHalfSummary {
+  block_count: number;
+  observed_min_session_count: number | null;
+  observed_max_session_count: number | null;
+  median_session_count: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  improved_block_count: number;
+  unchanged_block_count: number;
+  declined_block_count: number;
+  first_load_date: string | null;
+  last_load_date: string | null;
+  median_threshold_session_count?: number | null;
+}
+
+export interface IndividualFrequencyGroup {
+  group_id: string;
+  status: IndividualFrequencyGroupStatus;
+  original_block_count: number;
+  qualified_input_block_count: number;
+  observed_min_session_count: number | null;
+  observed_max_session_count: number | null;
+  median_session_count: number | null;
+  median_sessions_per_week: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  leave_one_out_median_min_pct: number | null;
+  early_period_summary: IndividualFrequencyHalfSummary;
+  late_period_summary: IndividualFrequencyHalfSummary;
+  quality_reasons: string[];
+  quality_flags: string[];
+  median_threshold_session_count?: number | null;
+}
+
+export interface IndividualFrequencyRangesPayload {
+  status: SpeedResponseStatus;
+  exposure_unit: string;
+  analysis_period: {
+    start: string;
+    end: string;
+  };
+  split_date: string;
+  valid_block_count: number;
+  fully_classified_block_count: number;
+  excluded_block_count: number;
+  exclusion_counts: Record<string, number>;
+  groups: IndividualFrequencyGroup[];
+  qualified_range_ids: string[];
+  qualified_range_count: number;
+  quality_reasons: string[];
+  quality_flags: string[];
+  method: string;
+  limitations: string;
+  parameters?: Record<string, unknown>;
+}
+
 export interface ThresholdSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   load_confounding: SpeedResponseAssociation;
   dose_response?: ThresholdDoseResponsePayload | null;
+  individual_frequency_ranges?: IndividualFrequencyRangesPayload | null;
 }
 
 export type Vo2DoseGroupId = "ZERO" | "ONE_TO_TWO" | "THREE_TO_FOUR" | "FIVE_OR_MORE";
@@ -1420,6 +1482,7 @@ export interface Vo2SpeedResponsePayload extends ClassifiedSpeedResponsePayload 
   load_confounding: SpeedResponseAssociation;
   threshold_confounding: SpeedResponseAssociation;
   dose_response?: Vo2DoseResponsePayload | null;
+  individual_frequency_ranges?: IndividualFrequencyRangesPayload | null;
   work_duration_response?: Vo2WorkDurationResponse | null;
 }
 

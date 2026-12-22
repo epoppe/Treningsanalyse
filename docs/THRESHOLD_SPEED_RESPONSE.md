@@ -107,6 +107,43 @@ Detaljvisningen for terskeltrening viser tabellen under spredningsdiagrammet. Di
 
 Felles gruppering, median, kvartiler, datakvalitet, sensitivitet og sammenligning ligger i `session_frequency_dose_response`. Terskelgrensene og feltnavnene er uendret.
 
+## Historisk underbygde øktfrekvenser
+
+Samme svar inneholder `individual_frequency_ranges`. Analysen er en ren funksjon over de allerede beregnede gyldige terskelblokkene, den eksisterende `dose_response` og analyseperioden. Den gjør ingen nye databaseoppslag, leser ikke FIT-filer og endrer ikke korrelasjon eller dose-respons. Opprinnelige grupper, også blokker med delvis klassifisering, beholdes uendret.
+
+Formålet er å undersøke om bestemte historisk observerte terskelfrekvenser gjentatte ganger har forekommet i perioder med positiv utvikling i løpsfart ved samme puls. Analysen beregner ikke optimalt antall økter og ingen selvstendig kausal effekt. Den gir ingen treningsanbefaling.
+
+### Datagrunnlag
+
+Bare blokker med `threshold_valid` og opprinnelig gruppetilhørighet vurderes. Eksponeringen er `threshold_session_count` per 28 dager. Antall per uke er observert antall delt på fire, ikke anbefalt ukerytme. Gruppegrensene er de samme som i dose-responsen: `ZERO`, `ONE_TO_TWO`, `THREE_TO_FOUR`, `FIVE_TO_SIX`, `SEVEN_TO_EIGHT` og `NINE_OR_MORE`.
+
+En blokk kan bare inngå i konsistenskontrollen når klassifiseringen er dokumentert full: `unknown_running_activity_count == 0` og `classification_coverage_pct` er 100. Manglende eller motstridende dekning behandles ikke som full dekning. Null identifiserte økter med ukjente aktiviteter er ikke dokumentert null gjennomførte økter. Blokken må også ha gyldig, helt og ikke-negativt øktantall, unik sporbar identitet, gyldige datoer, komplett TSS og endelig fartsendring.
+
+Utelatte blokker telles separat med årsak. Median og leave-one-out beregnes på det fullt klassifiserte utvalget. Sensitivitet fra den opprinnelige dose-responsgruppen gjenbrukes ikke når utvalget er mindre.
+
+`DESCRIPTIVE_ONLY` kan støtte konsistens innen én gruppe når de egne strenge kravene er oppfylt. Statusen dokumenterer ikke forskjell mellom grupper. `INSUFFICIENT_DATA` i dose-responsen gir ingen kunstig kvalifisering.
+
+### Tidlig og sen periode
+
+Hele analyseperioden deles ved sitt kronologiske midtpunkt. En blokk hører til tidlig halvdel når `load_end` er på eller før midtpunktet, ellers til sen halvdel. Gruppegrensene er de samme i begge halvdeler. For hver gruppe og halvdel oppgis antall blokker, observert minste og største øktantall, median øktantall, median ukentlig TSS, median fartsendring, antall positive, uendrede og negative blokker, og første og siste belastningsdato.
+
+### Evidenskrav
+
+En gruppe kan bare få status `REPEATED_POSITIVE_HISTORY` når alle disse kravene er oppfylt:
+
+- minst fire fullt klassifiserte blokker
+- minst to blokker i hver kronologisk halvdel
+- strengt positiv median for hele gruppen
+- strengt positiv median i begge halvdeler
+- mer enn halvparten av blokkene har positiv fartsendring
+- strengt positiv leave-one-out minimumsmedian
+
+Kravene svekkes ikke fordi flere grupper gir få observasjoner. Alle grupper som oppfyller kravene returneres. Ingen gruppe velges som vinner. Observert minimum og maksimum vises. En åpen øvre gruppe med bare fem og seks observerte økter betyr fem til seks observerte, ikke støtte for høyere antall. `ZERO` kan kvalifisere historisk når null er dokumentert. Det betyr ikke at terskeløkter bør unngås.
+
+`HIGH_LOAD_CONFOUNDING_RISK`, `HISTORICAL_CLASSIFICATION_UNCERTAIN` og øvrige klassifiseringsflagg beholdes også når konsistenskontrollen er positiv. Forskjeller i samlet TSS vises fra de ferdige blokkene. Det innføres ingen ny matematisk korreksjon. Fravær av et samvariasjonsflagg er ikke dokumentasjon på en isolert effekt.
+
+Detaljvisningen har underseksjonen «Historisk underbygde øktfrekvenser». «Gjentatt historisk fremgang» vises bare når alle kravene er oppfylt. Når ingen gruppe kan kvalifiseres, vises årsaken. Visningen rangerer ikke frekvenser og anbefaler ingen ukerytme.
+
 ## Begrensninger
 
 Analysen viser historisk samvariasjon og ikke årsak. Den rangerer ikke andre økttyper, beregner ikke optimal øktfrekvens og gir ingen treningsanbefaling.

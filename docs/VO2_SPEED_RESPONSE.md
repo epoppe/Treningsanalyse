@@ -101,6 +101,43 @@ Detaljvisningen for VO2-intervaller viser tabellen under spredningsdiagrammet. D
 
 Felles gruppering, median, kvartiler, datakvalitet, sensitivitet og sammenligning ligger i `session_frequency_dose_response`. Terskelanalysen bruker samme hjelpere med sine egne gruppegrenser og feltnavn.
 
+## Historisk underbygde øktfrekvenser
+
+Samme svar inneholder `individual_frequency_ranges`. Analysen er en ren funksjon over de allerede beregnede gyldige VO2-blokkene, den eksisterende `dose_response` og analyseperioden. Den gjør ingen nye databaseoppslag, leser ikke FIT-filer og endrer ikke korrelasjon, dose-respons eller arbeidstidsanalysen. Opprinnelige grupper, også blokker med delvis klassifisering, beholdes uendret.
+
+Formålet er å undersøke om bestemte historisk observerte VO2-frekvenser gjentatte ganger har forekommet i perioder med positiv utvikling i løpsfart ved samme puls. Analysen beregner ikke optimalt antall økter og ingen selvstendig kausal effekt. Den gir ingen treningsanbefaling.
+
+### Datagrunnlag
+
+Bare blokker med `vo2_valid` og opprinnelig gruppetilhørighet vurderes. Eksponeringen er `vo2_session_count` per 28 dager. Antall per uke er observert antall delt på fire, ikke anbefalt ukerytme. Gruppegrensene er de samme som i dose-responsen: `ZERO`, `ONE_TO_TWO`, `THREE_TO_FOUR` og `FIVE_OR_MORE`. Median antall terskeløkter vises som kontekst.
+
+En blokk kan bare inngå i konsistenskontrollen når klassifiseringen er dokumentert full: `unknown_running_activity_count == 0` og `classification_coverage_pct` er 100. Manglende eller motstridende dekning behandles ikke som full dekning. Null identifiserte økter med ukjente aktiviteter er ikke dokumentert null gjennomførte økter. Blokken må også ha gyldig, helt og ikke-negativt øktantall, unik sporbar identitet, gyldige datoer, komplett TSS og endelig fartsendring.
+
+Utelatte blokker telles separat med årsak. Median og leave-one-out beregnes på det fullt klassifiserte utvalget. Sensitivitet fra den opprinnelige dose-responsgruppen gjenbrukes ikke når utvalget er mindre.
+
+`DESCRIPTIVE_ONLY` kan støtte konsistens innen én gruppe når de egne strenge kravene er oppfylt. Statusen dokumenterer ikke forskjell mellom grupper. `INSUFFICIENT_DATA` i dose-responsen gir ingen kunstig kvalifisering.
+
+### Tidlig og sen periode
+
+Hele analyseperioden deles ved sitt kronologiske midtpunkt. En blokk hører til tidlig halvdel når `load_end` er på eller før midtpunktet, ellers til sen halvdel. Gruppegrensene er de samme i begge halvdeler. For hver gruppe og halvdel oppgis antall blokker, observert minste og største øktantall, median øktantall, median ukentlig TSS, median antall terskeløkter, median fartsendring, antall positive, uendrede og negative blokker, og første og siste belastningsdato.
+
+### Evidenskrav
+
+En gruppe kan bare få status `REPEATED_POSITIVE_HISTORY` når alle disse kravene er oppfylt:
+
+- minst fire fullt klassifiserte blokker
+- minst to blokker i hver kronologisk halvdel
+- strengt positiv median for hele gruppen
+- strengt positiv median i begge halvdeler
+- mer enn halvparten av blokkene har positiv fartsendring
+- strengt positiv leave-one-out minimumsmedian
+
+Kravene svekkes ikke fordi flere grupper gir få observasjoner. Alle grupper som oppfyller kravene returneres. Ingen gruppe velges som vinner. Observert minimum og maksimum vises. `FIVE_OR_MORE` med bare fem og seks observerte økter betyr fem til seks observerte, ikke støtte for sju eller ti. `ZERO` kan kvalifisere historisk når null er dokumentert. Det betyr ikke at VO2-økter bør unngås.
+
+`HIGH_LOAD_CONFOUNDING_RISK`, `HIGH_THRESHOLD_CONFOUNDING_RISK`, `HISTORICAL_CLASSIFICATION_UNCERTAIN` og øvrige klassifiseringsflagg beholdes også når konsistenskontrollen er positiv. Forskjeller i samlet TSS og antall terskeløkter vises fra de ferdige blokkene. Det innføres ingen ny matematisk korreksjon. Fravær av et samvariasjonsflagg er ikke dokumentasjon på en isolert effekt.
+
+Detaljvisningen har underseksjonen «Historisk underbygde øktfrekvenser». «Gjentatt historisk fremgang» vises bare når alle kravene er oppfylt. Når ingen gruppe kan kvalifiseres, vises årsaken. Visningen rangerer ikke frekvenser og anbefaler ingen ukerytme.
+
 ## Samlet høyintensiv arbeidstid
 
 Samme svar kan inneholde `work_duration_response`. Frekvensanalysen og `vo2_valid` er uendret. Arbeidstidsanalysen har egen status og feltet `high_intensity_work_valid`.

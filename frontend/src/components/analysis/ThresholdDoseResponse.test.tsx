@@ -149,5 +149,79 @@ it("viser manglende gruppeforskjeller og sensitivitet", () => {
 
 it("tåler manglende dose_response i eldre API-respons", () => {
   render(<ThresholdDoseResponse doseResponse={null} />);
-  expect(screen.getByText(/finnes ikke i denne analyseresponsen/)).toBeInTheDocument();
+  expect(screen.getByText(/Grupperingen av terskelfrekvens finnes ikke i denne analyseresponsen/)).toBeInTheDocument();
+  expect(screen.getByText("Historisk underbygde øktfrekvenser")).toBeInTheDocument();
+  expect(screen.getByText(/Vurderingen av historisk underbygde øktfrekvenser finnes ikke/)).toBeInTheDocument();
+});
+
+it("viser gjentatt historisk fremgang bare for kvalifisert frekvensgruppe", () => {
+  render(
+    <ThresholdDoseResponse
+      doseResponse={dose()}
+      individualFrequencyRanges={{
+        status: "VALID",
+        exposure_unit: "threshold_sessions_per_28_days",
+        analysis_period: { start: "2024-01-01", end: "2025-12-31" },
+        split_date: "2024-12-31",
+        valid_block_count: 4,
+        fully_classified_block_count: 4,
+        excluded_block_count: 0,
+        exclusion_counts: {},
+        qualified_range_count: 1,
+        qualified_range_ids: ["THREE_TO_FOUR"],
+        quality_reasons: [],
+        quality_flags: ["HIGH_LOAD_CONFOUNDING_RISK"],
+        method: "test",
+        limitations: "test",
+        groups: [
+          {
+            group_id: "THREE_TO_FOUR",
+            status: "REPEATED_POSITIVE_HISTORY",
+            original_block_count: 4,
+            qualified_input_block_count: 4,
+            observed_min_session_count: 3,
+            observed_max_session_count: 4,
+            median_session_count: 3.5,
+            median_sessions_per_week: 0.875,
+            median_weekly_tss: 210,
+            median_speed_change_pct: 1.0,
+            leave_one_out_median_min_pct: 0.8,
+            early_period_summary: {
+              block_count: 2,
+              observed_min_session_count: 3,
+              observed_max_session_count: 4,
+              median_session_count: 3.5,
+              median_weekly_tss: 200,
+              median_speed_change_pct: 1.1,
+              improved_block_count: 2,
+              unchanged_block_count: 0,
+              declined_block_count: 0,
+              first_load_date: "2024-03-01",
+              last_load_date: "2024-06-28",
+            },
+            late_period_summary: {
+              block_count: 2,
+              observed_min_session_count: 3,
+              observed_max_session_count: 4,
+              median_session_count: 3.5,
+              median_weekly_tss: 220,
+              median_speed_change_pct: 0.9,
+              improved_block_count: 2,
+              unchanged_block_count: 0,
+              declined_block_count: 0,
+              first_load_date: "2025-03-01",
+              last_load_date: "2025-06-28",
+            },
+            quality_reasons: [],
+            quality_flags: ["HIGH_LOAD_CONFOUNDING_RISK"],
+          },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("Historisk underbygde øktfrekvenser")).toBeInTheDocument();
+  expect(screen.getByText(/Status: Gjentatt historisk fremgang/)).toBeInTheDocument();
+  expect(screen.getAllByText(/3–4 økter per fire uker/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Sterk samvariasjon med samlet treningsbelastning/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/anbefalt/i)).not.toBeInTheDocument();
 });
