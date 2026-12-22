@@ -196,6 +196,15 @@ class TrainingResponseEvidenceTests(unittest.TestCase):
         self.assertFalse(result["evidence_overlap"]["known"])
         self.assertIsNone(result["evidence_overlap"]["unique_block_count"])
 
+    def test_conflict_between_two_analyses_is_incompatible(self):
+        load = _payload("load", [_tss_group("MIDDLE_LOAD", IDS)], IDS, change=1.5)
+        threshold = _payload("threshold", [_freq_group("ONE_TO_TWO", IDS)], IDS, change=2.5)
+        vo2 = _payload("vo2", [_freq_group("ONE_TO_TWO", IDS[:3])], IDS[:3], change=1.5)
+        result = self.assemble(load, threshold, vo2)
+        self.assertEqual(result["status"], "INCOMPATIBLE")
+        self.assertIn("CONFLICTING_BLOCK_OUTCOME", result["quality_reasons"])
+        self.assertIsNone(result["evidence_overlap"]["unique_block_count"])
+
     def test_conflicting_outcomes_are_incompatible(self):
         load = _payload("load", [_tss_group("MIDDLE_LOAD", IDS)], IDS, change=1.5)
         threshold = _payload("threshold", [_freq_group("ONE_TO_TWO", IDS)], IDS, change=2.5)
@@ -255,9 +264,11 @@ class TrainingResponseEvidenceTests(unittest.TestCase):
     def test_partial_technical_error_does_not_report_false_zero(self):
         load = _payload("load", [_tss_group("MIDDLE_LOAD", IDS)], IDS)
         vo2 = _payload("vo2", [_freq_group("ONE_TO_TWO", IDS)], IDS)
-        result = self.assemble(load, None, vo2, errors={"THRESHOLD_FREQUENCY": "boom"})
+        result = self.assemble(load, None, vo2, errors={"THRESHOLD_FREQUENCY": "SELECT secret FROM users"})
         self.assertEqual(result["status"], "PARTIAL")
         self.assertEqual(result["analyses"][1]["status"], "ERROR")
+        self.assertEqual(result["analyses"][1]["limitations"], "ANALYSIS_ERROR")
+        self.assertNotIn("SELECT", str(result))
         self.assertFalse(result["evidence_overlap"]["known"])
         self.assertIsNone(result["evidence_overlap"]["unique_block_count"])
 
@@ -324,6 +335,22 @@ class TrainingResponseEvidenceIntegrationTests(unittest.TestCase):
         self.assertEqual(individual_vo2["individual_frequency_ranges"], reused_vo2["individual_frequency_ranges"])
         self.assertEqual(individual_threshold["correlation"], reused_threshold["correlation"])
         self.assertEqual(individual_vo2["correlation"], reused_vo2["correlation"])
+
+    def test_classification_failure_keeps_tss_and_hides_raw_error(self):
+        with patch(
+            "app.services.training_response_evidence_service.classify_running_activities",
+            side_effect=RuntimeError("sqlite:///secret/path SELECT * FROM activities"),
+        ):
+            payload = training_response_evidence(self.db, AS_OF, 36, 150, self.storage)
+        self.assertEqual(payload["status"], "PARTIAL")
+        self.assertNotEqual(payload["analyses"][0]["status"], "ERROR")
+        self.assertEqual(payload["analyses"][1]["status"], "ERROR")
+        self.assertEqual(payload["analyses"][2]["status"], "ERROR")
+        rendered = str(payload)
+        self.assertNotIn("secret/path", rendered)
+        self.assertNotIn("SELECT", rendered)
+        self.assertNotIn("Traceback", rendered)
+        self.db.execute(__import__("sqlalchemy").text("SELECT 1"))
 
     def test_api_defaults_and_validation(self):
         from app.dependencies import get_data_storage, get_db
