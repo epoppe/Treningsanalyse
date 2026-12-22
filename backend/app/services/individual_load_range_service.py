@@ -63,6 +63,41 @@ def _finite(value: Any) -> Optional[float]:
     return number
 
 
+def classify_repeated_history(
+    *,
+    block_count: int,
+    early_count: int,
+    late_count: int,
+    group_median: Optional[float],
+    early_median: Optional[float],
+    late_median: Optional[float],
+    improved_count: int,
+    leave_one_out_min: Optional[float],
+    prior_reasons: Optional[list[str]] = None,
+) -> tuple[str, list[str]]:
+    """Felles konsistenskrav for gjentatt historisk fremgang."""
+    reasons = list(prior_reasons or [])
+    if block_count < RANGE_MINIMUM_GROUP_BLOCKS:
+        reasons.append("INSUFFICIENT_GROUP_BLOCKS")
+    if early_count < RANGE_MINIMUM_HALF_BLOCKS or late_count < RANGE_MINIMUM_HALF_BLOCKS:
+        reasons.append("INSUFFICIENT_TEMPORAL_COVERAGE")
+    if reasons:
+        return STATUS_INSUFFICIENT, reasons
+    if group_median is None or group_median <= 0:
+        reasons.append("NONPOSITIVE_GROUP_MEDIAN")
+    if early_median is None or early_median <= 0:
+        reasons.append("NONPOSITIVE_EARLY_MEDIAN")
+    if late_median is None or late_median <= 0:
+        reasons.append("NONPOSITIVE_LATE_MEDIAN")
+    if improved_count * 2 <= block_count:
+        reasons.append("MAJORITY_NOT_IMPROVED")
+    if leave_one_out_min is None or leave_one_out_min <= 0:
+        reasons.append("NONPOSITIVE_LEAVE_ONE_OUT")
+    if reasons:
+        return STATUS_NO_CLEAR, reasons
+    return STATUS_REPEATED, reasons
+
+
 def split_date_for(start: date, end: date) -> date:
     """Kronologisk midtpunkt for hele analyseperioden."""
     return start + timedelta(days=(end - start).days // 2)
@@ -161,38 +196,22 @@ def _group_result(
     else:
         loo_min = _leave_one_out_min(changes)
     improved = sum(1 for value in changes if value > 0)
-    reasons: list[str] = []
+    prior: list[str] = []
     if not dose_valid:
-        reasons.append("INSUFFICIENT_DOSE_RESPONSE")
+        prior.append("INSUFFICIENT_DOSE_RESPONSE")
     if variation_blocked:
-        reasons.append("LIMITED_LOAD_VARIATION")
-    if len(dated) < RANGE_MINIMUM_GROUP_BLOCKS:
-        reasons.append("INSUFFICIENT_GROUP_BLOCKS")
-    if (
-        early_summary["block_count"] < RANGE_MINIMUM_HALF_BLOCKS
-        or late_summary["block_count"] < RANGE_MINIMUM_HALF_BLOCKS
-    ):
-        reasons.append("INSUFFICIENT_TEMPORAL_COVERAGE")
-
-    insufficient = bool(reasons)
-    if not insufficient:
-        if group_median is None or group_median <= 0:
-            reasons.append("NONPOSITIVE_GROUP_MEDIAN")
-        if early_summary["median_speed_change_pct"] is None or early_summary["median_speed_change_pct"] <= 0:
-            reasons.append("NONPOSITIVE_EARLY_MEDIAN")
-        if late_summary["median_speed_change_pct"] is None or late_summary["median_speed_change_pct"] <= 0:
-            reasons.append("NONPOSITIVE_LATE_MEDIAN")
-        if improved * 2 <= len(dated):
-            reasons.append("MAJORITY_NOT_IMPROVED")
-        if loo_min is None or loo_min <= 0:
-            reasons.append("NONPOSITIVE_LEAVE_ONE_OUT")
-
-    if insufficient:
-        status = STATUS_INSUFFICIENT
-    elif reasons:
-        status = STATUS_NO_CLEAR
-    else:
-        status = STATUS_REPEATED
+        prior.append("LIMITED_LOAD_VARIATION")
+    status, reasons = classify_repeated_history(
+        block_count=len(dated),
+        early_count=early_summary["block_count"],
+        late_count=late_summary["block_count"],
+        group_median=group_median,
+        early_median=early_summary["median_speed_change_pct"],
+        late_median=late_summary["median_speed_change_pct"],
+        improved_count=improved,
+        leave_one_out_min=loo_min,
+        prior_reasons=prior,
+    )
 
     return {
         "group_id": group.get("group_id"),

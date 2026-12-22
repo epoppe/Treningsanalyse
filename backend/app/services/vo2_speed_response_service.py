@@ -30,6 +30,7 @@ from .load_speed_response_service import (
     load_speed_response,
     spearman_rho,
 )
+from .individual_session_frequency_service import analyze_vo2_individual_frequencies
 from .vo2_dose_response_service import analyze_vo2_dose_response
 from .vo2_work_duration_response_service import analyze_work_duration_response, block_work_duration
 
@@ -303,6 +304,13 @@ def vo2_speed_response(
         "load_confounding": load_confounding,
         "threshold_confounding": threshold_confounding,
         "dose_response": dose_response,
+        "individual_frequency_ranges": analyze_vo2_individual_frequencies(
+            valid_blocks,
+            dose_response,
+            {"start": base["start_date"], "end": base["end_date"]},
+            quality_flags=list(dose_response.get("quality_flags") or []),
+            quality_reasons=quality_reasons,
+        ),
         "work_duration_response": analyze_work_duration_response(blocks),
         "blocks": blocks,
         "method": METHOD,

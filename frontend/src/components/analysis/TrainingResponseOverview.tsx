@@ -1156,6 +1156,7 @@ export default function TrainingResponseOverview() {
                           doseResponse={thresholdDoseQuery.data?.dose_response}
                           loadConfounding={thresholdDoseQuery.data?.load_confounding}
                           analysisBasis={thresholdDoseBasis}
+                          individualFrequencyRanges={thresholdDoseQuery.data?.individual_frequency_ranges}
                         />
                       ) : null}
                       {row.id === "thresholdTime" ? (
@@ -1168,6 +1169,7 @@ export default function TrainingResponseOverview() {
                           loadConfounding={vo2DoseQuery.data?.load_confounding}
                           thresholdConfounding={vo2DoseQuery.data?.threshold_confounding}
                           analysisBasis={vo2DoseBasis}
+                          individualFrequencyRanges={vo2DoseQuery.data?.individual_frequency_ranges}
                         />
                       ) : null}
                       {row.id === "vo2" ? (

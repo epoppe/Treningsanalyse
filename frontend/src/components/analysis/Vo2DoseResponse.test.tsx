@@ -206,5 +206,36 @@ it("viser fremgang og sensitivitet i detaljvisningen", () => {
 
 it("tåler manglende dose_response i eldre API-respons", () => {
   render(<Vo2DoseResponse doseResponse={null} />);
-  expect(screen.getByText(/finnes ikke i denne analyseresponsen/)).toBeInTheDocument();
+  expect(screen.getAllByText(/finnes ikke i denne analyseresponsen/).length).toBeGreaterThan(0);
+  expect(screen.getByText("Historisk underbygde øktfrekvenser")).toBeInTheDocument();
+  expect(screen.getByText(/Datagrunnlaget er foreløpig ikke tilstrekkelig til å identifisere en øktfrekvens/)).toBeInTheDocument();
+});
+
+it("viser hvorfor ingen VO2-frekvens kan kvalifiseres", () => {
+  render(
+    <Vo2DoseResponse
+      doseResponse={dose()}
+      individualFrequencyRanges={{
+        status: "INSUFFICIENT_DATA",
+        exposure_unit: "vo2_sessions_per_28_days",
+        analysis_period: { start: "2023-12-22", end: "2026-12-21" },
+        split_date: "2025-06-21",
+        valid_block_count: 0,
+        fully_classified_block_count: 0,
+        excluded_block_count: 0,
+        exclusion_counts: {},
+        groups: [],
+        qualified_range_ids: [],
+        qualified_range_count: 0,
+        quality_reasons: ["INSUFFICIENT_BLOCKS", "NO_QUALIFIED_FREQUENCY"],
+        quality_flags: [],
+        method: "test",
+        limitations: "test",
+      }}
+    />,
+  );
+  expect(screen.getByText("Historisk underbygde øktfrekvenser")).toBeInTheDocument();
+  expect(screen.getByText(/Datagrunnlaget er foreløpig ikke tilstrekkelig til å identifisere en øktfrekvens/)).toBeInTheDocument();
+  expect(screen.getByText(/For få godkjente analyseperioder/)).toBeInTheDocument();
+  expect(screen.queryByText("Gjentatt historisk fremgang")).not.toBeInTheDocument();
 });
