@@ -1142,6 +1142,54 @@ export interface LoadDoseResponsePayload {
   marginal_response?: LoadMarginalResponsePayload | null;
 }
 
+export type IndividualLoadRangeStatus =
+  | "REPEATED_POSITIVE_HISTORY"
+  | "NO_CLEAR_REPEATED_POSITIVE_HISTORY"
+  | "INSUFFICIENT_DATA";
+
+export interface IndividualLoadRangeHalfSummary {
+  block_count: number;
+  first_load_date: string | null;
+  last_load_date: string | null;
+  median_speed_change_pct: number | null;
+  improved_block_count: number;
+  unchanged_block_count: number;
+  declined_block_count: number;
+}
+
+export interface IndividualLoadRangeGroup {
+  group_id: LoadDoseGroupId;
+  status: IndividualLoadRangeStatus;
+  block_count: number;
+  min_weekly_tss: number | null;
+  max_weekly_tss: number | null;
+  median_weekly_tss: number | null;
+  median_speed_change_pct: number | null;
+  improved_block_count: number;
+  leave_one_out_median_min_pct: number | null;
+  early_period_summary: IndividualLoadRangeHalfSummary;
+  late_period_summary: IndividualLoadRangeHalfSummary;
+  quality_reasons: string[];
+}
+
+export interface IndividualLoadRangesPayload {
+  status: SpeedResponseStatus;
+  valid_block_count: number;
+  analysis_period: {
+    start: string;
+    end: string;
+  };
+  split_date: string;
+  qualified_range_count: number;
+  groups: IndividualLoadRangeGroup[];
+  qualified_range_ids: string[];
+  quality_reasons: string[];
+  quality_flags: string[];
+  method: string;
+  limitations: string;
+  parameters?: Record<string, unknown>;
+}
+
 export interface LoadSpeedResponsePayload {
   as_of_date: string;
   target_hr_bpm: number;
@@ -1156,6 +1204,7 @@ export interface LoadSpeedResponsePayload {
   quality_reasons: string[];
   correlation: SpeedResponseCorrelation;
   dose_response?: LoadDoseResponsePayload | null;
+  individual_load_ranges?: IndividualLoadRangesPayload | null;
   blocks?: SpeedResponseBlock[];
   method?: string;
   limitations?: string;
