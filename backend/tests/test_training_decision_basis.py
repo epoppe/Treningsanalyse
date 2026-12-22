@@ -24,7 +24,13 @@ from app.services.training_decision_basis_service import (
     evidence_gate,
 )
 from app.services.training_response_evidence_service import assemble_training_response_evidence
-from scripts.validate_training_decision_basis import main, open_readonly_session, sqlite_readonly_uri
+from scripts.validate_training_decision_basis import (
+    inspect_schema,
+    main,
+    open_readonly_session,
+    resolve_desktop_data_dir,
+    sqlite_readonly_uri,
+)
 from tests.sqlite_test_utils import dispose_engine, file_sqlite_url, make_file_engine
 
 AS_OF = date(2026, 12, 22)
@@ -340,6 +346,50 @@ class TrainingDecisionBasisTests(unittest.TestCase):
             self.assertEqual(code, 2)
         self.assertEqual(wal.read_bytes(), b"wal")
         self.assertEqual(parquet.read_bytes(), b"parquet")
+
+    def test_desktop_data_uses_existing_roaming_database(self):
+        roaming = self.root / "roaming"
+        local = self.root / "local"
+        data_dir = roaming / "treningsanalyse-desktop" / "data"
+        data_dir.mkdir(parents=True)
+        desktop_db = data_dir / "treningsanalyse.db"
+        desktop_db.write_bytes(self.database.read_bytes())
+        with patch.dict(
+            "os.environ",
+            {
+                "TRAININGSANALYSE_DATA_DIR": "",
+                "LOCALAPPDATA": str(local),
+                "APPDATA": str(roaming),
+            },
+            clear=False,
+        ):
+            os_environ_override = __import__("os").environ
+            os_environ_override.pop("TRAININGSANALYSE_DATA_DIR", None)
+            resolved = resolve_desktop_data_dir()
+        self.assertEqual(resolved, data_dir)
+        self.assertFalse((local / "Treningsanalyse").exists())
+
+    def test_old_schema_is_reported_without_migration(self):
+        import sqlite3
+
+        old = self.root / "old.db"
+        connection = sqlite3.connect(old)
+        connection.execute("CREATE TABLE activities (activity_id TEXT, duration REAL)")
+        connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+        connection.execute("INSERT INTO alembic_version VALUES ('a71c2e8f0b03')")
+        connection.commit()
+        connection.close()
+        before = hashlib.sha256(old.read_bytes()).hexdigest()
+        output = self.root / "schema-report.json"
+        code = main(["--database", str(old), "--output-json", str(output), "--data-origin", "SYNTHETIC"])
+        self.assertEqual(code, 3)
+        self.assertEqual(hashlib.sha256(old.read_bytes()).hexdigest(), before)
+        schema = inspect_schema(old)
+        self.assertFalse(schema["compatible"])
+        self.assertIn("steady_running_segment_state", schema["missing"])
+        report = output.read_text(encoding="utf-8")
+        self.assertIn("TECHNICAL_ERROR", report)
+        self.assertNotIn(str(old), report)
 
     def test_windows_cli_accepts_backslash_database_path(self):
         uri = sqlite_readonly_uri(self.database)

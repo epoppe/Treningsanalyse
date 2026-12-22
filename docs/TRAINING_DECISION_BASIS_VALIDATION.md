@@ -31,9 +31,18 @@ Hvert område får én av:
 
 Fra repoet, med backend-venv:
 
+Desktop-appen lagrer data under Electron `userData`. På Windows er det vanligvis `%APPDATA%\treningsanalyse-desktop\data` eller `%LOCALAPPDATA%\Treningsanalyse\data`. `--desktop-data` velger den første eksisterende databasen i denne rekkefølgen og oppretter ingen mapper:
+
+1. `$env:TRAININGSANALYSE_DATA_DIR\data` når overstyringen er satt
+2. `%LOCALAPPDATA%\Treningsanalyse\data`
+3. `%LOCALAPPDATA%\treningsanalyse-desktop\data`
+4. `%APPDATA%\treningsanalyse-desktop\data`
+5. `%APPDATA%\Treningsanalyse\data`
+
 ```powershell
-$data = if ($env:TRAININGSANALYSE_DATA_DIR) { Join-Path $env:TRAININGSANALYSE_DATA_DIR "data" } else { Join-Path $env:LOCALAPPDATA "Treningsanalyse\data" }
-backend\.venv\Scripts\python.exe backend\scripts\validate_training_decision_basis.py --database (Join-Path $data "treningsanalyse.db") --data-dir $data --confirm-user-data --output-json (Join-Path $env:TEMP "training-decision-basis.json")
+$report = Join-Path $env:TEMP ('training-decision-basis-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
+backend\.venv\Scripts\python.exe backend\scripts\validate_training_decision_basis.py --desktop-data --confirm-user-data --output-json $report
+Write-Output $report
 ```
 
 Utviklingsdatabasen i repoet er ikke den personlige databasen.
