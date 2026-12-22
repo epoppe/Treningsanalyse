@@ -1644,7 +1644,69 @@ export interface SleepSpeedResponsePayload {
   limitations: string;
   method?: string;
   parameters: Record<string, number | boolean>;
+  cumulative_sleep_response?: CumulativeSleepResponse;
   calculation_seconds: number;
+}
+
+export interface CumulativeSleepGroup {
+  group: "BELOW_USUAL" | "NEAR_USUAL" | "ABOVE_USUAL" | string;
+  activity_count: number;
+  median_sleep_deviation_3d_hours: number | null;
+  median_actual_sleep_3d_hours: number | null;
+  median_last_night_sleep_hours: number | null;
+  median_baseline_sleep_hours: number | null;
+  median_speed_kmh: number | null;
+  median_pace_seconds_per_km: number | null;
+  q1_speed_kmh: number | null;
+  q3_speed_kmh: number | null;
+  median_actual_hr: number | null;
+  median_temperature_c: number | null;
+  quality: string;
+}
+
+export interface CumulativeSleepResponse {
+  status: string;
+  coverage: {
+    eligible_activity_count: number;
+    matched_last_night_count: number;
+    complete_three_night_count: number;
+    valid_baseline_count: number;
+    valid_observation_count: number;
+    three_night_coverage_pct: number | null;
+    analysis_coverage_pct: number | null;
+    excluded_activity_count: number;
+    exclusion_counts: Record<string, number>;
+    first_observation_date: string | null;
+    last_observation_date: string | null;
+    deviation_iqr_hours: number | null;
+    median_baseline_valid_nights: number | null;
+    three_night_coverage_denominator: string;
+    analysis_coverage_denominator: string;
+    coverage_definition: string;
+  };
+  baseline_method: {
+    description: string;
+    window_days: number;
+    start_offset_days: number;
+    end_offset_days: number;
+    minimum_valid_nights: number;
+    excludes_current_three_nights: boolean;
+    uses_future_nights: boolean;
+  };
+  correlation: {
+    status: string;
+    spearman_rho: number | null;
+    quality_reasons: string[];
+    minimum_observations: number;
+    minimum_span_days: number;
+    minimum_deviation_iqr_hours: number;
+    overlapping_windows: boolean;
+  };
+  sleep_groups: CumulativeSleepGroup[];
+  quality_reasons: string[];
+  limitations: string;
+  method?: string;
+  parameters: Record<string, number | boolean>;
 }
 
 export interface HrvSpeedGroup {

@@ -19,7 +19,7 @@ Søvn uten `wake_time` kan ikke bekrefte tidsrekkefølgen. En slik rad registrer
 
 Når flere kvalifiserte løpeturer følger samme søvnperiode, brukes den første. Senere løpeturer registreres som `MULTIPLE_ACTIVITIES_AFTER_SAME_SLEEP`.
 
-Søvndata leses samlet for analyseperioden, med to døgn margin før periodestart. Aktivitetsstart leses i ett oppslag. Det gjøres ingen databaseoppslag per aktivitet, ingen FIT-innlasting og ingen Garmin-kall.
+Søvndata leses samlet for analyseperioden, med historikk tilbake for trenetersvinduet og referanseperioden. Enkeltnattskoblingen bruker fortsatt bare søvnrader fra to døgn før periodestart til ett døgn etter periodeslutt. Aktivitetsstart leses i ett oppslag. Det gjøres ingen databaseoppslag per aktivitet, ingen FIT-innlasting og ingen Garmin-kall.
 
 ## Analyseperiode og kvalitetsregler
 
@@ -56,8 +56,30 @@ Eksklusjonsårsaker skiller blant annet manglende søvn, ugyldig søvnvarighet, 
 
 ## Visning
 
-Fanen Personlig viser seksjonen «Søvn og løpsprestasjon» under treningsresponsen. Beregningen starter først når brukeren ber om den. Visningen har ingen nye grafer.
+Fanen Personlig viser seksjonen «Søvn og løpsprestasjon» under treningsresponsen. Beregningen starter først når brukeren ber om den. Visningen har ingen nye grafer. Når svaret inneholder `cumulative_sleep_response`, vises en sammenleggbar seksjon «Søvn de siste tre nettene». Eldre svar uten dette objektet viser fortsatt bare enkeltnattsanalysen, og det gjøres ingen ekstra kall.
+
+## Søvn de siste tre nettene
+
+`cumulative_sleep_response` er en individuell og eksplorativ tilleggsanalyse i samme svar. Eksponeringen er samlet søvnavvik de siste tre nettene, og utfallet er observert løpsfart ved 150 bpm.
+
+Siste dokumenterte oppvåkning før løpeturen gir lokal oppvåkningsdato D med `local_date_from_utc()`. `Sleep.sleep_date` brukes ikke som oppvåkningsdato. Koblingen gjenbruker `match_sleep_for_activity()`. Trenettersvinduet er D, D-1 og D-2. Hver natt må ha én entydig hovedsøvn med dokumentert oppvåkning og gyldig varighet fra 2 til 14 timer. Like rader med samme oppvåkning, leggetid og varighet telles som én natt. Ulike søvnperioder på samme lokale oppvåkningsdato regnes som motstridende. Manglende natt erstattes ikke, interpoleres ikke og fylles ikke med median. Søvn uten oppvåkningstid etablerer ikke oppvåkningsdato.
+
+Personlig referanse er median søvn fra D-30 til og med D-3. Minst 21 gyldige unike netter kreves. Treningsfrie dager inngår når søvn er registrert. De tre aktuelle nettene og senere netter inngår ikke. Avviket er summen av de tre nettene minus tre ganger referansemedianen. Både positive og negative verdier beholdes. Personlig normalnivå er historisk søvnmengde, ikke dokumentert fysiologisk søvnbehov.
+
+Én kvalifisert løpetur brukes per oppvåkningsdato. Hvis flere løpeturer har samme oppvåkningsdato, brukes den første. Farten interpoleres ikke.
+
+Spearman krever minst 30 observasjoner, minst 60 kalenderdager, interkvartilbredde i avviket på minst 1 time og variasjon i løpsfart. Ellers er korrelasjonen `null`, kvalitetsårsakene returneres og dekningen beholdes. Statistisk signifikans beregnes ikke. Antall netter og lengden på referansen optimaliseres ikke. Overlappende trenettersvinduer kan gjøre observasjonene statistisk avhengige.
+
+Deskriptive grupper:
+
+- `BELOW_USUAL`: under −1,5 timer
+- `NEAR_USUAL`: fra og med −1,5 til og med +1,5 timer
+- `ABOVE_USUAL`: over +1,5 timer
+
+Medianer vises fra 5 observasjoner, kvartiler fra 8. Gruppene rangeres ikke. Hver gruppe viser også median søvn siste natt. Trenetersmålet inkluderer siste natt og kan derfor ikke isolere de to tidligere nettene. Det gjøres ingen matematisk korreksjon og ingen multivariat analyse.
+
+`three_night_coverage_pct` er komplette trenettersvinduer delt på kvalifiserte løpeturer. `analysis_coverage_pct` er gyldige observasjoner med tilstrekkelig referanse delt på samme nevner. Eksklusjoner skiller manglende søvn siste natt, usikker datokobling, motstridende søvnrader, manglende tidligere netter, utilstrekkelig referansehistorikk og flere løpeturer på samme oppvåkningsdato. Manglende trenetershistorikk reduserer ikke enkeltnattsanalysen.
 
 ## Begrensninger
 
-Korrelasjon er ikke årsakseffekt. Søvnscore, søvnfaser, HRV, Body Battery og søvnunderskudd over flere netter inngår ikke. Analysen endrer ikke readiness, coaching, Garmin-synkronisering eller segmentering.
+Korrelasjon er ikke årsakseffekt. Søvnscore, søvnfaser, HRV og Body Battery inngår ikke. Analysen endrer ikke readiness, coaching, Garmin-synkronisering eller segmentering.
