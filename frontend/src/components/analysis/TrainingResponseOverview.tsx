@@ -3,6 +3,7 @@
 import { useState } from "react";
 import HrvSpeedResponse from "@/components/analysis/HrvSpeedResponse";
 import QualitySessionSpacing from "@/components/analysis/QualitySessionSpacing";
+import RecoveryAnalysisCoverage from "@/components/analysis/RecoveryAnalysisCoverage";
 import RestingHrSpeedResponse from "@/components/analysis/RestingHrSpeedResponse";
 import SleepSpeedResponse from "@/components/analysis/SleepSpeedResponse";
 import LoadDoseResponse from "@/components/analysis/LoadDoseResponse";
@@ -1268,6 +1269,7 @@ export default function TrainingResponseOverview() {
         </div>
       ) : null}
 
+      <RecoveryAnalysisCoverage targetHrBpm={targetHr} basis={selectedBasis} />
       <SleepSpeedResponse targetHrBpm={targetHr} />
       <HrvSpeedResponse targetHrBpm={targetHr} />
       <RestingHrSpeedResponse targetHrBpm={targetHr} />

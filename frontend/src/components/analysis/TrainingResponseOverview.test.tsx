@@ -242,6 +242,14 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     calls.push({ hook: "sleep", hr, months, enabled, fit: false, manual: false });
     return { isLoading: false, isError: false, error: null, data: undefined, refetch: jest.fn(), isFetching: false };
   },
+  useRecoveryAnalysisCoverage: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: undefined,
+    refetch: jest.fn(),
+    isFetching: false,
+  }),
   useEasyVolumeSpeedResponse: (
     hr: number,
     months: number,

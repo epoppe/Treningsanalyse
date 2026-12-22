@@ -1884,6 +1884,60 @@ export interface QualitySessionSpacingPayload {
   calculation_seconds: number;
 }
 
+export interface RecoveryCoverageMetric {
+  name: string;
+  numerator: number | null;
+  denominator: number | null;
+  denominator_unit: string;
+  percentage: number | null;
+}
+
+export interface RecoveryAnalysisCoverageRow {
+  analysis_id: string;
+  status: string;
+  observation_unit: string;
+  analysis_period: {
+    as_of_date: string;
+    months: number;
+    start: string;
+    end: string;
+  };
+  valid_observation_count: number | null;
+  source_coverage: RecoveryCoverageMetric | null;
+  coverage_metrics: RecoveryCoverageMetric[];
+  coverage: Record<string, number | string | null | Record<string, number>>;
+  correlation_status: string;
+  spearman_rho: number | null;
+  correlation_quality_reasons: string[];
+  quality_reasons: string[];
+  limitations: string | null;
+  exclusion_counts: Record<string, number>;
+  bottlenecks: Array<{ reason: string; count: number; stage: string }>;
+  minimum_requirements: Record<string, number | null>;
+  group_counts: Record<string, number>;
+  first_observation_date: string | null;
+  last_observation_date: string | null;
+  primary_reason: string | null;
+  error_message: string | null;
+}
+
+export interface RecoveryAnalysisCoveragePayload {
+  status: string;
+  as_of_date: string;
+  target_hr_bpm: number;
+  classification_basis: {
+    use_fit_interval_fallback: boolean;
+    use_manual_session_reviews: boolean;
+  };
+  analysis_count: number;
+  analyses: RecoveryAnalysisCoverageRow[];
+  status_counts: Record<string, number>;
+  segment_load_count: number;
+  sleep_calculation_count: number;
+  limitations: string;
+  calculation_seconds: number;
+}
+
 export interface EasyVolumeSpeedResponsePayload extends ClassifiedSpeedResponsePayload {
   long_aerobic_correlation: SpeedResponseCorrelation;
   associations: {
