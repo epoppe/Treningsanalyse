@@ -135,6 +135,25 @@ class TrainingDecisionBasisTests(unittest.TestCase):
         self.assertGreaterEqual(report["tss_coverage"]["period_status_counts"]["incomplete"], 1)
         self.assertIn("missing:unavailable:missing", report["tss_coverage"]["tss_source_counts"])
 
+    def test_missing_tss_uses_timestamp_when_local_date_is_unset(self):
+        window = history_window(AS_OF, 3)
+        self.db.add(
+            Activity(
+                activity_id="null-local-date",
+                activity_name="null-local-date",
+                start_time=datetime.combine(window["end"], datetime.min.time()).replace(hour=12),
+                local_start_date=None,
+                activity_type=self.running,
+                duration=None,
+                distance=10000,
+                original_tss=None,
+            )
+        )
+        self.db.commit()
+        report = self.report()
+        self.assertGreaterEqual(report["tss_coverage"]["period_status_counts"]["incomplete"], 1)
+        self.assertIn("missing:unavailable:missing", report["tss_coverage"]["tss_source_counts"])
+
     def test_uncovered_day_makes_load_block_incomplete(self):
         window = history_window(AS_OF, 3)
         blocks = analysis_blocks(window["start"], window["end"])

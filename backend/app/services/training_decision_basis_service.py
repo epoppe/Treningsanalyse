@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from ..database.models.activity import Activity
 from ..database.models.sync_state import SyncState
 from .activity_coverage import covered_dates
+from .activity_time import activity_local_date
 from .classified_session_basis import (
     classify_running_activities,
     load_running_activities,
@@ -27,7 +28,7 @@ from .recovery_analysis_coverage_service import recovery_analysis_coverage
 from .segment_speed_at_hr_service import load_speed_observations
 from .threshold_speed_response_service import threshold_speed_response
 from .training_response_evidence_service import training_response_evidence
-from .training_stress_service import TrainingStressService, activity_load
+from .training_stress_service import TrainingStressService, activity_date_bounds, activity_load
 from .vo2_speed_response_service import vo2_speed_response
 
 SCHEMA_VERSION = "training_decision_basis_v1"
@@ -127,8 +128,11 @@ def _status_counts(days: list[dict[str, Any]]) -> dict[str, int]:
 
 def _missing_tss_reasons(db: Session, start: date, end: date) -> dict[str, int]:
     reasons: dict[str, int] = {}
-    rows = db.query(Activity).filter(Activity.local_start_date >= start, Activity.local_start_date <= end).all()
+    rows = db.query(Activity).filter(activity_date_bounds(start, end)).all()
     for activity in rows:
+        local_day = activity_local_date(activity)
+        if local_day < start or local_day > end:
+            continue
         load = activity_load(activity)
         if load.get("tss") is not None:
             key = f"{load['calculation_method']}:{load['quality_status']}"
