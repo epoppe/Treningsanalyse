@@ -167,7 +167,9 @@ def _group_result(
         tss = _finite(block.get("average_weekly_tss"))
         if load_end is None or change is None or tss is None or tss < 0:
             continue
+        identity = block_identity(block)
         row = {
+            "identity": identity if identity and not str(identity).startswith("index:") else None,
             "speed_change_pct": change,
             "average_weekly_tss": tss,
             "load_start": block.get("load_start"),
@@ -226,6 +228,7 @@ def _group_result(
         "early_period_summary": early_summary,
         "late_period_summary": late_summary,
         "quality_reasons": reasons,
+        "block_ids": [row["identity"] for row in dated if row.get("identity")],
     }
 
 

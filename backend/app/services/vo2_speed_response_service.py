@@ -219,19 +219,24 @@ def vo2_speed_response(
     storage: Optional[DataStorage] = None,
     use_fit_interval_fallback: bool = False,
     use_manual_session_reviews: bool = False,
+    base: Optional[dict[str, Any]] = None,
+    activities: Optional[list[Any]] = None,
+    classifications: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    base = load_speed_response(db, as_of, months, target_hr_bpm)
+    base = base if base is not None else load_speed_response(db, as_of, months, target_hr_bpm)
     start = date.fromisoformat(base["start_date"])
     end = date.fromisoformat(base["end_date"])
-    activities = load_running_activities(db, start, end) if base["blocks"] else []
-    classifications = classify_running_activities(
-        db,
-        storage,
-        activities,
-        use_fit_interval_fallback=use_fit_interval_fallback,
-        use_manual_session_reviews=use_manual_session_reviews,
-        as_of_date=as_of,
-    )
+    if activities is None:
+        activities = load_running_activities(db, start, end) if base["blocks"] else []
+    if classifications is None:
+        classifications = classify_running_activities(
+            db,
+            storage,
+            activities,
+            use_fit_interval_fallback=use_fit_interval_fallback,
+            use_manual_session_reviews=use_manual_session_reviews,
+            as_of_date=as_of,
+        )
     blocks = [
         _block_training(block, activities, classifications, use_manual_session_reviews)
         for block in base["blocks"]

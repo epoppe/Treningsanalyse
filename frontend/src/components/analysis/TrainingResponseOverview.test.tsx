@@ -242,14 +242,53 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
     calls.push({ hook: "sleep", hr, months, enabled, fit: false, manual: false });
     return { isLoading: false, isError: false, error: null, data: undefined, refetch: jest.fn(), isFetching: false };
   },
-  useRecoveryAnalysisCoverage: () => ({
-    isLoading: false,
-    isError: false,
-    error: null,
-    data: undefined,
-    refetch: jest.fn(),
-    isFetching: false,
-  }),
+  useRecoveryAnalysisCoverage: (
+    hr: number,
+    _day: string | undefined,
+    enabled = false,
+    basis?: { useFitIntervalFallback?: boolean; useManualSessionReviews?: boolean },
+  ) => {
+    calls.push({
+      hook: "coverage",
+      hr,
+      months: 36,
+      enabled,
+      fit: Boolean(basis?.useFitIntervalFallback),
+      manual: Boolean(basis?.useManualSessionReviews),
+    });
+    return {
+      isLoading: false,
+      isError: false,
+      error: null,
+      data: undefined,
+      refetch: jest.fn(),
+      isFetching: false,
+    };
+  },
+  useTrainingResponseEvidence: (
+    hr: number,
+    months: number,
+    _day: string | undefined,
+    enabled = false,
+    basis?: { useFitIntervalFallback?: boolean; useManualSessionReviews?: boolean },
+  ) => {
+    calls.push({
+      hook: "evidence",
+      hr,
+      months,
+      enabled,
+      fit: Boolean(basis?.useFitIntervalFallback),
+      manual: Boolean(basis?.useManualSessionReviews),
+    });
+    return {
+      isLoading: false,
+      isError: false,
+      error: null,
+      data: undefined,
+      refetch: jest.fn(),
+      isFetching: false,
+    };
+  },
   useEasyVolumeSpeedResponse: (
     hr: number,
     months: number,
@@ -1407,4 +1446,14 @@ it("formaterer korrelasjon med norsk desimaltegn", () => {
   expect(formatRho(0.68)).toBe("+0,68");
   expect(formatRho(-0.34)).toBe("−0,34");
   expect(formatRho(0)).toBe("0,00");
+});
+
+it("aktiverer samlet evidens først etter eksplisitt valg", () => {
+  render(<TrainingResponseOverview />);
+  expect(screen.getByText("Samlet historisk evidens for treningsrespons")).toBeInTheDocument();
+  expect(screen.getByText(/Derfor teller vi unike blokker/)).toBeInTheDocument();
+  expect(screen.getByText(/Restitusjonsdekning: Ikke kontrollert/)).toBeInTheDocument();
+  expect(calls.filter((call) => call.hook === "evidence" && call.enabled)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Vurder samlet evidens" }));
+  expect(calls.some((call) => call.hook === "evidence" && call.enabled && call.hr === 150 && call.months === 36 && !call.fit && !call.manual)).toBe(true);
 });

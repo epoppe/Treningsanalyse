@@ -44,6 +44,7 @@ from ..services.sleep_speed_response_service import (
     sleep_speed_response,
 )
 from ..services.recovery_analysis_coverage_service import recovery_analysis_coverage
+from ..services.training_response_evidence_service import training_response_evidence
 from ..services.grade_hr_model_service import grade_hr_model
 from ..services.temperature_hr_model_service import DEFAULT_MODEL_MONTHS, temperature_hr_model
 from ..services.goal_context_service import performance_history
@@ -552,6 +553,33 @@ def get_vo2_speed_response(
         raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
     try:
         return vo2_speed_response(
+            db,
+            as_of_date or day or date.today(),
+            months,
+            target_hr_bpm,
+            storage,
+            use_fit_interval_fallback,
+            use_manual_session_reviews,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/personal/training-response-evidence")
+def get_training_response_evidence(
+    target_hr_bpm: float = Query(DEFAULT_TARGET_HR_BPM),
+    months: int = Query(LOAD_SPEED_DEFAULT_MONTHS),
+    as_of_date: Optional[date] = Query(None),
+    day: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+    use_fit_interval_fallback: bool = Query(False),
+    use_manual_session_reviews: bool = Query(False),
+) -> dict:
+    if as_of_date is not None and day is not None and as_of_date != day:
+        raise HTTPException(status_code=400, detail="as_of_date og day må være samme dato")
+    try:
+        return training_response_evidence(
             db,
             as_of_date or day or date.today(),
             months,

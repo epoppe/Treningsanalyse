@@ -52,6 +52,18 @@ it("skiller cache-nøkler på puls, historikk, dato og klassifiseringsgrunnlag",
   ]);
 });
 
+it("skiller samlet evidens på puls, historikk og klassifiseringsgrunnlag", () => {
+  const baseline = speedResponseQueryKey("training-response-evidence", 150, 36);
+  expect(speedResponseQueryKey("training-response-evidence", 140, 36)).not.toEqual(baseline);
+  expect(speedResponseQueryKey("training-response-evidence", 150, 24)).not.toEqual(baseline);
+  expect(
+    speedResponseQueryKey("training-response-evidence", 150, 36, undefined, { useManualSessionReviews: true }),
+  ).not.toEqual(baseline);
+  expect(
+    speedResponseParams(150, 36, undefined, { useFitIntervalFallback: true, useManualSessionReviews: true }).toString(),
+  ).toBe("target_hr_bpm=150&months=36&use_fit_interval_fallback=true&use_manual_session_reviews=true");
+});
+
 it("skiller dekningsnøkkel på puls, dato og klassifisering", () => {
   const baseline = recoveryCoverageQueryKey(150);
   expect(recoveryCoverageQueryKey(140)).not.toEqual(baseline);
