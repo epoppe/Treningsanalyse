@@ -71,7 +71,7 @@ def _finite_number(value: Any) -> Optional[float]:
     return number
 
 
-def _block_id(block: dict[str, Any]) -> Optional[str]:
+def block_identity(block: dict[str, Any]) -> Optional[str]:
     start = block.get("start_date")
     end = block.get("end_date")
     if start and end:
@@ -86,6 +86,9 @@ def _block_id(block: dict[str, Any]) -> Optional[str]:
     if block.get("block_index") is not None:
         return f"index:{block['block_index']}"
     return None
+
+
+_block_id = block_identity
 
 
 def _sign(value: float) -> int:
@@ -105,7 +108,7 @@ def _usable_blocks(blocks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
         change = _finite_number(block.get("speed_change_pct"))
         if tss is None or change is None or tss < 0:
             continue
-        identity = _block_id(block)
+        identity = block_identity(block)
         row = {"id": identity, "tss": tss, "change": change}
         if identity is None:
             anonymous.append(row)

@@ -1147,6 +1147,7 @@ export default function TrainingResponseOverview() {
                           key={`dose-${targetHr}-${months}`}
                           doseResponse={loadQuery.data?.dose_response}
                           validBlockCount={loadQuery.data?.valid_block_count}
+                          individualLoadRanges={loadQuery.data?.individual_load_ranges}
                         />
                       ) : null}
                       {row.id === "threshold" ? (

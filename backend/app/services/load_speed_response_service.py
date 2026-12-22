@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from .individual_load_range_service import analyze_individual_load_ranges
 from .load_dose_response_service import analyze_load_dose_response
 from .segment_hr_history_service import ALLOWED_HISTORY_MONTHS
 from .segment_speed_at_hr_service import (
@@ -335,6 +336,7 @@ def load_speed_response(
             exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
     correlation = _correlation(valid_blocks)
     quality = "VALID" if correlation["status"] == "VALID" else "INSUFFICIENT_DATA"
+    dose_response = analyze_load_dose_response(valid_blocks)
     return {
         "as_of_date": as_of.isoformat(),
         "target_hr_bpm": target,
@@ -354,7 +356,12 @@ def load_speed_response(
         "quality": quality,
         "quality_reasons": correlation["quality_reasons"],
         "correlation": correlation,
-        "dose_response": analyze_load_dose_response(valid_blocks),
+        "dose_response": dose_response,
+        "individual_load_ranges": analyze_individual_load_ranges(
+            valid_blocks,
+            dose_response,
+            {"start": window["start"], "end": window["end"]},
+        ),
         "blocks": payloads,
         "method": METHOD,
         "limitations": LIMITATIONS,

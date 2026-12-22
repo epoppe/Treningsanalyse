@@ -1,6 +1,13 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { LoadDoseResponseGroup, LoadDoseResponsePayload, LoadMarginalPattern, LoadMarginalResponsePayload } from "@/types/analysis";
+import type {
+  IndividualLoadRangeGroup,
+  IndividualLoadRangesPayload,
+  LoadDoseResponseGroup,
+  LoadDoseResponsePayload,
+  LoadMarginalPattern,
+  LoadMarginalResponsePayload,
+} from "@/types/analysis";
 import LoadDoseResponse from "./LoadDoseResponse";
 
 function group(overrides: Partial<LoadDoseResponseGroup> & Pick<LoadDoseResponseGroup, "group_id">): LoadDoseResponseGroup {
@@ -269,4 +276,99 @@ it("viser metodeforklaringen", () => {
     screen.getByText("Treningsperiodene er delt i tre grupper etter din historiske treningsbelastning. Hver gruppe viser median endring i løpsfart ved samme puls."),
   ).toBeInTheDocument();
   expect(screen.getByText("Analysen dokumenterer ikke hvilken treningsbelastning som er optimal for deg.")).toBeInTheDocument();
+});
+
+function half(overrides: Partial<IndividualLoadRangeGroup["early_period_summary"]> = {}): IndividualLoadRangeGroup["early_period_summary"] {
+  return {
+    block_count: 2,
+    first_load_date: "2024-03-01",
+    last_load_date: "2024-06-28",
+    median_speed_change_pct: 1.1,
+    improved_block_count: 2,
+    unchanged_block_count: 0,
+    declined_block_count: 0,
+    ...overrides,
+  };
+}
+
+function rangeGroup(overrides: Partial<IndividualLoadRangeGroup> & Pick<IndividualLoadRangeGroup, "group_id">): IndividualLoadRangeGroup {
+  return {
+    status: "INSUFFICIENT_DATA",
+    block_count: 3,
+    min_weekly_tss: 180,
+    max_weekly_tss: 245,
+    median_weekly_tss: 210,
+    median_speed_change_pct: 0.6,
+    improved_block_count: 2,
+    leave_one_out_median_min_pct: 0.2,
+    early_period_summary: half({ block_count: 1 }),
+    late_period_summary: half({ block_count: 2, first_load_date: "2025-03-01", last_load_date: "2025-06-28" }),
+    quality_reasons: ["INSUFFICIENT_GROUP_BLOCKS"],
+    ...overrides,
+  };
+}
+
+function ranges(overrides: Partial<IndividualLoadRangesPayload> = {}): IndividualLoadRangesPayload {
+  return {
+    status: "INSUFFICIENT_DATA",
+    valid_block_count: 9,
+    analysis_period: { start: "2023-12-22", end: "2026-12-21" },
+    split_date: "2025-06-21",
+    qualified_range_count: 0,
+    groups: [],
+    qualified_range_ids: [],
+    quality_reasons: ["INSUFFICIENT_BLOCKS"],
+    quality_flags: [],
+    method: "test",
+    limitations: "test",
+    ...overrides,
+  };
+}
+
+it("viser manglende grunnlag for historiske belastningsområder", () => {
+  render(<LoadDoseResponse doseResponse={dose()} individualLoadRanges={ranges()} />);
+  expect(screen.getByText("Historisk underbygde belastningsområder")).toBeInTheDocument();
+  expect(screen.getByText("Datagrunnlaget er foreløpig ikke tilstrekkelig til å identifisere et belastningsområde med gjentatt historisk fremgang.")).toBeInTheDocument();
+  expect(screen.queryByText("Gjentatt historisk fremgang")).not.toBeInTheDocument();
+  expect(screen.getByText("Fremgang ved ulike belastningsnivåer")).toBeInTheDocument();
+});
+
+it("tåler eldre API-respons uten individuelle belastningsområder", () => {
+  render(<LoadDoseResponse doseResponse={dose()} validBlockCount={12} />);
+  expect(screen.getByRole("table")).toBeInTheDocument();
+  expect(screen.getByText("Datagrunnlaget er foreløpig ikke tilstrekkelig til å identifisere et belastningsområde med gjentatt historisk fremgang.")).toBeInTheDocument();
+});
+
+it("viser gjentatt historisk fremgang bare når gruppen er kvalifisert", () => {
+  render(
+    <LoadDoseResponse
+      doseResponse={dose()}
+      individualLoadRanges={ranges({
+        status: "VALID",
+        qualified_range_count: 1,
+        qualified_range_ids: ["LOWER_LOAD"],
+        groups: [
+          rangeGroup({
+            group_id: "LOWER_LOAD",
+            status: "REPEATED_POSITIVE_HISTORY",
+            block_count: 4,
+            quality_reasons: [],
+            early_period_summary: half(),
+            late_period_summary: half({ first_load_date: "2025-03-01", last_load_date: "2025-06-28" }),
+          }),
+          rangeGroup({
+            group_id: "MIDDLE_LOAD",
+            status: "NO_CLEAR_REPEATED_POSITIVE_HISTORY",
+            block_count: 4,
+            quality_reasons: ["NONPOSITIVE_LATE_MEDIAN"],
+          }),
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText(/Status: Gjentatt historisk fremgang/)).toBeInTheDocument();
+  expect(screen.getByText(/Status: Ingen tydelig gjentatt historisk fremgang/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Observert TSS-intervall: 180–245 TSS/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/anbefalt ukentlig TSS er/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /anbefal/i })).not.toBeInTheDocument();
 });

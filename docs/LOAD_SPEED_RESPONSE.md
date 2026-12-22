@@ -126,6 +126,47 @@ Sensitiviteten fjerner én gyldig blokk om gangen og beholder opprinnelig gruppe
 
 Analysen er observasjonell. Tre gruppemedianer sier lite om formen på en hel dose-respons-kurve. Enkeltperioder, årstid, tidligere form, treningsinnhold, sykdom, skade, søvn og restitusjon kan påvirke resultatet. Gruppene bygger på brukerens egen historikk. Det trekkes ingen kausal eller fysiologisk konklusjon, og analysen gir ingen treningsanbefaling.
 
+## Historisk underbygde belastningsområder
+
+Samme svar inneholder `individual_load_ranges`. Analysen er en ren funksjon over de allerede godkjente blokkene, den eksisterende `dose_response` og analyseperioden. Den gjør ingen nye databaseoppslag, leser ikke FIT-filer og endrer ikke korrelasjon, dose-respons, marginal dose-respons eller `best_supported_historical_range` i `training_response_service.py`.
+
+Formålet er å undersøke innen hvilke observerte områder for gjennomsnittlig ukentlig TSS brukeren gjentatte ganger har hatt positiv utvikling i løpsfart ved samme puls. Et slikt område er ikke nødvendigvis optimalt, trygt eller anbefalt. Analysen lager ingen treningsresept.
+
+### Datagrunnlag og grupper
+
+Bare gyldige blokker fra belastningsanalysen brukes: 21 dager referanse, 28 dager belastning og 21 dager oppfølging. `average_weekly_tss` kommer fra en komplett belastningsperiode, og utfallet er `speed_change_pct`. Ukjent dagsbelastning erstattes ikke med 0. Det lages ingen nye analysevinduer.
+
+Gruppene `LOWER_LOAD`, `MIDDLE_LOAD` og `HIGHER_LOAD` gjenbrukes fra `dose_response.groups`. Tilknytningen følger `block_ids` og den kanoniske blokkidentiteten. Dupliserte eller ukjente identiteter teller ikke som ekstra evidens. Grensene beregnes ikke på nytt ut fra prestasjon. For hver gruppe vises de faktisk observerte minste og største TSS-verdiene. Verdiene mellom dem er ikke dermed testet.
+
+### Tidlig og sen periode
+
+Hele analyseperioden deles ved sitt kronologiske midtpunkt før utfall vurderes. En blokk hører til tidlig halvdel når belastningsperiodens sluttdato er på eller før midtpunktet, ellers til sen halvdel. Gruppegrensene er de samme i begge halvdeler. For hver gruppe og halvdel oppgis antall gyldige blokker, første og siste belastningsdato, median prosentvis fartsendring og antall med positiv, null og negativ utvikling.
+
+Dette er en retrospektiv konsistenskontroll. Det er ikke uavhengig prediktiv validering.
+
+### Evidenskrav
+
+En gruppe kan bare få status `REPEATED_POSITIVE_HISTORY` når alle disse konservative diagnostiske kravene er oppfylt:
+
+- eksisterende dose-respons har status `VALID`
+- minst `RANGE_MINIMUM_GROUP_BLOCKS = 4` forskjellige gyldige blokker i gruppen
+- minst `RANGE_MINIMUM_HALF_BLOCKS = 2` blokker i hver kronologisk halvdel
+- positiv median fartsendring i begge halvdeler
+- strengt positiv median for hele gruppen
+- mer enn halvparten av blokkene har positiv fartsendring
+- eksisterende leave-one-out minimumsmedian er strengt positiv
+- ingen flagg for utilstrekkelig eller svært begrenset TSS-variasjon
+
+Tersklene er ikke medisinske eller statistisk kalibrerte grenser, og de optimaliseres ikke.
+
+`NO_CLEAR_REPEATED_POSITIVE_HISTORY` betyr at tidsdekningen er tilstrekkelig, men at resultatene ikke er konsistente. `INSUFFICIENT_DATA` betyr for få blokker, for lite variasjon eller manglende tidsdekning. Manglende eller usikker evidens klassifiseres ikke som negativ effekt. Manglende HRV, søvn eller hvilepuls brukes ikke som dokumentasjon på negativ belastningseffekt.
+
+Alle grupper som oppfyller kravene returneres separat. Gruppene slås ikke sammen til ett intervall. Hvis ingen gruppe kvalifiserer, er `qualified_range_ids` tom. Analysen velger ikke gruppen med høyest median. Marginal stigning, HRV, søvnavvik og hvilepuls brukes ikke som vekter.
+
+Dekningen av restitusjonsgrunnlaget vurderes separat i `docs/RECOVERY_ANALYSIS_COVERAGE.md`. Den oversikten er kontekst for hvor mye restitusjonsdata som finnes, og korrelasjonene der brukes ikke som dokumentasjon på effekt i en bestemt TSS-gruppe.
+
+Detaljvisningen har underseksjonen «Historisk underbygde belastningsområder». Statusen «Gjentatt historisk fremgang» vises bare når alle kravene er oppfylt. Ved manglende grunnlag står det at datagrunnlaget foreløpig ikke er tilstrekkelig til å identifisere et belastningsområde med gjentatt historisk fremgang.
+
 ## Begrensninger
 
 Resultatet kan påvirkes av langsiktig formutvikling, sesongvariasjon, temperatur og terreng, tidligere treningsbelastning, restitusjon, sykdom og skade, endret sammensetning av treningen, begrenset antall observasjoner og trening i referanse- og oppfølgingsperiodene. Disse forholdene korrigeres ikke statistisk i denne analysen.

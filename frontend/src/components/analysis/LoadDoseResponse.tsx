@@ -2,7 +2,13 @@
 
 import { useState } from "react";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
-import type { LoadDoseResponsePayload, LoadMarginalPattern } from "@/types/analysis";
+import type {
+  IndividualLoadRangeGroup,
+  IndividualLoadRangeHalfSummary,
+  IndividualLoadRangesPayload,
+  LoadDoseResponsePayload,
+  LoadMarginalPattern,
+} from "@/types/analysis";
 
 const GROUP_LABELS: Record<string, string> = {
   LOWER_LOAD: "Lavere belastning",
@@ -21,7 +27,24 @@ const REASON_LABELS: Record<string, string> = {
   UNSTABLE_DOSE_RESPONSE_PATTERN: "Mønsteret endres når enkeltperioder fjernes",
   INCOMPLETE_SENSITIVITY_ANALYSIS: "For få gyldige sensitivitetsberegninger til å vurdere stabiliteten",
   INSUFFICIENT_DATA: "Utilstrekkelig datagrunnlag",
+  INSUFFICIENT_DOSE_RESPONSE: "Dose-responsen har ikke tilstrekkelig datagrunnlag",
+  INSUFFICIENT_GROUP_BLOCKS: "Gruppen har for få godkjente analyseperioder",
+  INSUFFICIENT_TEMPORAL_COVERAGE: "Gruppen mangler perioder i både tidlig og sen del av historikken",
+  NONPOSITIVE_GROUP_MEDIAN: "Median fartsendring for hele gruppen er ikke positiv",
+  NONPOSITIVE_EARLY_MEDIAN: "Median fartsendring i tidlig periode er ikke positiv",
+  NONPOSITIVE_LATE_MEDIAN: "Median fartsendring i sen periode er ikke positiv",
+  MAJORITY_NOT_IMPROVED: "Ikke mer enn halvparten av periodene har positiv fartsendring",
+  NONPOSITIVE_LEAVE_ONE_OUT: "Medianen er ikke positiv når én periode utelates",
+  NO_QUALIFIED_RANGE: "Ingen belastningsgruppe oppfyller kravene til gjentatt historisk fremgang",
 };
+
+const RANGE_STATUS_LABELS: Record<string, string> = {
+  REPEATED_POSITIVE_HISTORY: "Gjentatt historisk fremgang",
+  NO_CLEAR_REPEATED_POSITIVE_HISTORY: "Ingen tydelig gjentatt historisk fremgang",
+  INSUFFICIENT_DATA: "Utilstrekkelig datagrunnlag",
+};
+
+const INSUFFICIENT_RANGE_TEXT = "Datagrunnlaget er foreløpig ikke tilstrekkelig til å identifisere et belastningsområde med gjentatt historisk fremgang.";
 
 const PATTERN_TEXT: Record<LoadMarginalPattern, string> = {
   POSSIBLE_DIMINISHING_RETURNS: "Periodene med høyere belastning viste fortsatt større fremgang, men forskjellen var mindre per ekstra belastningsenhet.",
@@ -56,9 +79,10 @@ function formatRange(min: number | null | undefined, max: number | null | undefi
 interface LoadDoseResponseProps {
   doseResponse?: LoadDoseResponsePayload | null;
   validBlockCount?: number | null;
+  individualLoadRanges?: IndividualLoadRangesPayload | null;
 }
 
-export default function LoadDoseResponse({ doseResponse, validBlockCount }: LoadDoseResponseProps) {
+export default function LoadDoseResponse({ doseResponse, validBlockCount, individualLoadRanges }: LoadDoseResponseProps) {
   const [open, setOpen] = useState(false);
   const observedCount = doseResponse?.valid_block_count ?? validBlockCount ?? 0;
 
@@ -197,7 +221,75 @@ export default function LoadDoseResponse({ doseResponse, validBlockCount }: Load
       {doseResponse && doseResponse.quality_flags.length > 0 ? (
         <DoseQualityFlags doseResponse={doseResponse} />
       ) : null}
+
+      <IndividualLoadRangesSection ranges={individualLoadRanges} />
     </section>
+  );
+}
+
+function formatOptionalPercent(value: number | null | undefined) {
+  if (value == null) return "Ikke beregnet";
+  return formatSignedPercent(value);
+}
+
+function formatHalf(summary: IndividualLoadRangeHalfSummary) {
+  const dates = summary.first_load_date && summary.last_load_date
+    ? `${summary.first_load_date}–${summary.last_load_date}`
+    : "ingen belastningsdato";
+  const countLabel = summary.block_count === 1 ? "1 blokk" : `${summary.block_count} blokker`;
+  return `${countLabel}, ${dates}, median ${formatOptionalPercent(summary.median_speed_change_pct)}, ${summary.improved_block_count} positive, ${summary.unchanged_block_count} uendrede, ${summary.declined_block_count} negative`;
+}
+
+function formatObservedTss(group: IndividualLoadRangeGroup) {
+  if (group.min_weekly_tss == null || group.max_weekly_tss == null) return "Ikke observert";
+  return formatTssInterval(group.min_weekly_tss, group.max_weekly_tss);
+}
+
+function IndividualLoadRangesSection({ ranges }: { ranges?: IndividualLoadRangesPayload | null }) {
+  const insufficient = !ranges
+    || ranges.qualified_range_count === 0 && ranges.status === "INSUFFICIENT_DATA";
+
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-3" data-testid="individual-load-ranges">
+      <h4 className="text-sm font-medium text-slate-900">Historisk underbygde belastningsområder</h4>
+      <p className="mt-1 text-xs text-slate-600">
+        Undersøkelsen viser hvilke observerte ukentlige TSS-intervaller som har hatt gjentatt historisk fremgang i løpsfart ved samme puls.
+        Et slikt intervall er ikke optimal belastning, trygg øvre grense eller anbefalt ukentlig TSS.
+      </p>
+      <p className="mt-1 text-xs text-slate-600">
+        Tidlig og sen periode er en retrospektiv konsistenskontroll, ikke uavhengig prediktiv validering.
+        Treningsinnhold, formnivå, temperatur, sesong, sykdom og restitusjon kan påvirke resultatene.
+        Restitusjonsdekningen vises separat og brukes ikke som dokumentasjon på effekt i en bestemt TSS-gruppe.
+      </p>
+
+      {insufficient ? (
+        <p className="mt-2 text-xs text-slate-700">{INSUFFICIENT_RANGE_TEXT}</p>
+      ) : null}
+
+      {ranges && ranges.groups.length > 0 ? (
+        <div className="mt-2 space-y-2 text-xs text-slate-700">
+          {ranges.qualified_range_count === 0 && ranges.status !== "INSUFFICIENT_DATA" ? (
+            <p>Ingen belastningsgruppe oppfyller kravene til gjentatt historisk fremgang.</p>
+          ) : null}
+          {ranges.groups.map((group) => (
+            <div key={group.group_id}>
+              <p className="font-medium">{GROUP_LABELS[group.group_id] || group.group_id}</p>
+              <p>Observert TSS-intervall: {formatObservedTss(group)}. Dette er de faktisk observerte ytterpunktene, ikke et testet kontinuerlig intervall.</p>
+              <p>Gyldige blokker: {group.block_count}. Median fartsendring: {formatOptionalPercent(group.median_speed_change_pct)}.</p>
+              <p>Tidlig periode: {formatHalf(group.early_period_summary)}.</p>
+              <p>Sen periode: {formatHalf(group.late_period_summary)}.</p>
+              <p>Laveste median når én blokk utelates: {formatOptionalPercent(group.leave_one_out_median_min_pct)}.</p>
+              <p>Status: {RANGE_STATUS_LABELS[group.status] || group.status}.</p>
+              {group.quality_reasons.length > 0 ? (
+                <p>Viktigste forbehold: {translateDoseReason(group.quality_reasons[0])}.</p>
+              ) : (
+                <p>Viktigste forbehold: Historisk gjentakelse dokumenterer ikke at belastningen er optimal eller trygg.</p>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
