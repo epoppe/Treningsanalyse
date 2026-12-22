@@ -114,7 +114,7 @@ def _analysis_row(
             "qualified_groups": [],
             "quality_flags": [],
             "quality_reasons": ["ANALYSIS_ERROR"],
-            "limitations": error,
+            "limitations": "ANALYSIS_ERROR",
             "block_ids": None,
             "provenance_complete": False,
         }
@@ -332,12 +332,12 @@ def assemble_training_response_evidence(
         reasons.append("INCOMPATIBLE_CLASSIFICATION_BASIS")
 
     outcomes = [_outcome_index(payload) for payload in payloads.values() if payload]
-    shared_ids = set(outcomes[0]) if outcomes else set()
-    for indexed in outcomes[1:]:
-        shared_ids &= set(indexed)
-    for identity in shared_ids:
-        values = {indexed.get(identity) for indexed in outcomes if identity in indexed}
-        if len(values) > 1:
+    identities = set()
+    for indexed in outcomes:
+        identities.update(indexed)
+    for identity in identities:
+        values = [indexed[identity] for indexed in outcomes if identity in indexed]
+        if len(values) >= 2 and len(set(values)) > 1:
             incompatible = True
             reasons.append("CONFLICTING_BLOCK_OUTCOME")
             break
@@ -433,30 +433,38 @@ def training_response_evidence(
         segment_load_count = 1
         daily_load_count = 1 if load_payload.get("blocks") else 0
         # load_speed_response always loads segment observations once, and daily TSS once when blocks exist.
-    except Exception as exc:  # noqa: BLE001 - partial evidence must not become a false zero
-        errors[ANALYSIS_TSS] = str(exc)
+    except Exception:  # noqa: BLE001 - partial evidence must not become a false zero
+        db.rollback()
+        errors[ANALYSIS_TSS] = "LOAD_ANALYSIS_FAILED"
 
     activities = None
     classifications = None
+    shared_classification_failed = False
     if load_payload is not None:
-        start = date.fromisoformat(load_payload["start_date"])
-        end = date.fromisoformat(load_payload["end_date"])
-        activities = load_running_activities(db, start, end) if load_payload.get("blocks") else []
-        classifications = classify_running_activities(
-            db,
-            storage,
-            activities,
-            use_fit_interval_fallback=use_fit_interval_fallback,
-            use_manual_session_reviews=use_manual_session_reviews,
-            as_of_date=as_of,
-        )
-        classification_count = 1
+        try:
+            start = date.fromisoformat(load_payload["start_date"])
+            end = date.fromisoformat(load_payload["end_date"])
+            activities = load_running_activities(db, start, end) if load_payload.get("blocks") else []
+            classifications = classify_running_activities(
+                db,
+                storage,
+                activities,
+                use_fit_interval_fallback=use_fit_interval_fallback,
+                use_manual_session_reviews=use_manual_session_reviews,
+                as_of_date=as_of,
+            )
+            classification_count = 1
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            shared_classification_failed = True
+            errors[ANALYSIS_THRESHOLD] = "CLASSIFICATION_FAILED"
+            errors[ANALYSIS_VO2] = "CLASSIFICATION_FAILED"
 
     basis = {
         "use_fit_interval_fallback": bool(use_fit_interval_fallback),
         "use_manual_session_reviews": bool(use_manual_session_reviews),
     }
-    if load_payload is not None:
+    if load_payload is not None and not shared_classification_failed:
         try:
             threshold_payload = threshold_speed_response(
                 db,
@@ -470,8 +478,9 @@ def training_response_evidence(
                 activities=activities,
                 classifications=classifications,
             )
-        except Exception as exc:  # noqa: BLE001
-            errors[ANALYSIS_THRESHOLD] = str(exc)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            errors[ANALYSIS_THRESHOLD] = "ANALYSIS_FAILED"
         try:
             vo2_payload = vo2_speed_response(
                 db,
@@ -485,11 +494,12 @@ def training_response_evidence(
                 activities=activities,
                 classifications=classifications,
             )
-        except Exception as exc:  # noqa: BLE001
-            errors[ANALYSIS_VO2] = str(exc)
-    else:
-        errors.setdefault(ANALYSIS_THRESHOLD, "Felles belastningsgrunnlag mangler")
-        errors.setdefault(ANALYSIS_VO2, "Felles belastningsgrunnlag mangler")
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            errors[ANALYSIS_VO2] = "ANALYSIS_FAILED"
+    elif load_payload is None:
+        errors.setdefault(ANALYSIS_THRESHOLD, "LOAD_BASIS_UNAVAILABLE")
+        errors.setdefault(ANALYSIS_VO2, "LOAD_BASIS_UNAVAILABLE")
 
     context = {
         "as_of_date": as_of.isoformat(),
