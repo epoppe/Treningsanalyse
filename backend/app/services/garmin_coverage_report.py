@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import func
+from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
 
 from ..database.models.garmin_health import GarminDailyWellness, GarminHealthTimeseries
@@ -26,6 +26,36 @@ DAILY_METRICS = (
     ("spo2_day", "SpO2", "spo2_day"),
 )
 
+SYNC_KEYS = (
+    "stress",
+    "stress_details_backfill",
+    "heart_rate_day",
+    "hrv",
+    "steps",
+    "sleep",
+    "intensity_minutes",
+    "respiration_day",
+    "spo2_day",
+)
+
+SERIES_METRICS = (
+    "heart_rate_day",
+    "hrv_night",
+    "sleep_timeline",
+    "respiration_day",
+    "spo2_day",
+)
+
+
+def _as_date(value: Any) -> Optional[date]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
 
 def _date_span(values: list[date]) -> tuple[Optional[date], Optional[date]]:
     if not values:
@@ -34,25 +64,20 @@ def _date_span(values: list[date]) -> tuple[Optional[date], Optional[date]]:
     return ordered[0], ordered[-1]
 
 
-def _sync_stamp(db: Session, key: str) -> Optional[str]:
-    row = db.query(SyncState).filter_by(key=key).first()
-    if row and row.last_synced_at:
-        return row.last_synced_at.isoformat()
-    return None
-
-
-def _series_dates(db: Session, metric_type: str) -> list[tuple[date, str, int, int]]:
+def _sync_stamps(db: Session) -> dict[str, Optional[str]]:
     rows = (
-        db.query(
-            GarminHealthTimeseries.calendar_date,
-            GarminHealthTimeseries.coverage_status,
-            GarminHealthTimeseries.valid_sample_count,
-            GarminHealthTimeseries.invalid_sample_count,
-        )
-        .filter(GarminHealthTimeseries.metric_type == metric_type)
+        db.query(SyncState.key, SyncState.last_synced_at)
+        .filter(SyncState.key.in_(SYNC_KEYS))
         .all()
     )
-    return [(row[0], row[1], int(row[2] or 0), int(row[3] or 0)) for row in rows]
+    stamps: dict[str, Optional[str]] = {key: None for key in SYNC_KEYS}
+    for key, last_synced_at in rows:
+        stamps[key] = last_synced_at.isoformat() if last_synced_at else None
+    return stamps
+
+
+def _sync_stamp(stamps: dict[str, Optional[str]], key: str) -> Optional[str]:
+    return stamps.get(key)
 
 
 def _daily_metric_report(
@@ -95,23 +120,297 @@ def _daily_metric_report(
     }
 
 
-def build_garmin_coverage_report(db: Session) -> dict[str, Any]:
+def _stress_coverage_from_payloads(db: Session) -> tuple[list[date], list[date], list[date], int, int]:
     stress_rows = db.query(Stress.stress_date, Stress.detailed_stress_data).all()
-    stress_complete = []
-    stress_partial = []
+    stress_complete: list[date] = []
+    stress_partial: list[date] = []
+    stress_dates: list[date] = []
     stress_valid = 0
     stress_invalid = 0
-    stress_dates = []
+    today = date.today()
     for stress_date, payload in stress_rows:
-        stress_dates.append(stress_date)
-        if payload_needs_backfill(payload, stress_date, date.today()):
+        day = _as_date(stress_date)
+        if day is None:
+            continue
+        stress_dates.append(day)
+        if payload_needs_backfill(payload, day, today):
             if payload:
-                stress_partial.append(stress_date)
+                stress_partial.append(day)
         else:
-            stress_complete.append(stress_date)
+            stress_complete.append(day)
             if isinstance(payload, dict):
                 stress_valid += int(payload.get("valid_sample_count") or 0)
                 stress_invalid += int(payload.get("negative_status_count") or 0)
+    return stress_dates, stress_complete, stress_partial, stress_valid, stress_invalid
+
+
+def _stress_coverage(db: Session) -> tuple[list[date], list[date], list[date], int, int]:
+    """Bruk lagret metadata når tidsserien ikke trengs for klassifisering."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "sqlite":
+        return _stress_coverage_from_payloads(db)
+
+    rows = db.execute(
+        text(
+            """
+            SELECT
+                stress_date,
+                json_extract(detailed_stress_data, '$.coverage_status') AS coverage_status,
+                json_extract(detailed_stress_data, '$.valid_sample_count') AS valid_sample_count,
+                json_extract(detailed_stress_data, '$.negative_status_count') AS negative_status_count,
+                CASE
+                    WHEN detailed_stress_data IS NULL THEN 0
+                    WHEN json_type(detailed_stress_data) IS NULL THEN 0
+                    WHEN json_type(detailed_stress_data, '$.samples') = 'array'
+                         AND json_array_length(detailed_stress_data, '$.samples') > 0 THEN 1
+                    ELSE 0
+                END AS has_samples,
+                CASE WHEN detailed_stress_data IS NULL THEN 0 ELSE 1 END AS has_payload
+            FROM stress
+            """
+        )
+    ).all()
+
+    today = date.today()
+    fallback_dates: list[date] = []
+    classified: dict[date, tuple[str, int, int, bool]] = {}
+    stress_dates: list[date] = []
+
+    for stress_date, coverage_status, valid_count, invalid_count, has_samples, has_payload in rows:
+        day = _as_date(stress_date)
+        if day is None:
+            continue
+        stress_dates.append(day)
+        if has_payload and (not has_samples or coverage_status is None):
+            fallback_dates.append(day)
+            continue
+        classified[day] = (
+            str(coverage_status) if coverage_status is not None else "",
+            int(valid_count or 0),
+            int(invalid_count or 0),
+            bool(has_payload),
+        )
+
+    if fallback_dates:
+        payload_rows = (
+            db.query(Stress.stress_date, Stress.detailed_stress_data)
+            .filter(Stress.stress_date.in_(fallback_dates))
+            .all()
+        )
+        for stress_date, payload in payload_rows:
+            day = _as_date(stress_date)
+            if day is None:
+                continue
+            needs = payload_needs_backfill(payload, day, today)
+            if needs:
+                classified[day] = ("partial" if payload else "", 0, 0, bool(payload))
+            else:
+                valid = int(payload.get("valid_sample_count") or 0) if isinstance(payload, dict) else 0
+                invalid = int(payload.get("negative_status_count") or 0) if isinstance(payload, dict) else 0
+                classified[day] = ("complete", valid, invalid, True)
+
+    stress_complete: list[date] = []
+    stress_partial: list[date] = []
+    stress_valid = 0
+    stress_invalid = 0
+    for day in stress_dates:
+        status, valid, invalid, has_payload = classified.get(day, ("", 0, 0, False))
+        needs_backfill = (not has_payload) or day >= today or status in {"", "partial", "unknown"}
+        if needs_backfill:
+            if has_payload:
+                stress_partial.append(day)
+        else:
+            stress_complete.append(day)
+            stress_valid += valid
+            stress_invalid += invalid
+    return stress_dates, stress_complete, stress_partial, stress_valid, stress_invalid
+
+
+def _wellness_coverage(db: Session) -> dict[str, Any]:
+    steps_complete = case((GarminDailyWellness.steps.isnot(None), 1), else_=0)
+    steps_partial = case(
+        (
+            GarminDailyWellness.steps.is_(None) & GarminDailyWellness.step_goal.isnot(None),
+            1,
+        ),
+        else_=0,
+    )
+    steps_valid = case(
+        (
+            GarminDailyWellness.steps.isnot(None) & (GarminDailyWellness.steps >= 0),
+            1,
+        ),
+        else_=0,
+    )
+    intensity_complete = case(
+        (
+            GarminDailyWellness.intensity_moderate_minutes.isnot(None)
+            | GarminDailyWellness.intensity_vigorous_minutes.isnot(None),
+            1,
+        ),
+        else_=0,
+    )
+    row = db.query(
+        func.min(
+            case(
+                (
+                    GarminDailyWellness.steps.isnot(None) | GarminDailyWellness.step_goal.isnot(None),
+                    GarminDailyWellness.calendar_date,
+                )
+            )
+        ),
+        func.max(
+            case(
+                (
+                    GarminDailyWellness.steps.isnot(None) | GarminDailyWellness.step_goal.isnot(None),
+                    GarminDailyWellness.calendar_date,
+                )
+            )
+        ),
+        func.coalesce(func.sum(steps_complete), 0),
+        func.coalesce(func.sum(steps_partial), 0),
+        func.coalesce(func.sum(steps_valid), 0),
+        func.min(
+            case(
+                (
+                    GarminDailyWellness.intensity_moderate_minutes.isnot(None)
+                    | GarminDailyWellness.intensity_vigorous_minutes.isnot(None),
+                    GarminDailyWellness.calendar_date,
+                )
+            )
+        ),
+        func.max(
+            case(
+                (
+                    GarminDailyWellness.intensity_moderate_minutes.isnot(None)
+                    | GarminDailyWellness.intensity_vigorous_minutes.isnot(None),
+                    GarminDailyWellness.calendar_date,
+                )
+            )
+        ),
+        func.coalesce(func.sum(intensity_complete), 0),
+    ).one()
+    steps_first, steps_last, steps_complete_count, steps_partial_count, steps_valid_count, intensity_first, intensity_last, intensity_count = row
+    return {
+        "steps_span": (_as_date(steps_first), _as_date(steps_last)),
+        "steps_complete": int(steps_complete_count or 0),
+        "steps_partial": int(steps_partial_count or 0),
+        "steps_valid": int(steps_valid_count or 0),
+        "intensity_span": (_as_date(intensity_first), _as_date(intensity_last)),
+        "intensity_complete": int(intensity_count or 0),
+    }
+
+
+def _span_dates(span: tuple[Optional[date], Optional[date]], count: int) -> list[date]:
+    """Lag unike datoer med samme første, siste og antall som aggregatet.
+
+    `_daily_metric_report` bruker bare first/last, unik telling og listelengde.
+    """
+    first, last = span
+    if not first or not last or count <= 0:
+        return []
+    if count == 1:
+        return [first]
+    dates = [first]
+    cursor = first
+    while len(dates) < count - 1:
+        cursor = cursor + timedelta(days=1)
+        if cursor >= last:
+            break
+        dates.append(cursor)
+    dates.append(last)
+    if len(set(dates)) != count or min(dates) != first or max(dates) != last:
+        raise RuntimeError("Kunne ikke rekonstruere unike dekningsdatoer fra aggregat")
+    return dates
+
+
+def _series_aggregates(db: Session) -> dict[str, dict[str, Any]]:
+    complete_sleep = case((GarminHealthTimeseries.coverage_status == "complete", 1), else_=0)
+    partial_sleep = case((GarminHealthTimeseries.coverage_status != "complete", 1), else_=0)
+    complete_hrv = case((GarminHealthTimeseries.valid_sample_count > 0, 1), else_=0)
+    complete_other = case(
+        (
+            (GarminHealthTimeseries.valid_sample_count > 0)
+            & (GarminHealthTimeseries.coverage_status == "complete"),
+            1,
+        ),
+        else_=0,
+    )
+    partial_other = case(
+        (
+            (GarminHealthTimeseries.valid_sample_count > 0)
+            & (GarminHealthTimeseries.coverage_status != "complete"),
+            1,
+        ),
+        else_=0,
+    )
+    dated_other = case((GarminHealthTimeseries.valid_sample_count > 0, GarminHealthTimeseries.calendar_date))
+    rows = (
+        db.query(
+            GarminHealthTimeseries.metric_type,
+            func.min(GarminHealthTimeseries.calendar_date),
+            func.max(GarminHealthTimeseries.calendar_date),
+            func.count(GarminHealthTimeseries.id),
+            func.coalesce(func.sum(GarminHealthTimeseries.valid_sample_count), 0),
+            func.coalesce(func.sum(GarminHealthTimeseries.invalid_sample_count), 0),
+            func.coalesce(func.sum(complete_sleep), 0),
+            func.coalesce(func.sum(partial_sleep), 0),
+            func.coalesce(func.sum(complete_hrv), 0),
+            func.min(case((GarminHealthTimeseries.valid_sample_count > 0, GarminHealthTimeseries.calendar_date))),
+            func.max(case((GarminHealthTimeseries.valid_sample_count > 0, GarminHealthTimeseries.calendar_date))),
+            func.coalesce(func.sum(complete_other), 0),
+            func.coalesce(func.sum(partial_other), 0),
+            func.min(dated_other),
+            func.max(dated_other),
+        )
+        .filter(GarminHealthTimeseries.metric_type.in_(SERIES_METRICS))
+        .group_by(GarminHealthTimeseries.metric_type)
+        .all()
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for (
+        metric_type,
+        series_first,
+        series_last,
+        series_count,
+        valid_samples,
+        invalid_samples,
+        sleep_complete,
+        sleep_partial,
+        hrv_complete,
+        hrv_first,
+        hrv_last,
+        other_complete,
+        other_partial,
+        other_first,
+        other_last,
+    ) in rows:
+        result[metric_type] = {
+            "series_span": (_as_date(series_first), _as_date(series_last)),
+            "series_count": int(series_count or 0),
+            "valid_samples": int(valid_samples or 0),
+            "invalid_samples": int(invalid_samples or 0),
+            "sleep_complete": int(sleep_complete or 0),
+            "sleep_partial": int(sleep_partial or 0),
+            "hrv_complete": int(hrv_complete or 0),
+            "hrv_span": (_as_date(hrv_first), _as_date(hrv_last)),
+            "other_complete": int(other_complete or 0),
+            "other_partial": int(other_partial or 0),
+            "other_span": (_as_date(other_first), _as_date(other_last)),
+        }
+    return result
+
+
+def _table_span(db: Session, column) -> tuple[Optional[tuple[Optional[date], Optional[date]]], bool]:
+    first, last, count = db.query(func.min(column), func.max(column), func.count()).one()
+    if not count:
+        return None, False
+    return (_as_date(first), _as_date(last)), True
+
+
+def build_garmin_coverage_report(db: Session) -> dict[str, Any]:
+    stamps = _sync_stamps(db)
+    stress_dates, stress_complete, stress_partial, stress_valid, stress_invalid = _stress_coverage(db)
 
     daily = []
     daily.append(
@@ -122,100 +421,107 @@ def build_garmin_coverage_report(db: Session) -> dict[str, Any]:
             dates_partial=stress_partial,
             valid_samples=stress_valid,
             invalid_samples=stress_invalid,
-            last_sync=_sync_stamp(db, "stress") or _sync_stamp(db, "stress_details_backfill"),
+            last_sync=_sync_stamp(stamps, "stress") or _sync_stamp(stamps, "stress_details_backfill"),
             source_status="DATA_AVAILABLE" if stress_complete else ("PARTIAL_DATA" if stress_dates else "NOT_VERIFIED"),
             examined_span=_date_span(stress_dates),
         )
     )
 
+    series = _series_aggregates(db)
+    wellness = _wellness_coverage(db)
+    sleep_span, sleep_exists = _table_span(db, Sleep.sleep_date)
+    hrv_span, hrv_exists = _table_span(db, HRV.measurement_date)
+
     for metric_type, label, sync_key in DAILY_METRICS[1:]:
         if metric_type == "steps_interval":
-            wellness = db.query(GarminDailyWellness).all()
-            complete = [row.calendar_date for row in wellness if row.steps is not None]
-            partial = [row.calendar_date for row in wellness if row.steps is None and row.step_goal is not None]
+            combined = _span_dates(
+                wellness["steps_span"],
+                wellness["steps_complete"] + wellness["steps_partial"],
+            )
+            complete_list = combined[: wellness["steps_complete"]]
+            partial_list = combined[wellness["steps_complete"] :]
             daily.append(
                 _daily_metric_report(
                     key=metric_type,
                     label=label,
-                    dates_complete=complete,
-                    dates_partial=partial,
-                    valid_samples=sum(int(row.steps or 0) >= 0 and row.steps is not None for row in wellness),
+                    dates_complete=complete_list,
+                    dates_partial=partial_list,
+                    valid_samples=wellness["steps_valid"],
                     invalid_samples=0,
-                    last_sync=_sync_stamp(db, sync_key),
-                    source_status="DATA_AVAILABLE" if complete else "NOT_VERIFIED",
+                    last_sync=_sync_stamp(stamps, sync_key),
+                    source_status="DATA_AVAILABLE" if wellness["steps_complete"] else "NOT_VERIFIED",
                 )
             )
             continue
         if metric_type == "intensity_minutes":
-            wellness = db.query(GarminDailyWellness).all()
-            complete = [
-                row.calendar_date
-                for row in wellness
-                if row.intensity_moderate_minutes is not None or row.intensity_vigorous_minutes is not None
-            ]
+            complete_list = _span_dates(wellness["intensity_span"], wellness["intensity_complete"])
             daily.append(
                 _daily_metric_report(
                     key=metric_type,
                     label=label,
-                    dates_complete=complete,
+                    dates_complete=complete_list,
                     dates_partial=[],
-                    valid_samples=len(complete),
+                    valid_samples=len(complete_list),
                     invalid_samples=0,
-                    last_sync=_sync_stamp(db, sync_key),
-                    source_status="DATA_AVAILABLE" if complete else "NOT_VERIFIED",
+                    last_sync=_sync_stamp(stamps, sync_key),
+                    source_status="DATA_AVAILABLE" if complete_list else "NOT_VERIFIED",
                 )
             )
             continue
+        metric = series.get(metric_type, {})
         if metric_type == "sleep_timeline":
-            sleep_dates = [row[0] for row in db.query(Sleep.sleep_date).all()]
-            series = _series_dates(db, "sleep_timeline")
-            complete = [item[0] for item in series if item[1] == "complete"]
-            partial = [item[0] for item in series if item[1] != "complete"]
+            complete_list = _span_dates(metric.get("series_span", (None, None)), metric.get("sleep_complete", 0))
+            # Sleep partial uses all non-complete series dates. Combined first/last is series span.
+            combined = _span_dates(
+                metric.get("series_span", (None, None)),
+                metric.get("sleep_complete", 0) + metric.get("sleep_partial", 0),
+            )
+            complete_list = combined[: metric.get("sleep_complete", 0)]
+            partial_list = combined[metric.get("sleep_complete", 0) :]
             daily.append(
                 _daily_metric_report(
                     key=metric_type,
                     label=label,
-                    dates_complete=complete,
-                    dates_partial=partial,
-                    valid_samples=sum(item[2] for item in series),
-                    invalid_samples=sum(item[3] for item in series),
-                    last_sync=_sync_stamp(db, "sleep"),
-                    source_status="DATA_AVAILABLE" if complete else ("PARTIAL_DATA" if sleep_dates else "NOT_VERIFIED"),
-                    examined_span=_date_span(sleep_dates),
+                    dates_complete=complete_list,
+                    dates_partial=partial_list,
+                    valid_samples=metric.get("valid_samples", 0),
+                    invalid_samples=metric.get("invalid_samples", 0),
+                    last_sync=_sync_stamp(stamps, "sleep"),
+                    source_status="DATA_AVAILABLE" if metric.get("sleep_complete") else ("PARTIAL_DATA" if sleep_exists else "NOT_VERIFIED"),
+                    examined_span=sleep_span,
                 )
             )
             continue
         if metric_type == "hrv_night":
-            hrv_dates = [row[0] for row in db.query(HRV.measurement_date).all()]
-            series = _series_dates(db, "hrv_night")
-            complete = [item[0] for item in series if item[2] > 0]
+            complete_list = _span_dates(metric.get("hrv_span", (None, None)), metric.get("hrv_complete", 0))
             daily.append(
                 _daily_metric_report(
                     key=metric_type,
                     label=label,
-                    dates_complete=complete,
+                    dates_complete=complete_list,
                     dates_partial=[],
-                    valid_samples=sum(item[2] for item in series),
-                    invalid_samples=sum(item[3] for item in series),
-                    last_sync=_sync_stamp(db, "hrv"),
-                    source_status="DATA_AVAILABLE" if complete else ("PARTIAL_DATA" if hrv_dates else "NOT_VERIFIED"),
-                    examined_span=_date_span(hrv_dates),
+                    valid_samples=metric.get("valid_samples", 0),
+                    invalid_samples=metric.get("invalid_samples", 0),
+                    last_sync=_sync_stamp(stamps, "hrv"),
+                    source_status="DATA_AVAILABLE" if metric.get("hrv_complete") else ("PARTIAL_DATA" if hrv_exists else "NOT_VERIFIED"),
+                    examined_span=hrv_span,
                 )
             )
             continue
-        series = _series_dates(db, metric_type)
-        complete = [item[0] for item in series if item[2] > 0 and item[1] == "complete"]
-        partial = [item[0] for item in series if item[2] > 0 and item[1] != "complete"]
+        combined_count = metric.get("other_complete", 0) + metric.get("other_partial", 0)
+        combined = _span_dates(metric.get("other_span", (None, None)), combined_count)
+        complete_list = combined[: metric.get("other_complete", 0)]
+        partial_list = combined[metric.get("other_complete", 0) :]
         daily.append(
             _daily_metric_report(
                 key=metric_type,
                 label=label,
-                dates_complete=complete,
-                dates_partial=partial,
-                valid_samples=sum(item[2] for item in series),
-                invalid_samples=sum(item[3] for item in series),
-                last_sync=_sync_stamp(db, sync_key),
-                source_status="DATA_AVAILABLE" if complete else "NOT_VERIFIED",
+                dates_complete=complete_list,
+                dates_partial=partial_list,
+                valid_samples=metric.get("valid_samples", 0),
+                invalid_samples=metric.get("invalid_samples", 0),
+                last_sync=_sync_stamp(stamps, sync_key),
+                source_status="DATA_AVAILABLE" if metric.get("other_complete") else "NOT_VERIFIED",
             )
         )
 
