@@ -54,6 +54,12 @@ class SyncMetricsService:
             performance_service.recalculate_performance_snapshots()
             self._snapshot_recalc_pending = False
             logger.info("✅ Performance snapshots oppdatert (batch)")
+            try:
+                from ..dashboard_warmup import start_dashboard_warmup
+
+                start_dashboard_warmup(require_desktop=False)
+            except Exception as warmup_exc:
+                logger.debug("Kunne ikke starte dashboard-forhåndsberegning: %s", warmup_exc)
             return True
         except Exception as exc:
             logger.warning(f"Kunne ikke oppdatere performance snapshots: {exc}")

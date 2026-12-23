@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, Query
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime
@@ -20,6 +20,28 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _list_query(db: Session):
+    """Listesvar bruker ikke detailed_metrics. Feltet kan være flere hundre MB samlet."""
+    return db.query(Activity).options(
+        joinedload(Activity.activity_type),
+        defer(Activity.detailed_metrics),
+    )
+
+
+def _power_from_refresh(power_service: PowerService, activity_id: str, db: Session):
+    """Power-beregning skal ikke velte hele aktivitetslisten."""
+    try:
+        return power_service.calculate_activity_power(int(activity_id), db)
+    except Exception as exc:
+        logger.warning("Kunne ikke beregne power for aktivitet %s: %s", activity_id, exc)
+        return None
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
+        logger.warning("Power-beregning stoppet for aktivitet %s: %s", activity_id, exc)
+        return None
 
 class ActivityTypeResponse(BaseModel):
     typeKey: Optional[str] = None
@@ -74,9 +96,7 @@ def get_activities_by_date_range(
         end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1)
         
         # Hent aktiviteter i perioden med eager loading av activity_type
-        activities = db.query(Activity).options(
-            joinedload(Activity.activity_type)
-        ).filter(
+        activities = _list_query(db).filter(
             Activity.start_time >= start_dt,
             Activity.start_time < end_dt  # Bruk < i stedet for <= for å unngå å inkludere neste dag
         ).order_by(Activity.start_time.desc()).all()
@@ -113,12 +133,9 @@ def get_activities_by_date_range(
                     if storage is None:
                         storage = DataStorage(settings.DATA_DIR)
                         power_service = PowerService(storage)
-                    try:
-                        power_result = power_service.calculate_activity_power(int(act.activity_id), db)
-                        if power_result:
-                            average_power_watts = power_result['average_power_watts']
-                    except Exception as e:
-                        logger.warning(f"Kunne ikke beregne power for aktivitet {act.activity_id}: {e}")
+                    power_result = _power_from_refresh(power_service, act.activity_id, db)
+                    if power_result:
+                        average_power_watts = power_result['average_power_watts']
             
             # Manually construct the dictionary for the response, ensuring correct field names
             # Ekskluder 'details' for ytelse - disse er store og kan hentes separat ved behov
@@ -186,10 +203,7 @@ def get_activities(
         )
 
         # Bygg query med optimized loading
-        from sqlalchemy.orm import selectinload
-        query = db.query(Activity).options(
-            selectinload(Activity.activity_type),  # Bedre enn joinedload for one-to-many
-        )
+        query = _list_query(db)
 
         if id_list:
             query = query.filter(Activity.activity_id.in_(id_list))
@@ -205,9 +219,6 @@ def get_activities(
         query = query.order_by(Activity.start_time.desc())
         if id_list:
             activities = query.all()
-        elif limit > 1000:
-            logger.info(f"Limit {limit} er større enn 1000, henter alle aktiviteter uten limit")
-            activities = query.offset(offset).all()
         else:
             activities = query.limit(limit).offset(offset).all()
         logger.info(f"Hentet {len(activities)} aktiviteter fra databasen")
@@ -249,12 +260,9 @@ def get_activities(
                         if storage is None:
                             storage = DataStorage(settings.DATA_DIR)
                             power_service = PowerService(storage)
-                        try:
-                            power_result = power_service.calculate_activity_power(int(act.activity_id), db)
-                            if power_result:
-                                average_power_watts = power_result['average_power_watts']
-                        except Exception as e:
-                            logger.warning(f"Kunne ikke beregne power for aktivitet {act.activity_id}: {e}")
+                        power_result = _power_from_refresh(power_service, act.activity_id, db)
+                        if power_result:
+                            average_power_watts = power_result['average_power_watts']
 
                 # Manually construct the dictionary for the response, ensuring correct field names
                 # Ekskluder 'details' for ytelse - disse er store og kan hentes separat ved behov
@@ -317,7 +325,7 @@ def get_new_activities(
         since_date = datetime.strptime(since, "%Y-%m-%d")
         
         # Hent kun nye aktiviteter
-        activities = db.query(Activity).options(joinedload(Activity.activity_type)).filter(
+        activities = _list_query(db).filter(
             Activity.start_time >= since_date
         ).order_by(Activity.start_time.desc()).all()
         
@@ -354,12 +362,9 @@ def get_new_activities(
                     if storage is None:
                         storage = DataStorage(settings.DATA_DIR)
                         power_service = PowerService(storage)
-                    try:
-                        power_result = power_service.calculate_activity_power(int(act.activity_id), db)
-                        if power_result:
-                            average_power_watts = power_result['average_power_watts']
-                    except Exception as e:
-                        logger.warning(f"Kunne ikke beregne power for aktivitet {act.activity_id}: {e}")
+                    power_result = _power_from_refresh(power_service, act.activity_id, db)
+                    if power_result:
+                        average_power_watts = power_result['average_power_watts']
 
             # Manually construct the dictionary for the response
             response_data.append({

@@ -15,6 +15,11 @@ from ..database.models.activity import Activity, ActivityLap
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
+from .coaching_process_cache import (
+    classification_missing,
+    get_cached_classification,
+    set_cached_classification,
+)
 from .coaching_request_cache import cached_get, cached_set, get_cache
 from .fit_interval_structure_service import FIT_INTERVAL_STRUCTURE_VERSION, analyze_fit_interval_structure
 from .interval_intensity import INTERVAL_INTENSITY_VERSION, assess_interval_intensity
@@ -125,15 +130,24 @@ class SessionClassifierService:
             activity, lt1_hr, lt2_hr, include_treadmill, use_fit_interval_fallback
         )
         cached = self._classification_cache.get(cache_key)
+        request_key = self._request_class_key(cache_key)
         if cached is None and get_cache() is not None:
-            cached = cached_get("session_class", self._request_class_key(cache_key))
+            cached = cached_get("session_class", request_key)
+        details_path = getattr(self.storage, "activity_details_file", None) if self.storage is not None else None
+        process_key = self._process_class_key(activity, request_key)
+        if cached is None:
+            process_cached = get_cached_classification(process_key, details_path)
+            if not classification_missing(process_cached):
+                cached = process_cached
         if cached is not None:
+            self._classification_cache[cache_key] = cached
             return cached
 
         result = self._score_activity(activity, lt1_hr, lt2_hr, use_fit_interval_fallback)
         self._classification_cache[cache_key] = result
+        set_cached_classification(process_key, details_path, result)
         if get_cache() is not None:
-            cached_set("session_class", self._request_class_key(cache_key), result)
+            cached_set("session_class", request_key, result)
         return result
 
     def resolve_thresholds(
@@ -176,6 +190,23 @@ class SessionClassifierService:
     @staticmethod
     def _request_class_key(cache_key: Tuple[Any, ...]) -> str:
         return "|".join("" if part is None else str(part) for part in cache_key)
+
+    @staticmethod
+    def _process_class_key(activity: Activity, request_key: str) -> str:
+        parts = (
+            request_key,
+            activity.start_time,
+            activity.duration,
+            activity.distance,
+            activity.average_heart_rate,
+            activity.max_heart_rate,
+            activity.average_speed,
+            activity.total_training_effect,
+            getattr(activity, "total_anaerobic_training_effect", None),
+            activity.activity_name,
+            activity.activity_type_id,
+        )
+        return "|".join("" if part is None else str(part) for part in parts)
 
     def _score_activity(
         self,

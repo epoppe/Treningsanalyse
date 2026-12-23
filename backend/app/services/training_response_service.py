@@ -7,7 +7,8 @@ from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
+from .activity_query import activity_summary_query
 
 from ..database.models.activity import Activity
 from .load_windows import complete_sum
@@ -16,6 +17,7 @@ from ..utils.activity_filters import is_running_activity
 from .adaptive_threshold_service import AdaptiveThresholdService
 from .coaching_analysis_service import CoachingAnalysisService
 from .mcp_derived_metrics_service import McpDerivedMetricsService
+from .analytics_snapshot_store import analysis_fingerprint, load_snapshot_body, store_snapshot_body
 from .ppap_metrics_service import PpapMetricsService
 from .statistical_uncertainty import bootstrap_ci, evidence_band
 from .temporal_metric_contract import (
@@ -145,6 +147,10 @@ class TrainingResponseService:
         self._derived = McpDerivedMetricsService(db, storage)
         self._coaching = CoachingAnalysisService(db, storage)
         self._thresholds = AdaptiveThresholdService(db, storage)
+        self._zone_cache: Dict[Tuple[Any, ...], Dict[str, float]] = {}
+        self._stimulus_cache: Dict[Tuple[Any, ...], Optional[float]] = {}
+        self._outcome_cache: Dict[Tuple[str, date], Optional[float]] = {}
+        self._threshold_cache: Dict[date, Tuple[Optional[float], Optional[float]]] = {}
 
     def analyze_responses(
         self,
@@ -157,6 +163,15 @@ class TrainingResponseService:
         from .as_of_training_context import resolve_history_end
 
         end = resolve_history_end(end_date, training_context=training_context)
+        snapshot_key = None
+        fingerprint = None
+        if training_context is None:
+            lag_part = "-".join(str(lag) for lag in lag_windows)
+            snapshot_key = f"training_response:{end.isoformat()}:{int(lookback_days)}:{lag_part}"
+            fingerprint = analysis_fingerprint(self.db, self.storage)
+            stored = load_snapshot_body(self.db, snapshot_key, fingerprint)
+            if isinstance(stored, dict) and stored.get("relationships") is not None:
+                return stored
         start = end - timedelta(days=lookback_days)
         if training_context is not None and hasattr(training_context, "train_start"):
             start = max(start, training_context.train_start)
@@ -182,7 +197,7 @@ class TrainingResponseService:
         ranking_eligible = [
             r for r in relationships if r.get("statistical_support") in {"moderate", "strong"}
         ]
-        return {
+        payload = {
             "end_date": end.isoformat(),
             "lookback_days": lookback_days,
             "relationships": relationships,
@@ -196,6 +211,9 @@ class TrainingResponseService:
             "training_context_applied": training_context is not None,
             "disclaimer": "Correlations describe historical co-movement — not causal training effects.",
         }
+        if snapshot_key and fingerprint:
+            store_snapshot_body(self.db, snapshot_key, fingerprint, payload)
+        return payload
 
     def analyze_dose_response(
         self,
@@ -477,6 +495,14 @@ class TrainingResponseService:
         }
 
     def _stimulus_value(self, stimulus: str, start: date, end: date) -> Optional[float]:
+        cache_key = (stimulus, start, end)
+        if cache_key in self._stimulus_cache:
+            return self._stimulus_cache[cache_key]
+        value = self._compute_stimulus_value(stimulus, start, end)
+        self._stimulus_cache[cache_key] = value
+        return value
+
+    def _compute_stimulus_value(self, stimulus: str, start: date, end: date) -> Optional[float]:
         family = stimulus_producer_family(stimulus)
         kind = _stimulus_kind(stimulus)
         if family == "tss_sum":
@@ -503,6 +529,14 @@ class TrainingResponseService:
         return round(seconds / 60.0, 1) if seconds > 0 else None
 
     def _threshold_hr_bounds(self, end: date) -> Tuple[Optional[float], Optional[float]]:
+        cached = self._threshold_cache.get(end)
+        if cached is not None:
+            return cached
+        bounds = self._compute_threshold_hr_bounds(end)
+        self._threshold_cache[end] = bounds
+        return bounds
+
+    def _compute_threshold_hr_bounds(self, end: date) -> Tuple[Optional[float], Optional[float]]:
         adaptive = self._thresholds.estimate_lt1(end_date=end)
         history = self._coaching._latest_threshold_history(end)
         lt2 = history.lactate_threshold_heart_rate if history else None
@@ -518,8 +552,7 @@ class TrainingResponseService:
     ) -> Dict[str, float]:
         totals = {"low": 0.0, "threshold": 0.0, "high": 0.0}
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -531,7 +564,11 @@ class TrainingResponseService:
         for activity in activities:
             if not is_running_activity(activity):
                 continue
-            buckets, _method = self._coaching.get_activity_intensity_buckets(activity, lt1, lt2)
+            cache_key = (str(activity.activity_id), float(lt1), float(lt2))
+            buckets = self._zone_cache.get(cache_key)
+            if buckets is None:
+                buckets, _method = self._coaching.get_activity_intensity_buckets(activity, lt1, lt2)
+                self._zone_cache[cache_key] = buckets
             for key in totals:
                 totals[key] += float(buckets.get(key, 0.0))
         return totals
@@ -553,8 +590,7 @@ class TrainingResponseService:
         lt1, lt2 = self._threshold_hr_bounds(end)
         total_min = 0.0
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -585,8 +621,7 @@ class TrainingResponseService:
         classifier = SessionClassifierService(self.db, self.storage, self._coaching)
         total_min = 0.0
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -610,6 +645,14 @@ class TrainingResponseService:
         return round(total_min, 1) if total_min > 0 else None
 
     def _outcome_value(self, outcome: str, day: date) -> Optional[float]:
+        cache_key = (outcome, day)
+        if cache_key in self._outcome_cache:
+            return self._outcome_cache[cache_key]
+        value = self._compute_outcome_value(outcome, day)
+        self._outcome_cache[cache_key] = value
+        return value
+
+    def _compute_outcome_value(self, outcome: str, day: date) -> Optional[float]:
         if outcome == "durability":
             from .coaching_decision_metrics_service import CoachingDecisionMetricsService
 

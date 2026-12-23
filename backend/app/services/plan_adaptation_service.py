@@ -6,7 +6,8 @@ from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
+from .activity_query import activity_summary_query
 
 from ..database.models.activity import Activity
 from ..storage import DataStorage
@@ -151,8 +152,7 @@ class PlanAdaptationService:
     def _yesterdays_quality(self, day: date) -> Optional[float]:
         yesterday = day - timedelta(days=1)
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(func.date(Activity.start_time) == yesterday)
             .all()
         )

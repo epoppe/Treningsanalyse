@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from statistics import median, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,6 +13,13 @@ from ..database.models.activity import Activity
 from ..utils.activity_filters import is_running_activity
 from .coaching_analysis_service import CoachingAnalysisService
 from .load_windows import load_ratio_7_28
+from .coaching_process_cache import classification_missing, get_computed, set_computed
+from .analytics_snapshot_store import (
+    analysis_fingerprint,
+    asof_fingerprint,
+    load_snapshot_body,
+    store_snapshot_body,
+)
 from .performance_metrics_service import PerformanceMetricsService
 from .training_readiness_service import TrainingReadinessService
 from .training_stress_service import TrainingStressService
@@ -89,6 +96,7 @@ class PpapMetricsService:
         self._rolling_curve_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
         self._asof_curve_cache: Dict[date, Dict[str, Any]] = {}
         self._critical_speed_cache: Dict[date, Tuple[Optional[float], Optional[float]]] = {}
+        self._coaching_service: Optional[CoachingAnalysisService] = None
 
     def _build_load_series(self, start_date: date, end_date: date) -> None:
         """Bygger CTL/ATL/TSB-serie over [start_date, end_date] og cacher den.
@@ -268,7 +276,7 @@ class PpapMetricsService:
             self._duration_curve_cache = {}
             return self._duration_curve_cache
         service = PerformanceMetricsService(self.db, self.storage)
-        payload = service.get_snapshot_payload("duration_curve")
+        payload = service.get_fresh_snapshot_payload("duration_curve")
         curves = (payload or {}).get("all_time", {}).get("curves", {})
         power_curve = curves.get("power") or []
         power_missing = bool(curves.get("speed")) and not power_curve
@@ -290,13 +298,59 @@ class PpapMetricsService:
         if self.storage is None:
             self._asof_curve_cache[day] = {}
             return {}
+        details_path = getattr(self.storage, "activity_details_file", None)
+        process_key = f"duration_curve_asof:{day.isoformat()}"
+        cached_curve = get_computed(process_key, details_path)
+        if not classification_missing(cached_curve):
+            self._asof_curve_cache[day] = cached_curve or {}
+            return self._asof_curve_cache[day]
+        stored = self._stored_asof_curve(day)
+        if stored is not None:
+            self._asof_curve_cache[day] = stored
+            set_computed(process_key, stored, details_path)
+            return stored
         curve = self._perf_service().build_duration_curve(
             days=None,
             include_treadmill=False,
             end_date=day,
         )
         self._asof_curve_cache[day] = curve or {}
+        set_computed(process_key, self._asof_curve_cache[day], details_path)
+        self._store_asof_curve(day, self._asof_curve_cache[day])
         return self._asof_curve_cache[day]
+
+    def _asof_fingerprint(self, day: date) -> str:
+        return asof_fingerprint(self.db, day, self.storage)
+
+    def _stored_asof_curve(self, day: date) -> Optional[Dict[str, Any]]:
+        stored = load_snapshot_body(
+            self.db,
+            f"duration_curve_asof:{day.isoformat()}",
+            self._asof_fingerprint(day),
+        )
+        if isinstance(stored, dict):
+            return stored
+        # Eldre snapshots lagret kurven under "curve".
+        from ..database.models.activity import AnalyticsSnapshot
+
+        row = self.db.query(AnalyticsSnapshot).filter_by(
+            metric_key=f"duration_curve_asof:{day.isoformat()}"
+        ).first()
+        payload = row.payload if row is not None else None
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("fingerprint") != self._asof_fingerprint(day):
+            return None
+        body = payload.get("curve")
+        return body if isinstance(body, dict) else None
+
+    def _store_asof_curve(self, day: date, curve: Dict[str, Any]) -> None:
+        store_snapshot_body(
+            self.db,
+            f"duration_curve_asof:{day.isoformat()}",
+            self._asof_fingerprint(day),
+            curve,
+        )
 
     def get_duration_curve_value(self, metric_key: str, day: date) -> Optional[float]:
         spec = DURATION_CURVE_METRICS.get(metric_key)
@@ -318,14 +372,27 @@ class PpapMetricsService:
             return None
         cache_key = (day, self.POLARIZED_WINDOW_DAYS)
         if cache_key not in self._polarized_cache:
-            service = CoachingAnalysisService(self.db, self.storage)
-            self._polarized_cache[cache_key] = service.build_coaching_analysis(
-                days=self.POLARIZED_WINDOW_DAYS,
-                end_date=day,
-                include_treadmill=False,
-            )
-        percentages = self._polarized_cache[cache_key].get("polarized_training", {}).get("percentages", {})
+            self._polarized_cache[cache_key] = self._zone_percentages_for_day(day)
+        percentages = self._polarized_cache[cache_key]
         return percentages.get(bucket)
+
+    def _zone_percentages_for_day(self, day: date) -> Dict[str, Any]:
+        window = self.POLARIZED_WINDOW_DAYS
+        key = f"coaching_zones:{day.isoformat()}:{window}:0"
+        fingerprint = f"{analysis_fingerprint(self.db, self.storage)}|{day.isoformat()}|{window}"
+        stored = load_snapshot_body(self.db, key, fingerprint)
+        if isinstance(stored, dict):
+            return stored
+        if self._coaching_service is None:
+            self._coaching_service = CoachingAnalysisService(self.db, self.storage)
+        polarized = self._coaching_service.zone_percentages(
+            days=window,
+            end_date=day,
+            include_treadmill=False,
+        )
+        percentages = polarized.get("percentages") or {}
+        store_snapshot_body(self.db, key, fingerprint, percentages)
+        return percentages
 
     def get_readiness_component(self, day: date, metric_key: str) -> Optional[float]:
         field = READINESS_COMPONENT_METRICS.get(metric_key)
@@ -391,12 +458,27 @@ class PpapMetricsService:
         cached = self._rolling_curve_cache.get(cache_key)
         if cached is not None:
             return cached
+        details_path = getattr(self.storage, "activity_details_file", None) if self.storage is not None else None
+        process_key = f"duration_curve_roll:{day.isoformat()}:{lookback_days}"
+        cached_curve = get_computed(process_key, details_path)
+        if not classification_missing(cached_curve):
+            self._rolling_curve_cache[cache_key] = cached_curve or {}
+            return self._rolling_curve_cache[cache_key]
+        snapshot_key = f"dc_roll:{day.isoformat()}:{int(lookback_days)}"
+        fingerprint = f"{self._asof_fingerprint(day)}|{int(lookback_days)}"
+        stored = load_snapshot_body(self.db, snapshot_key, fingerprint)
+        if isinstance(stored, dict):
+            self._rolling_curve_cache[cache_key] = stored
+            set_computed(process_key, stored, details_path)
+            return stored
         curve = self._perf_service().build_duration_curve(
             days=lookback_days,
             include_treadmill=False,
             end_date=day,
         )
         self._rolling_curve_cache[cache_key] = curve
+        set_computed(process_key, curve, details_path)
+        store_snapshot_body(self.db, snapshot_key, fingerprint, curve)
         return curve
 
     def get_rolling_duration_curve_value(
@@ -432,7 +514,7 @@ class PpapMetricsService:
         service = PerformanceMetricsService(self.db, self.storage)
         scope_days = {"all_time": None, "last_90_days": 90, "last_365_days": 365}
         days = scope_days.get(scope)
-        payload = service.get_snapshot_payload("duration_curve")
+        payload = service.get_fresh_snapshot_payload("duration_curve")
         if payload and not include_treadmill and scope in payload:
             scoped = payload.get(scope) or payload.get("all_time")
             return {
@@ -687,6 +769,22 @@ class PpapMetricsService:
         cached = self._critical_speed_cache.get(day)
         if cached is not None:
             return cached
+        details_path = getattr(self.storage, "activity_details_file", None)
+        process_key = f"critical_speed:{day.isoformat()}"
+        cached_cs = get_computed(process_key, details_path)
+        if not classification_missing(cached_cs):
+            self._critical_speed_cache[day] = cached_cs
+            return cached_cs
+        snapshot_key = f"critical_speed_asof:{day.isoformat()}"
+        stored = load_snapshot_body(self.db, snapshot_key, self._asof_fingerprint(day))
+        if isinstance(stored, (list, tuple)) and len(stored) == 2:
+            result = (
+                stored[0] if stored[0] is None else float(stored[0]),
+                stored[1] if stored[1] is None else float(stored[1]),
+            )
+            self._critical_speed_cache[day] = result
+            set_computed(process_key, result, details_path)
+            return result
         payload = self._perf_service().calculate_critical_speed(
             days=PerformanceMetricsService.CRITICAL_SPEED_LOOKBACK_DAYS,
             include_treadmill=False,
@@ -702,6 +800,8 @@ class PpapMetricsService:
                 round(float(w_prime), 1) if w_prime is not None else None,
             )
         self._critical_speed_cache[day] = result
+        set_computed(process_key, result, details_path)
+        store_snapshot_body(self.db, snapshot_key, self._asof_fingerprint(day), list(result))
         return result
 
     def get_critical_power_snapshot(self, day: date) -> Tuple[Optional[float], Optional[float]]:

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..database.models import HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity, AnalyticsSnapshot
@@ -34,6 +34,7 @@ class CoachingAnalysisService:
         self.db = db
         self.storage = storage
         self.tss_service = TrainingStressService(db)
+        self._bucket_cache: Dict[tuple, tuple] = {}
 
     def build_coaching_analysis(
         self,
@@ -96,6 +97,32 @@ class CoachingAnalysisService:
             cached_set("coaching_analysis", analysis_key, payload)
         return payload
 
+    def zone_percentages(
+        self,
+        days: int = 28,
+        *,
+        end_date: Optional[date] = None,
+        include_treadmill: bool = False,
+    ) -> Dict[str, Any]:
+        """Soneandeler uten full coachinganalyse. Brukes av daglige intensitetsserier."""
+        end_date = end_date or date.today()
+        start_date = end_date - timedelta(days=days - 1)
+        warmup_start = start_date - timedelta(days=self.FITNESS_TAU_DAYS * 2)
+        activities = self._activities(warmup_start, end_date, include_treadmill=include_treadmill)
+        running_activities = [
+            activity
+            for activity in activities
+            if is_running_activity(activity, include_treadmill=include_treadmill)
+        ]
+        thresholds = self._threshold_estimates(running_activities, end_date)
+        return self._polarized_distribution(
+            running_activities,
+            start_date,
+            end_date,
+            thresholds,
+            include_treadmill=include_treadmill,
+        )
+
     def resolve_lt_heart_rates(
         self,
         end_date: date,
@@ -138,6 +165,14 @@ class CoachingAnalysisService:
         snapshot = self.db.query(AnalyticsSnapshot).filter_by(metric_key=self.SNAPSHOT_KEY).first()
         return snapshot.payload if snapshot else None
 
+    def get_fresh_snapshot_payload(self) -> Optional[Dict[str, Any]]:
+        from .analytics_snapshot_store import analysis_fingerprint, snapshot_payload_is_current
+
+        payload = self.get_snapshot_payload()
+        if not snapshot_payload_is_current(payload, analysis_fingerprint(self.db, self.storage)):
+            return None
+        return payload
+
     def get_activity_intensity_buckets(
         self,
         activity: Activity,
@@ -148,11 +183,15 @@ class CoachingAnalysisService:
         return self._activity_intensity_buckets(activity, lt1_hr, lt2_hr)
 
     def _persist_snapshot(self, payload: Dict[str, Any]) -> None:
+        from .analytics_snapshot_store import analysis_fingerprint
+
         snapshot = self.db.query(AnalyticsSnapshot).filter_by(metric_key=self.SNAPSHOT_KEY).first()
         if snapshot is None:
             snapshot = AnalyticsSnapshot(metric_key=self.SNAPSHOT_KEY)
             self.db.add(snapshot)
-        snapshot.payload = payload
+        stored = dict(payload)
+        stored["fingerprint"] = analysis_fingerprint(self.db, self.storage)
+        snapshot.payload = stored
         snapshot.calculated_at = datetime.now(timezone.utc)
         snapshot.data_quality_score = payload.get("diagnostics", {}).get("data_quality_score")
         snapshot.model_quality = payload.get("diagnostics", {}).get("model_quality")
@@ -167,6 +206,7 @@ class CoachingAnalysisService:
     ) -> List[Activity]:
         query = (
             self.db.query(Activity)
+            .options(defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start_date,
@@ -384,9 +424,15 @@ class CoachingAnalysisService:
         lt2_hr: Optional[float],
     ) -> Tuple[Dict[str, float], str]:
         buckets = {"low": 0.0, "threshold": 0.0, "high": 0.0, "unknown": 0.0}
+        cache_key = (str(activity.activity_id), lt1_hr, lt2_hr)
+        cached = self._bucket_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached[0]), cached[1]
         if not lt1_hr or not lt2_hr:
             buckets["unknown"] = float(activity.duration or 0)
-            return buckets, "unknown"
+            result = (buckets, "unknown")
+            self._bucket_cache[cache_key] = result
+            return dict(buckets), "unknown"
 
         details = self._activity_details(activity)
         if details is not None and not details.empty and "heart_rate" in details.columns:
@@ -406,14 +452,17 @@ class CoachingAnalysisService:
                 buckets["low"] = float(dt_s[hr <= float(lt1_hr)].sum())
                 buckets["high"] = float(dt_s[hr > float(lt2_hr)].sum())
                 buckets["threshold"] = float(dt_s[(hr > float(lt1_hr)) & (hr <= float(lt2_hr))].sum())
-                return buckets, "detailed_hr"
+                self._bucket_cache[cache_key] = (buckets, "detailed_hr")
+                return dict(buckets), "detailed_hr"
 
         if activity.average_heart_rate and activity.duration:
             buckets[self._intensity_bucket(float(activity.average_heart_rate), lt1_hr, lt2_hr)] = float(activity.duration)
-            return buckets, "average_hr"
+            self._bucket_cache[cache_key] = (buckets, "average_hr")
+            return dict(buckets), "average_hr"
 
         buckets["unknown"] = float(activity.duration or 0)
-        return buckets, "unknown"
+        self._bucket_cache[cache_key] = (buckets, "unknown")
+        return dict(buckets), "unknown"
 
     def _activity_details(self, activity: Activity) -> Optional[pd.DataFrame]:
         return cached_activity_details(self.storage, activity.activity_id)

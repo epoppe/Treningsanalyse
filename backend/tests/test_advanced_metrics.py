@@ -20,6 +20,7 @@ class AdvancedMetricsTests(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         db_path = Path(self.tmpdir.name) / "test.db"
         engine = create_engine(f"sqlite:///{db_path}")
+        self.engine = engine
         Base.metadata.create_all(engine)
         self.Session = sessionmaker(bind=engine)
         self.db = self.Session()
@@ -31,6 +32,7 @@ class AdvancedMetricsTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self.tmpdir.cleanup()
 
     def _add_activity(

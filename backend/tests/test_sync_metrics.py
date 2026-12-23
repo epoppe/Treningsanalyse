@@ -32,6 +32,7 @@ class RefreshMetricsAfterTeSyncTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
+        self.engine = engine
         Base.metadata.create_all(engine)
         self.Session = sessionmaker(bind=engine)
         self.db = self.Session()
@@ -58,6 +59,7 @@ class RefreshMetricsAfterTeSyncTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self.tmpdir.cleanup()
 
     @patch.object(SyncMetricsService, "_recalculate_performance_snapshots_once")
@@ -100,6 +102,7 @@ class TreadmillDerivedMetricsTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
+        self.engine = engine
         Base.metadata.create_all(engine)
         self.Session = sessionmaker(bind=engine)
         self.db = self.Session()
@@ -118,6 +121,7 @@ class TreadmillDerivedMetricsTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self.tmpdir.cleanup()
 
     def _seed_treadmill_activity(self, activity_id: str = "9001"):

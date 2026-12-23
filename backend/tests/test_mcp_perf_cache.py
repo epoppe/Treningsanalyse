@@ -16,6 +16,7 @@ class LoadSeriesCacheTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         engine = create_engine(f"sqlite:///{self._tmp.name}/t.db")
+        self.engine = engine
         Base.metadata.create_all(engine)
         self.db = sessionmaker(bind=engine)()
         rt = ActivityType(type_key="running", type_name="Running")
@@ -32,6 +33,7 @@ class LoadSeriesCacheTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self._tmp.cleanup()
 
     def _spy_build(self, ppap):

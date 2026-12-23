@@ -203,6 +203,8 @@ test_*.py
 !backend/tests/test_health_missing_dates.py
 !backend/tests/test_detailed_stress_sync.py
 !backend/tests/test_garmin_extended_db_6a.py
+!backend/tests/test_dashboard_snapshot.py
+!backend/tests/test_stored_calculations.py
 !docs/COACHING_EVIDENCE_DASHBOARD.md
 !backend/tests/test_runtime_hardening.py
 !backend/tests/test_sqlite_desktop.py

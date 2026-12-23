@@ -86,7 +86,11 @@ class DashboardApiTests(unittest.TestCase):
             patch("app.routers.dashboard.dashboard_data_quality", return_value={
                 "window_days": 28, "derived": {"status": "fresh"}, "activity": {"unverified_dates": []},
             }),
+            patch("app.routers.dashboard.DashboardSnapshotService") as snapshot_cls,
         ):
+            snapshot_cls.return_value.fingerprint.return_value = "fp"
+            snapshot_cls.return_value.get.return_value = None
+            snapshot_cls.return_value.compute_lock = __import__("threading").Lock()
             orch.return_value.training_decision_brief.return_value = brief
             ledger.return_value.get_latest_active_recommendation.return_value = {
                 "recommended_workout_type": "easy_run",

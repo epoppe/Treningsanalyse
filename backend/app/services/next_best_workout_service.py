@@ -6,7 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
+from .activity_query import activity_summary_query
 
 from ..database.models.activity import Activity
 from ..storage import DataStorage
@@ -598,8 +599,7 @@ class NextBestWorkoutService:
         total = 0.0
         found = False
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -639,8 +639,7 @@ class NextBestWorkoutService:
 
     def _day_has_hard_session(self, day: date, *, include_treadmill: bool) -> bool:
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(func.date(Activity.start_time) == day)
             .all()
         )
@@ -664,8 +663,7 @@ class NextBestWorkoutService:
     ) -> Optional[Dict[str, Any]]:
         start = day - timedelta(days=7)
         activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            activity_summary_query(self.db)
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,

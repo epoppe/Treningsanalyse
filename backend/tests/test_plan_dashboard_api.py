@@ -57,39 +57,43 @@ class PlanDashboardApiTests(unittest.TestCase):
             "signals": {"hrv_delta_pct": 2.1},
             "note": "Does not change permanent athlete preferences.",
         }
-        with patch("app.routers.dashboard.TrainingPlanStore") as store_cls:
-            store = store_cls.return_value
-            store.get_active_plan.return_value = weekly
-            store.list_versions.return_value = [
-                {
-                    "version": 2,
-                    "created_at": "2026-08-20T10:00:00+00:00",
-                    "changes": [],
-                    "reason": ["no_quality_conflict"],
-                    "week_objective": "Build threshold",
-                    "session_count": 2,
-                }
-            ]
-            with patch("app.routers.dashboard.GoalContextService") as goal_cls:
-                goal_cls.return_value.build.return_value = {"target_event": "half_marathon"}
-                with patch("app.routers.dashboard.TrainingPhaseService") as phase_cls:
-                    phase_cls.return_value.determine.return_value = {"phase": "build"}
-                    with patch("app.routers.dashboard.WeeklyPlanService") as weekly_cls:
-                        weekly_cls.return_value.build.return_value = weekly
-                        with patch("app.routers.dashboard.PlanAdaptationService") as adapt_cls:
-                            adapt_cls.return_value.assess.return_value = adaptation
-                            with patch("app.routers.dashboard.MesocyclePlanner") as meso_cls:
-                                meso_cls.return_value.plan.return_value = meso
-                                with patch("app.routers.dashboard.PlanVsActualService") as pva_cls:
-                                    pva_cls.return_value.compare.return_value = {
-                                        "week_start": "2026-08-18",
-                                        "days": [],
-                                        "summary": {"planned_count": 2, "completed_count": 1},
-                                    }
-                                    with patch("app.routers.dashboard.PlanStabilityService") as stab_cls:
-                                        stab_cls.return_value.from_history.return_value = {"status": "stable"}
-                                        client = TestClient(app)
-                                        res = client.get("/api/dashboard/plan")
+        with patch("app.routers.dashboard.DashboardSnapshotService") as snapshot_cls:
+            snapshot_cls.return_value.fingerprint.return_value = "fp"
+            snapshot_cls.return_value.get.return_value = None
+            snapshot_cls.return_value.compute_lock = __import__("threading").Lock()
+            with patch("app.routers.dashboard.TrainingPlanStore") as store_cls:
+                store = store_cls.return_value
+                store.get_active_plan.return_value = weekly
+                store.list_versions.return_value = [
+                    {
+                        "version": 2,
+                        "created_at": "2026-08-20T10:00:00+00:00",
+                        "changes": [],
+                        "reason": ["no_quality_conflict"],
+                        "week_objective": "Build threshold",
+                        "session_count": 2,
+                    }
+                ]
+                with patch("app.routers.dashboard.GoalContextService") as goal_cls:
+                    goal_cls.return_value.build.return_value = {"target_event": "half_marathon"}
+                    with patch("app.routers.dashboard.TrainingPhaseService") as phase_cls:
+                        phase_cls.return_value.determine.return_value = {"phase": "build"}
+                        with patch("app.routers.dashboard.WeeklyPlanService") as weekly_cls:
+                            weekly_cls.return_value.build.return_value = weekly
+                            with patch("app.routers.dashboard.PlanAdaptationService") as adapt_cls:
+                                adapt_cls.return_value.assess.return_value = adaptation
+                                with patch("app.routers.dashboard.MesocyclePlanner") as meso_cls:
+                                    meso_cls.return_value.plan.return_value = meso
+                                    with patch("app.routers.dashboard.PlanVsActualService") as pva_cls:
+                                        pva_cls.return_value.compare.return_value = {
+                                            "week_start": "2026-08-18",
+                                            "days": [],
+                                            "summary": {"planned_count": 2, "completed_count": 1},
+                                        }
+                                        with patch("app.routers.dashboard.PlanStabilityService") as stab_cls:
+                                            stab_cls.return_value.from_history.return_value = {"status": "stable"}
+                                            client = TestClient(app)
+                                            res = client.get("/api/dashboard/plan")
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["status"], "ok")
