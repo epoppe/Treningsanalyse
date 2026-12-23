@@ -21,15 +21,24 @@ def _row_as_payload(row: GarminHealthTimeseries) -> dict[str, Any]:
     }
 
 
+def pending_or_stored(db: Session, model, **filters):
+    """Finn rader som allerede er lagt til i økten, også når autoflush er av."""
+    for obj in db.new:
+        if isinstance(obj, model) and all(getattr(obj, key) == value for key, value in filters.items()):
+            return obj
+    return db.query(model).filter_by(**filters).first()
+
+
 def upsert_timeseries(db: Session, payload: Optional[dict[str, Any]]) -> bool:
     if not payload:
         return False
     calendar_date = date.fromisoformat(str(payload["calendar_date"]))
     metric_type = str(payload["metric_type"])
-    existing = (
-        db.query(GarminHealthTimeseries)
-        .filter_by(calendar_date=calendar_date, metric_type=metric_type)
-        .first()
+    existing = pending_or_stored(
+        db,
+        GarminHealthTimeseries,
+        calendar_date=calendar_date,
+        metric_type=metric_type,
     )
     incoming_valid = int(payload.get("valid_sample_count") or 0)
     if incoming_valid <= 0:
@@ -73,7 +82,7 @@ def upsert_daily_wellness(
     intensity_source: Optional[str] = None,
     source_endpoint: Optional[str] = None,
 ) -> bool:
-    row = db.query(GarminDailyWellness).filter_by(calendar_date=calendar_date).first()
+    row = pending_or_stored(db, GarminDailyWellness, calendar_date=calendar_date)
     created = row is None
     if row is None:
         row = GarminDailyWellness(calendar_date=calendar_date)
@@ -131,9 +140,10 @@ def replace_sleep_stages(db: Session, calendar_date: date, payload: Optional[dic
 
 
 def timeseries_exists(db: Session, calendar_date: date, metric_type: str) -> bool:
-    row = (
-        db.query(GarminHealthTimeseries.valid_sample_count)
-        .filter_by(calendar_date=calendar_date, metric_type=metric_type)
-        .first()
+    pending = pending_or_stored(
+        db,
+        GarminHealthTimeseries,
+        calendar_date=calendar_date,
+        metric_type=metric_type,
     )
-    return bool(row and (row[0] or 0) > 0)
+    return bool(pending and (pending.valid_sample_count or 0) > 0)

@@ -24,6 +24,7 @@ from .garmin_health_normalizers import (
     normalize_steps_intervals,
 )
 from .garmin_health_store import (
+    pending_or_stored,
     replace_sleep_stages,
     timeseries_exists,
     upsert_daily_wellness,
@@ -147,6 +148,7 @@ class GarminHealthSyncService:
                 results["intensity_minutes"] = await self._sync_intensity(day, date_str, summary, complete_existing)
         if "stress_detail" in metric_types:
             results["stress_detail"] = await self._sync_stress(day, complete_existing)
+        self.db.flush()
         return results
 
     async def _sync_heart_rate(self, day: date, day_dt: datetime, complete_existing: bool) -> str:
@@ -238,21 +240,23 @@ class GarminHealthSyncService:
         summary: Optional[dict[str, Any]],
         complete_existing: bool,
     ) -> str:
-        existing = self.db.query(GarminDailyWellness).filter_by(calendar_date=day).first()
+        existing = pending_or_stored(self.db, GarminDailyWellness, calendar_date=day)
         if not complete_existing and existing and existing.steps is not None and timeseries_exists(self.db, day, "steps_interval"):
             return "DATA_AVAILABLE"
         daily = extract_daily_steps(summary or {})
         chart = await self.garmin.get_steps_chart_raw(date_str)
         series = normalize_steps_intervals(date_str, chart)
         stored_series = upsert_timeseries(self.db, series)
-        stored_daily = upsert_daily_wellness(
-            self.db,
-            day,
-            steps=daily["steps"] if isinstance(daily["steps"], int) else None,
-            step_goal=daily["step_goal"] if isinstance(daily["step_goal"], int) else None,
-            steps_source="GARMIN_USER_SUMMARY",
-            source_endpoint="/usersummary-service/usersummary/daily/{username}",
-        )
+        stored_daily = False
+        if daily["steps"] is not None or daily["step_goal"] is not None:
+            stored_daily = upsert_daily_wellness(
+                self.db,
+                day,
+                steps=daily["steps"] if isinstance(daily["steps"], int) else None,
+                step_goal=daily["step_goal"] if isinstance(daily["step_goal"], int) else None,
+                steps_source="GARMIN_USER_SUMMARY",
+                source_endpoint="/usersummary-service/usersummary/daily/{username}",
+            )
         return "DATA_AVAILABLE" if stored_series or stored_daily or daily["steps"] is not None else "NO_DATA"
 
     async def _sync_intensity(
@@ -262,7 +266,7 @@ class GarminHealthSyncService:
         summary: Optional[dict[str, Any]],
         complete_existing: bool,
     ) -> str:
-        existing = self.db.query(GarminDailyWellness).filter_by(calendar_date=day).first()
+        existing = pending_or_stored(self.db, GarminDailyWellness, calendar_date=day)
         if (
             not complete_existing
             and existing
@@ -274,6 +278,8 @@ class GarminHealthSyncService:
         if all(values[key] is None for key in ("moderate_minutes", "vigorous_minutes", "weighted_minutes")):
             dedicated = await self.garmin.get_intensity_minutes_raw(date_str)
             values = extract_intensity_minutes(dedicated or {})
+        if all(values[key] is None for key in ("moderate_minutes", "vigorous_minutes", "weighted_minutes", "weekly_goal")):
+            return "NO_DATA"
         stored = upsert_daily_wellness(
             self.db,
             day,
@@ -382,6 +388,7 @@ class GarminHealthSyncService:
             except (GarminRateLimitError, GarminReauthRequiredError):
                 raise
             except Exception as exc:
+                self.db.rollback()
                 summary["errors"] += 1
                 logger.warning("Utvidet helsesynk feilet for %s: %s", day, type(exc).__name__)
             await asyncio.sleep(0.2)
@@ -468,16 +475,17 @@ class GarminHealthSyncService:
                     self.db.commit()
                     self._checkpoint("garmin_history", "health", day, None, calls, report)
             except GarminRateLimitError:
+                self.db.rollback()
                 report["status"] = "failed"
                 report["stopped_reason"] = "RATE_LIMITED"
-                self.db.commit()
                 break
             except GarminReauthRequiredError:
+                self.db.rollback()
                 report["status"] = "failed"
                 report["stopped_reason"] = "AUTHENTICATION_ERROR"
-                self.db.commit()
                 break
             except Exception as exc:
+                self.db.rollback()
                 logger.warning("Historisk helsedata-dag feilet %s: %s", day, type(exc).__name__)
                 for metric in selected:
                     if metric in report["results"]:

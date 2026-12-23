@@ -1649,6 +1649,8 @@ async def run_garmin_history_backfill(
         sync_service = SyncService(garmin_client, storage, db_session)
         if not payload.get("local_only"):
             assert_garmin_sync_ready(garmin_client)
+            if not await garmin_client.initialize():
+                raise RuntimeError("Kunne ikke autentisere mot Garmin")
 
         def _progress(summary: dict) -> None:
             sync_jobs[job_id].update({

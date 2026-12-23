@@ -212,6 +212,28 @@ class StorageAndCoverageTests(unittest.TestCase):
         row = self.db.query(GarminDailyWellness).one()
         self.assertEqual(row.steps, 0)
 
+    def test_steps_and_intensity_share_one_daily_row_without_autoflush(self):
+        self.db.close()
+        self.Session = sessionmaker(bind=self.engine, autoflush=False)
+        self.db = self.Session()
+        day = date(2026, 11, 23)
+        self.assertTrue(upsert_daily_wellness(self.db, day, steps=1200, step_goal=8000, steps_source="GARMIN_USER_SUMMARY"))
+        self.assertTrue(
+            upsert_daily_wellness(
+                self.db,
+                day,
+                intensity_moderate_minutes=20,
+                intensity_vigorous_minutes=10,
+                intensity_source="GARMIN_USER_SUMMARY",
+            )
+        )
+        self.db.commit()
+        rows = self.db.query(GarminDailyWellness).all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].steps, 1200)
+        self.assertEqual(rows[0].intensity_moderate_minutes, 20)
+        self.assertEqual(rows[0].intensity_vigorous_minutes, 10)
+
     def test_training_effect_coverage_counts_zero(self):
         activity_type = ActivityType(type_key="running")
         self.db.add(activity_type)
@@ -453,6 +475,41 @@ class HistoryBackfillControlTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["stopped_reason"], "RATE_LIMITED")
+
+    async def test_steps_and_intensity_backfill_do_not_duplicate_daily_rows(self):
+        from app.services.garmin_health_sync import GarminHealthSyncService
+
+        self.db.close()
+        self.Session = sessionmaker(bind=self.engine, autoflush=False)
+        self.db = self.Session()
+        garmin = MagicMock()
+        garmin.initialize = AsyncMock(return_value=True)
+        garmin.get_user_summary_raw = AsyncMock(
+            return_value={
+                "totalSteps": 4321,
+                "dailyStepGoal": 8000,
+                "moderateIntensityMinutes": 12,
+                "vigorousIntensityMinutes": 4,
+                "intensityMinutes": 20,
+            }
+        )
+        garmin.get_steps_chart_raw = AsyncMock(
+            return_value=[{"startGMT": "2026-11-23T00:00:00.0", "endGMT": "2026-11-23T00:15:00.0", "steps": 10}]
+        )
+        garmin.get_intensity_minutes_raw = AsyncMock(return_value={})
+        sync = SimpleNamespace(db=self.db, garmin_client=garmin)
+        service = GarminHealthSyncService(sync)
+        result = await service.backfill(
+            metric_types=["steps", "intensity_minutes"],
+            start_date=date(2026, 11, 23),
+            end_date=date(2026, 11, 24),
+            missing_only=True,
+        )
+        self.assertEqual(result["status"], "completed")
+        rows = self.db.query(GarminDailyWellness).order_by(GarminDailyWellness.calendar_date).all()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0].steps, 4321)
+        self.assertEqual(rows[0].intensity_moderate_minutes, 12)
 
     async def test_auth_error_stops_health_backfill(self):
         from app.services.garmin_auth import GarminReauthRequiredError
