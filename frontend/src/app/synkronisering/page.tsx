@@ -6,6 +6,7 @@ import { format, subDays } from 'date-fns';
 import { nb } from 'date-fns/locale';
 import { api } from '../../utils/api';
 import CacheCalculationPanel from '../../components/CacheCalculationPanel';
+import GarminCoveragePanel from '../../components/GarminCoveragePanel';
 import { useAppDispatch } from '@/store/hooks';
 import { jobTypeLabel, syncStatusLabel } from '@/utils/syncJobLabels';
 import type { SyncJobStatusResponse, GarminSyncStatusResponse } from '@/types/syncJob';
@@ -521,6 +522,7 @@ export default function SynkroniseringPage() {
 
       {/* Cache Calculation Panel */}
       <CacheCalculationPanel />
+      <GarminCoveragePanel onStartJob={startSync} />
 
       <SyncSection>
         <SectionTitle>Synkronisering</SectionTitle>
