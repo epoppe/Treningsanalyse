@@ -1485,3 +1485,95 @@ async def run_body_battery_sync_task(
             "error": str(e),
             "end_time": datetime.now(timezone.utc)
         })
+
+
+@router.get("/stress-details/coverage")
+def get_stress_detail_coverage(db: Session = Depends(get_db)):
+    """Lokal dekning for detaljerte stressmålinger. Returnerer ikke rå tidsserier."""
+    from ..services.stress_detail_coverage import build_stress_detail_coverage
+
+    return build_stress_detail_coverage(db)
+
+
+async def run_stress_detail_backfill(
+    job_id: str,
+    garmin_client: GarminClient,
+    storage: DataStorage,
+    start_date: Optional[date],
+    end_date: Optional[date],
+    batch_size: Optional[int],
+):
+    db_session = None
+    try:
+        _mark_job_processing(job_id, "Henter manglende stressdetaljer...")
+        db_session = SessionLocal()
+        sync_service = SyncService(garmin_client, storage, db_session)
+
+        def _progress(summary: dict) -> None:
+            sync_jobs[job_id].update({
+                "message": (
+                    f"Stressdetaljer {summary.get('examined_days', 0)} undersøkt, "
+                    f"{summary.get('remaining_days', 0)} gjenstår"
+                ),
+                "progress": summary,
+                "result": summary,
+            })
+
+        result = await sync_service.backfill_detailed_stress(
+            start_date=start_date,
+            end_date=end_date,
+            batch_size=batch_size,
+            progress_callback=_progress,
+        )
+        status = "failed" if result.get("status") == "failed" else "completed"
+        sync_jobs[job_id].update({
+            "status": status,
+            "message": result.get("stopped_reason") or "Etterfylling av stressdetaljer fullført",
+            "result": result,
+            "progress": result,
+            "error": result.get("stopped_reason") if status == "failed" else None,
+            "end_time": datetime.now(timezone.utc),
+        })
+    except Exception as e:
+        logger.error("Feil i etterfylling av stressdetaljer: %s", type(e).__name__)
+        sync_jobs[job_id].update({
+            "status": "failed",
+            "error": str(e),
+            "end_time": datetime.now(timezone.utc),
+        })
+    finally:
+        if db_session:
+            db_session.close()
+
+
+@router.post("/stress-details/backfill", status_code=202)
+async def trigger_stress_detail_backfill(
+    background_tasks: BackgroundTasks,
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    batch_size: Optional[int] = Query(None, ge=1, le=90),
+    storage: DataStorage = Depends(get_data_storage),
+    garmin_client: GarminClient = Depends(get_garmin_client),
+):
+    """Eksplisitt historisk etterfylling av detaljerte stressmålinger."""
+    assert_garmin_sync_ready(garmin_client)
+    job_id, job, reused = _enqueue_sync_job(
+        "stress_detail_backfill",
+        "Etterfylling av stressdetaljer er køet.",
+    )
+    if reused:
+        return _existing_job_response(
+            "Etterfylling av stressdetaljer er allerede i gang.",
+            job_id,
+            job,
+        )
+    background_tasks.add_task(
+        run_stress_detail_backfill,
+        job_id,
+        garmin_client,
+        storage,
+        start_date,
+        end_date,
+        batch_size,
+    )
+    return _completed_job_response("Etterfylling av stressdetaljer startet.", job_id)

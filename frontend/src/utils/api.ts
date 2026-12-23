@@ -648,6 +648,19 @@ export const syncApi = {
     return apiCall('post', url, { timeout: SYNC_TRIGGER_TIMEOUT_MS });
   },
   
+  getStressDetailCoverage: () =>
+    apiCall('get', '/sync/stress-details/coverage'),
+
+  backfillStressDetails: (startDate?: string, endDate?: string, batchSize?: number) => {
+    const params = new URLSearchParams();
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
+    if (batchSize) params.append('batch_size', String(batchSize));
+    const queryString = params.toString();
+    const url = `/sync/stress-details/backfill${queryString ? `?${queryString}` : ''}`;
+    return apiCall('post', url, { timeout: SYNC_TRIGGER_TIMEOUT_MS });
+  },
+
   // --- Jobb-status ---
   retryPendingMetrics: () =>
     apiCall('post', '/sync/metrics/retry', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
