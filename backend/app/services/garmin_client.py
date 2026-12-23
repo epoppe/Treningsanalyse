@@ -29,6 +29,7 @@ from app.services.garmin_auth import (
     is_not_found_error,
 )
 from app.services.telegram_notifier import build_notifier_from_settings
+from app.services.stress_detail_series import build_detailed_stress_payload
 from app.utils.body_battery_timeseries import enrich_body_battery_day_data
 
 # Sett opp logging tidlig så den er tilgjengelig
@@ -1358,12 +1359,23 @@ class GarminClient:
             "total_time": rest_min + stress_min,
         }
 
-    async def get_stress_data(self, date_input) -> Optional[Dict[str, Any]]:
-        """Henter stressdata for en spesifikk dato via dailyStress-endepunktet."""
+    async def get_stress_data(
+        self,
+        date_input,
+        *,
+        include_details: bool = False,
+        raise_on_api_error: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Henter stressdata for en spesifikk dato via dailyStress-endepunktet.
+
+        Aggregatene beregnes som før. Når ``include_details`` er satt, legges den
+        kompakte tidsserien ved fra samme Garmin-respons uten ekstra API-kall.
+        """
         if not self.is_authenticated():
             logger.error("Ikke autentisert. Kan ikke hente stressdata.")
             return None
 
+        date_str = ""
         try:
             if isinstance(date_input, datetime):
                 date_obj = date_input.date()
@@ -1381,19 +1393,29 @@ class GarminClient:
                 f"/wellness-service/wellness/dailyStress/{date_str}"
             )
 
+            details = None
+            if include_details and isinstance(stress_data, dict):
+                details = build_detailed_stress_payload(date_str, stress_data.get("stressValuesArray"))
+
             if isinstance(stress_data, dict) and stress_data.get("stressValuesArray"):
                 result = self._compute_stress_buckets(date_str, stress_data)
                 if result and (result.get("stress_time") or result.get("rest_time")):
                     logger.info(
-                        f"Hentet stressdata for {date_str}: nivå={result.get('stress_level')}, "
-                        f"stress={result.get('stress_time')}min, hvile={result.get('rest_time')}min"
+                        f"Hentet stressaggregater for {date_str}"
                     )
+                    if details:
+                        result = {**result, "detailed_stress_data": details}
                     return result
+                if details:
+                    logger.info(f"Lagret bare detaljserie for {date_str}; aggregater mangler")
+                    return {"date": date_str, "detailed_stress_data": details}
                 logger.info(f"Ingen målbar stressdata for {date_str}")
                 return None
-            else:
-                logger.info(f"Ingen stressdata funnet for {date_str}")
-                return None
+
+            if details:
+                return {"date": date_str, "detailed_stress_data": details}
+            logger.info(f"Ingen stressdata funnet for {date_str}")
+            return None
 
         except GarminReauthRequiredError:
             raise
@@ -1402,9 +1424,13 @@ class GarminClient:
             return None
         except (GarminRateLimitError, GarminApiError) as e:
             logger.error(f"API-feil ved henting av stressdata for {date_str}: {e}")
+            if raise_on_api_error:
+                raise
             return None
         except Exception as e:
             logger.error(f"Feil ved henting av stressdata for {date_str}: {e}")
+            if raise_on_api_error:
+                raise
             return None
 
     async def get_stress_range(self, start_date, end_date) -> List[Dict[str, Any]]:

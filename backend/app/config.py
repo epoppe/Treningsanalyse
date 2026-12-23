@@ -179,6 +179,9 @@ class Settings(BaseSettings):
     GARMIN_IS_CN: bool = False
     ACTIVITY_SYNC_OVERLAP_DAYS: int = Field(default=7, ge=0)
     ACTIVITY_TIMEZONE: str = "Europe/Oslo"
+    STRESS_DETAIL_BACKFILL_BATCH_DAYS: int = Field(default=30, ge=1, le=90)
+    STRESS_DETAIL_BACKFILL_MAX_BATCH_DAYS: int = Field(default=90, ge=1, le=366)
+    STRESS_DETAIL_BACKFILL_MAX_CONSECUTIVE_ERRORS: int = Field(default=5, ge=1, le=20)
 
     @field_validator("ACTIVITY_TIMEZONE")
     @classmethod

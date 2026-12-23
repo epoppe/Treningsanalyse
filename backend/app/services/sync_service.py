@@ -216,6 +216,20 @@ class SyncService:
         except Exception as e:
             logger.warning(f"Stress synk feilet: {e}")
 
+    async def backfill_detailed_stress(
+        self,
+        start_date=None,
+        end_date=None,
+        batch_size=None,
+        progress_callback=None,
+    ) -> dict:
+        return await self.stress_sync.backfill_detailed_stress(
+            start_date=start_date,
+            end_date=end_date,
+            batch_size=batch_size,
+            progress_callback=progress_callback,
+        )
+
     async def _download_and_store_fit_file(self, activity_id: int):
         """Hjelpefunksjon for å laste ned og lagre en FIT-fil for en gitt aktivitet."""
         return await self.fit_sync.download_and_store_fit_file(activity_id)
