@@ -140,7 +140,9 @@ it("tillater høyst fire hastigheter og markerer manglende data", () => {
   fireEvent.click(screen.getByRole("button", { name: /10 km\/t/ }));
   fireEvent.click(screen.getByRole("button", { name: /11 km\/t/ }));
   fireEvent.click(screen.getByRole("button", { name: /13 km\/t/ }));
-  const pressed = screen.getAllByRole("button").filter((button) => button.getAttribute("aria-pressed") === "true");
+  const pressed = screen.getAllByRole("button").filter((button) => (
+    button.getAttribute("aria-pressed") === "true" && /km\/t/.test(button.textContent || "")
+  ));
   expect(pressed).toHaveLength(4);
   expect(screen.getByRole("button", { name: /9 km\/t.*mangler data/ })).toBeInTheDocument();
 });

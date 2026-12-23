@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session, joinedload
 from ..dependencies import get_db, get_data_storage
 from ..database.models.coaching_v5 import RecommendationRecord
 from ..database.models.activity import Activity
+from ..services.coaching_request_cache import coaching_request_cache
 from ..services.coaching_orchestrator import CoachingOrchestrator
+from ..services.dashboard_snapshot_service import (
+    DashboardSnapshotService,
+    plan_snapshot_key,
+    today_snapshot_key,
+)
 from ..services.comparable_session_service import ComparableSessionService
 from ..services.dashboard_advice import explain_advice
 from ..services.dashboard_data_quality import dashboard_data_quality
@@ -198,6 +204,29 @@ def get_today_dashboard(
     """Single summary payload for the Today cockpit."""
     day = target_date or date.today()
     try:
+        return build_today_dashboard(db, storage, day, persist=persist)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def build_today_dashboard(
+    db: Session,
+    storage: DataStorage,
+    day: date,
+    *,
+    persist: bool = False,
+) -> dict:
+    snapshots = DashboardSnapshotService(db)
+    key = today_snapshot_key(day)
+    if not persist:
+        cached = snapshots.get(key, snapshots.fingerprint())
+        if cached is not None:
+            return cached
+    with snapshots.compute_lock:
+        if not persist:
+            cached = snapshots.get(key, snapshots.fingerprint())
+            if cached is not None:
+                return cached
         with measure_phase("coaching"):
             brief = CoachingOrchestrator(db, storage).training_decision_brief(
                 day, persist=persist, detail="standard",
@@ -213,9 +242,12 @@ def get_today_dashboard(
                 **(brief.get("decision_explanation") or {}),
                 "advice": explain_advice(brief, quality, previous),
             }
+        if not persist:
+            try:
+                snapshots.put(key, snapshots.fingerprint(), payload)
+            except Exception:
+                db.rollback()
         return payload
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 def _ledger_predecessor(db: Session, current_id: int) -> Optional[Dict[str, Any]]:
@@ -514,6 +546,42 @@ def get_plan_dashboard(
     """Dedicated plan cockpit — week, mesocycle, adaptation and plan vs actual."""
     day = target_date or date.today()
     try:
+        return build_plan_dashboard(db, storage, day, mesocycle_weeks=mesocycle_weeks)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def build_plan_dashboard(
+    db: Session,
+    storage: DataStorage,
+    day: date,
+    *,
+    mesocycle_weeks: int = 5,
+) -> dict:
+    snapshots = DashboardSnapshotService(db)
+    key = plan_snapshot_key(day, mesocycle_weeks)
+    cached = snapshots.get(key, snapshots.fingerprint())
+    if cached is not None:
+        return cached
+    with snapshots.compute_lock:
+        cached = snapshots.get(key, snapshots.fingerprint())
+        if cached is not None:
+            return cached
+        with coaching_request_cache():
+            payload = _compute_plan_dashboard(db, storage, day, mesocycle_weeks)
+        try:
+            snapshots.put(key, snapshots.fingerprint(), payload)
+        except Exception:
+            db.rollback()
+        return payload
+
+
+def _compute_plan_dashboard(
+    db: Session,
+    storage: DataStorage,
+    day: date,
+    mesocycle_weeks: int,
+) -> dict:
         ppap = PpapMetricsService(db, storage)
         goal_svc = GoalContextService(db, storage, ppap)
         goal = goal_svc.build(day)
@@ -561,8 +629,6 @@ def get_plan_dashboard(
             plan_stability=plan_stability,
             source="stored" if stored else "live",
         )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/decision-historical-support")

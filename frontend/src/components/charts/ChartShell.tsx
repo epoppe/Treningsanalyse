@@ -7,6 +7,7 @@ export function ChartShell({
   title,
   subtitle,
   children,
+  controls,
   emptyMessage = "Ingen data å vise for denne perioden.",
   isEmpty = false,
   className,
@@ -15,6 +16,7 @@ export function ChartShell({
   title?: string;
   subtitle?: string;
   children?: ReactNode;
+  controls?: ReactNode;
   emptyMessage?: string;
   isEmpty?: boolean;
   className?: string;
@@ -27,10 +29,15 @@ export function ChartShell({
         className,
       )}
     >
-      {title ? (
+      {title || controls ? (
         <header className="border-b border-slate-100 px-4 py-3">
-          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-          {subtitle ? <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p> : null}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              {title ? <h3 className="text-base font-semibold text-slate-900">{title}</h3> : null}
+              {subtitle ? <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p> : null}
+            </div>
+            {controls ? <div className="flex flex-wrap gap-2">{controls}</div> : null}
+          </div>
         </header>
       ) : null}
       <div className={cn("px-4 py-3", heightClassName)}>

@@ -55,9 +55,10 @@ export default function PlanPage() {
   const hasPlanSession = Boolean(data?.weekly_plan?.sessions?.length);
   const todayQuery = useTodayDashboard(undefined, !query.isLoading && !hasPlanSession);
 
-  if (query.isLoading) {
+  if (query.isLoading || (query.isFetching && !data)) {
     return (
       <div className="space-y-4">
+        <p className="text-sm text-slate-600">Forbereder planen…</p>
         <AnalysisSkeleton className="h-8 w-40" />
         <AnalysisSkeleton className="h-48 w-full" />
       </div>

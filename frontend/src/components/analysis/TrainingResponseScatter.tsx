@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { CHART_AXIS, CHART_GRID, CHART_PRIMARY } from "@/components/charts/chartTheme";
+import { useChartYAxis } from "@/components/charts/ChartYAxisControls";
 import { blockIdentity, type BlockValidity, type TrainingResponseVariableId } from "@/components/analysis/trainingResponseBasis";
 import {
   SCATTER_EXPOSURE,
@@ -197,7 +198,8 @@ export default function TrainingResponseScatter({
   );
   const domainPoints = comparing ? [...selectedPoints, ...baselinePoints] : points;
   const xDomain = scatterDomain(domainPoints.map((point) => point.x), false, exposure.integer, true);
-  const yDomain = scatterDomain(domainPoints.map((point) => point.y), true, false);
+  const yAxis = useChartYAxis(domainPoints.map((point) => point.y));
+  const yDomain = yAxis.domain;
   const chosen = points.find((point) => point.id === selectedId)
     || (points.length === 1 && !singleDismissed ? points[0] : null);
   const correlationValid = active.status === "VALID" && active.spearmanRho != null;
@@ -272,6 +274,7 @@ export default function TrainingResponseScatter({
         <p className="text-xs text-slate-600">
           Vannrett akse: {exposure.axisTitle}. Loddrett akse: Endring i løpsfart ved {targetHr} bpm (%).
         </p>
+        {yAxis.controls}
         <div className="h-[260px] w-full sm:h-[300px]" data-testid={`scatter-${variable}`}>
           <ResponsiveContainer width="100%" height="100%">
             <ScatterChart margin={{ top: 12, right: 16, left: 4, bottom: 28 }}>
@@ -291,6 +294,7 @@ export default function TrainingResponseScatter({
                 type="number"
                 dataKey="y"
                 domain={yDomain}
+                allowDataOverflow={yAxis.allowDataOverflow}
                 padding={{ top: 10, bottom: 10 }}
                 tick={CHART_AXIS.tick}
                 stroke={CHART_AXIS.stroke}

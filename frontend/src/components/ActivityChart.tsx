@@ -18,6 +18,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { ChartShell } from '@/components/charts/ChartShell';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { Activity } from '../types';
 import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, differenceInYears, parseISO, eachWeekOfInterval, eachMonthOfInterval } from 'date-fns';
 import { axisLabelProps, formatChartNumber, formatWithUnit } from '@/lib/chartFormatters';
@@ -59,7 +61,7 @@ function normalizeMetricValue(metric: ActivityChartProps['metric'], raw: number)
   return raw;
 }
 
-function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: ActivityChartProps) {
+function ActivityChart({ activities, metric, title }: ActivityChartProps) {
   const def = getMetricDefinition(METRIC_KEYS[metric]);
 
   if (activities.length === 0) {
@@ -154,22 +156,34 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
     });
   }
 
-  const getYAxisDomain = (): [number, number] => {
-    const values = chartData.map((d) => d[metric]).filter((v): v is number => v != null && Number.isFinite(v));
-    const maxValue = values.length ? Math.max(...values) : 0;
-    if (useDynamicYAxis) {
-      const step = metric === 'distance' ? 25 : metric === 'duration' ? 60 : 100;
-      const roundedMax = Math.ceil(maxValue / step) * step;
-      const floor = metric === 'distance' ? 50 : metric === 'duration' ? 30 : 200;
-      return [0, Math.max(roundedMax, floor)];
-    }
-    if (metric === 'distance') return [0, Math.max(Math.ceil(maxValue / 25) * 25, 50)];
-    if (metric === 'duration') return [0, Math.max(Math.ceil(maxValue / 60) * 60, 120)];
-    return [0, Math.max(Math.ceil(maxValue / 50) * 50, 450)];
-  };
+  return (
+    <ActivityChartBody
+      chartData={chartData}
+      metric={metric}
+      title={`${title} ${groupingTitle}`}
+      groupByMonth={groupByMonth}
+      def={def}
+    />
+  );
+}
+
+function ActivityChartBody({
+  chartData,
+  metric,
+  title,
+  groupByMonth,
+  def,
+}: {
+  chartData: Array<Record<string, unknown>>;
+  metric: ActivityChartProps['metric'];
+  title: string;
+  groupByMonth: boolean;
+  def: ReturnType<typeof getMetricDefinition>;
+}) {
+  const yAxis = useChartYAxis(numericValues(chartData, [metric]));
 
   return (
-    <ChartShell title={`${title} ${groupingTitle}`} heightClassName="h-[280px]">
+    <ChartShell title={title} controls={yAxis.controls} heightClassName="h-[280px]">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={chartData} margin={CHART_MARGIN.labeled}>
           <ThemedCartesianGrid />
@@ -181,7 +195,8 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
           />
           <ThemedYAxis
             label={axisLabelProps(def.axisLabel)}
-            domain={getYAxisDomain()}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             tickFormatter={(tick) => formatChartNumber(Number(tick), def.decimals ?? 0)}
           />
           <ThemedTooltip

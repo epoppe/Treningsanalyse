@@ -84,6 +84,7 @@ Thumbs.db
 *.test.js
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
+!frontend/src/lib/chartYAxis.test.ts
 *.spec.js
 *.spec.ts
 
@@ -205,6 +206,8 @@ test_*.py
 !backend/tests/test_runtime_hardening.py
 !backend/tests/test_sqlite_desktop.py
 !backend/tests/test_packaged_readonly_config.py
+!backend/tests/test_dashboard_snapshot.py
+!backend/tests/test_stored_calculations.py
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md

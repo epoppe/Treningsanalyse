@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from datetime import date
 from typing import Any, Dict, Iterator, Optional
 
+from .coaching_process_cache import get_cached_details, set_cached_details
 from .payload_hash import payload_hash
 
 _cache_var: ContextVar[Optional[Dict[str, Any]]] = ContextVar("coaching_request_cache", default=None)
@@ -55,17 +56,21 @@ def get_or_set(namespace: str, key: str, factory):
 
 
 def cached_activity_details(storage: Any, activity_id: Any) -> Any:
-    """Read one activity's FIT rows at most once per coaching request."""
+    """Read one activity's FIT rows at most once per process and coaching request."""
     if storage is None or activity_id is None:
         return None
     store = get_cache()
     cache_id = f"activity_details:{activity_id}"
     if store is not None and cache_id in store:
         return store[cache_id]
-    try:
-        frame = storage.get_activity_details(int(activity_id))
-    except Exception:
-        frame = None
+    details_path = getattr(storage, "activity_details_file", None)
+    hit, frame = get_cached_details(activity_id, details_path)
+    if not hit:
+        try:
+            frame = storage.get_activity_details(int(activity_id))
+        except Exception:
+            frame = None
+        set_cached_details(activity_id, details_path, frame)
     if store is not None:
         store[cache_id] = frame
     return frame

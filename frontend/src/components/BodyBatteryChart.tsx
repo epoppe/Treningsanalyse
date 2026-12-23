@@ -16,6 +16,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
+import { ChartYAxisScope } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { format, parseISO } from 'date-fns';
 import { nb } from 'date-fns/locale';
 import { axisLabelProps, formatChartTooltipDate } from '@/lib/chartFormatters';
@@ -133,7 +135,14 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
   }
 
   return (
-    <LegacyChartFrame title={title} height="480px">
+    <ChartYAxisScope values={numericValues(dataForChart, [
+      'max_body_battery',
+      'min_body_battery',
+      'body_battery_charged_start',
+      'body_battery_drained_start',
+    ])}>
+      {(yAxis) => (
+    <LegacyChartFrame title={title} height="480px" controls={yAxis.controls}>
       <div className="h-[400px]">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={dataForChart} margin={CHART_MARGIN.legacy}>
@@ -144,9 +153,9 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
             interval="preserveStartEnd"
           />
           <ThemedYAxis
-            domain={[0, 100]}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             label={axisLabelProps(bodyBatteryDef.axisLabel)}
-            tickFormatter={(value) => `${value}`}
           />
           <ThemedTooltip content={<CustomTooltip />} />
           <ThemedLegend />
@@ -198,6 +207,8 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
       </ResponsiveContainer>
       </div>
     </LegacyChartFrame>
+      )}
+    </ChartYAxisScope>
   );
 };
 

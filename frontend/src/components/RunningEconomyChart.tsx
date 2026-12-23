@@ -17,6 +17,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartShell';
+import { ChartYAxisScope } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { Activity } from '../types';
 import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, differenceInYears, parseISO, eachWeekOfInterval, eachMonthOfInterval } from 'date-fns';
 import { useState } from 'react';
@@ -223,28 +225,19 @@ export default function RunningEconomyChart({
   const movingAveragePeriod = timeFilter === '3m' ? 10 : 24;
   const dataWithMovingAverage = calculateMovingAverage(chartData, movingAveragePeriod);
 
-  const yAxisDomain = () => {
-    const allValues = dataWithMovingAverage
-      .flatMap(d => [d.economy, d.movingAverage])
-      .filter(v => v !== null && isFinite(v));
-    
-    if (allValues.length === 0) return [0, 1];
-
-    const min = Math.min(...allValues);
-    const max = Math.max(...allValues);
-    const padding = (max - min) * 0.1;
-
-    return [Math.max(0, min - padding), max + padding];
-  };
-
   return (
+    <ChartYAxisScope values={numericValues(dataWithMovingAverage, ['economy', 'movingAverage'])}>
+      {(yAxis) => (
     <LegacyChartFrame
       title={`${title} ${groupingTitle}`}
       height="400px"
       controls={
-        <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
-          {showTrend ? 'Skjul trendlinje' : 'Vis trendlinje'}
-        </LegacyChartToggle>
+        <>
+          {yAxis.controls}
+          <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
+            {showTrend ? 'Skjul trendlinje' : 'Vis trendlinje'}
+          </LegacyChartToggle>
+        </>
       }
     >
       <div className="h-[320px]">
@@ -254,7 +247,8 @@ export default function RunningEconomyChart({
           <ThemedXAxis dataKey="date" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
           <ThemedYAxis
             label={axisLabelProps(economyDef.axisLabel)}
-            domain={yAxisDomain()}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             tickFormatter={(tick) => tick.toFixed(2)}
           />
           <ThemedTooltip
@@ -312,5 +306,7 @@ export default function RunningEconomyChart({
       </ResponsiveContainer>
       </div>
     </LegacyChartFrame>
+      )}
+    </ChartYAxisScope>
   );
 } 

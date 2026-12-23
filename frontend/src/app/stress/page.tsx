@@ -19,6 +19,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartShell';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues, stackedValues } from '@/lib/chartYAxis';
 import { axisLabelProps } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
 import { api } from '../../utils/api';
@@ -279,6 +281,10 @@ export default function StressPage() {
     });
   }, [data]);
 
+  const stressLevelAxis = useChartYAxis(numericValues(chartData, ['stress_level', 'movingAverage7d']));
+  const stressTimeAxis = useChartYAxis(numericValues(chartData, ['stress_time', 'rest_time', 'movingAverage7dTime']));
+  const stressStackAxis = useChartYAxis(stackedValues(chartData, ['low_stress_time', 'medium_stress_time', 'high_stress_time']));
+
   const statistics = useMemo(() => {
     if (data.length === 0) return null;
     
@@ -431,9 +437,12 @@ export default function StressPage() {
           <LegacyChartFrame
             title="Stressnivå over tid"
             controls={
-              <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
-                {showTrend ? 'Skjul' : 'Vis'} 7-dagers glidende gjennomsnitt
-              </LegacyChartToggle>
+              <>
+                {stressLevelAxis.controls}
+                <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
+                  {showTrend ? 'Skjul' : 'Vis'} 7-dagers glidende gjennomsnitt
+                </LegacyChartToggle>
+              </>
             }
           >
             <div className="h-[450px]">
@@ -457,7 +466,8 @@ export default function StressPage() {
                   interval="preserveStartEnd"
                 />
                 <ThemedYAxis
-                  domain={['dataMin - 3', 'dataMax + 3']}
+                  domain={stressLevelAxis.domain}
+                  allowDataOverflow={stressLevelAxis.allowDataOverflow}
                   label={axisLabelProps(stressDef.axisLabel)}
                 />
                 <ThemedTooltip
@@ -498,9 +508,12 @@ export default function StressPage() {
           <LegacyChartFrame
             title="Total stressektid per dag"
             controls={
-              <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
-                {showTrend ? 'Skjul' : 'Vis'} 7-dagers snitt
-              </LegacyChartToggle>
+              <>
+                {stressTimeAxis.controls}
+                <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
+                  {showTrend ? 'Skjul' : 'Vis'} 7-dagers snitt
+                </LegacyChartToggle>
+              </>
             }
           >
             <div className="h-[400px]">
@@ -514,7 +527,11 @@ export default function StressPage() {
                   height={80}
                   interval="preserveStartEnd"
                 />
-                <ThemedYAxis label={axisLabelProps('Tid (min)')} />
+                <ThemedYAxis
+                  label={axisLabelProps('Tid (min)')}
+                  domain={stressTimeAxis.domain}
+                  allowDataOverflow={stressTimeAxis.allowDataOverflow}
+                />
                 <ThemedTooltip
                   formatter={(value: any, name: any) => {
                     const key = String(name);
@@ -544,7 +561,7 @@ export default function StressPage() {
             </div>
           </LegacyChartFrame>
 
-          <LegacyChartFrame title="Stress-nivåer per dag (lav/middels/høy)">
+          <LegacyChartFrame title="Stress-nivåer per dag (lav/middels/høy)" controls={stressStackAxis.controls}>
             <div className="h-[400px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={CHART_MARGIN.legacy}>
@@ -556,7 +573,11 @@ export default function StressPage() {
                   height={80}
                   interval="preserveStartEnd"
                 />
-                <ThemedYAxis label={axisLabelProps('Tid (min)')} />
+                <ThemedYAxis
+                  label={axisLabelProps('Tid (min)')}
+                  domain={stressStackAxis.domain}
+                  allowDataOverflow={stressStackAxis.allowDataOverflow}
+                />
                 <ThemedTooltip
                   formatter={(value: any, name: any) => {
                     const key = String(name);

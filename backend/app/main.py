@@ -82,6 +82,11 @@ async def lifespan(app: FastAPI):
         logger.error("Database-migrasjon feilet: %s", exc)
         raise
 
+    from .services.dashboard_warmup import mark_app_ready, start_dashboard_warmup
+
+    mark_app_ready()
+    start_dashboard_warmup()
+
     yield
     logger.info("Stopper applikasjonen...")
 

@@ -38,7 +38,16 @@ def _session():
     engine = create_engine(f"sqlite:///{Path(tmp.name) / 'test.db'}")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
+    tmp.engine = engine
     return tmp, db
+
+
+def _close_session(tmp, db):
+    db.close()
+    engine = getattr(tmp, "engine", None)
+    if engine is not None:
+        engine.dispose()
+    tmp.cleanup()
 
 
 def _speed_efforts(activity: Activity, speed: float):
@@ -120,8 +129,7 @@ class PresentationBoundaryTests(unittest.TestCase):
             self.assertEqual(service._daily_metric_value("running.speed_5m", date(2026, 5, 1)), 12.6)
             self.assertEqual(service._daily_metric_value("running.w_prime", date(2026, 5, 1)), 12.0)
         finally:
-            db.close()
-            tmp.cleanup()
+            _close_session(tmp, db)
 
 
 class AsOfCriticalSpeedTests(unittest.TestCase):
@@ -141,8 +149,7 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
         self.perf.extract_activity_best_efforts = extract  # type: ignore[method-assign]
 
     def tearDown(self):
-        self.db.close()
-        self.tmp.cleanup()
+        _close_session(self.tmp, self.db)
 
     def _add(self, activity_id: str, day: date, speed: float) -> None:
         self.speeds[activity_id] = speed
@@ -329,8 +336,7 @@ class TrainingResponseWindowTests(unittest.TestCase):
                 vo2 = service._stimulus_value("vo2_volume", day, day)
             self.assertEqual(vo2, 40.0)
         finally:
-            db.close()
-            tmp.cleanup()
+            _close_session(tmp, db)
 
 
 class TrendSemanticsTests(unittest.TestCase):
@@ -352,8 +358,7 @@ class TrendSemanticsTests(unittest.TestCase):
             self.assertTrue(found["change_detected"])
             self.assertEqual(found["change_date"], (start + timedelta(days=20)).isoformat())
         finally:
-            db.close()
-            tmp.cleanup()
+            _close_session(tmp, db)
 
     def test_metric_specific_noise_threshold_differs(self):
         hrv = contract_for("cardio.hrv_7d")
@@ -371,8 +376,7 @@ class HistorySemanticsTests(unittest.TestCase):
         self.tmp, self.db = _session()
 
     def tearDown(self):
-        self.db.close()
-        self.tmp.cleanup()
+        _close_session(self.tmp, self.db)
 
     def _month(self, year: int, month: int, distance: float, tss: float = 10) -> None:
         start = date(year, month, 1)
@@ -543,8 +547,7 @@ class ContractAlignmentTests(unittest.TestCase):
             self.assertEqual(service._direction("vo2max", 2.0, 0.5, 10, 10), "improving")
             self.assertEqual(service._direction("resting_hr", -3.0, 1.0, 10, 10), "improving")
         finally:
-            db.close()
-            tmp.cleanup()
+            _close_session(tmp, db)
 
     def test_efficiency_and_decoupling_use_canonical_producers(self):
         tmp, db = _session()
@@ -569,8 +572,7 @@ class ContractAlignmentTests(unittest.TestCase):
             self.assertEqual(query.call_args.args[0], "fitness.ef_30d")
             self.assertEqual(points, [(date(2026, 9, 1), 1.25)])
         finally:
-            db.close()
-            tmp.cleanup()
+            _close_session(tmp, db)
 
     def test_stimulus_aliases_share_one_producer_family(self):
         self.assertEqual(stimulus_producer_family("easy_volume"), "zone_low")

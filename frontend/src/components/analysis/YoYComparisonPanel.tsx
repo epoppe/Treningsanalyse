@@ -16,6 +16,8 @@ import {
   ThemedYAxis,
 } from "@/components/charts/ThemedRecharts";
 import { axisLabelProps } from "@/lib/chartFormatters";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 import { AnalysisSkeleton } from "./ui";
 
 type YoYMetric = "duration" | "distance" | "activities" | "tss";
@@ -84,6 +86,8 @@ export function YoYComparisonPanel({
   const colors = yearComparisonColors(2);
 
   return (
+    <ChartYAxisScope values={numericValues(chart.bars, [String(chart.previousYear), String(chart.currentYear)])}>
+      {(yAxis) => (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="text-sm font-semibold text-slate-900">År-over-år</h2>
       <p className="mt-0.5 text-[11px] text-slate-500">
@@ -106,12 +110,18 @@ export function YoYComparisonPanel({
           </button>
         ))}
       </div>
+      {yAxis.controls}
       <div className="mt-3 h-56 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chart.bars} margin={CHART_MARGIN.compact}>
             <ThemedCartesianGrid />
             <ThemedXAxis dataKey="label" minTickGap={16} />
-            <ThemedYAxis width={44} label={axisLabelProps(yAxisLabel(metric))} />
+            <ThemedYAxis
+              width={44}
+              domain={yAxis.domain}
+              allowDataOverflow={yAxis.allowDataOverflow}
+              label={axisLabelProps(yAxisLabel(metric))}
+            />
             <ThemedTooltip
               formatter={(value: any) => [
                 typeof value === "number" ? value.toFixed(1) : value,
@@ -136,5 +146,7 @@ export function YoYComparisonPanel({
       </div>
       {data?.disclaimer ? <p className="mt-2 text-[10px] text-slate-500">{data.disclaimer}</p> : null}
     </section>
+      )}
+    </ChartYAxisScope>
   );
 }

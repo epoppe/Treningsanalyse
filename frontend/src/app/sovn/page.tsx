@@ -21,6 +21,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues, stackedValues } from '@/lib/chartYAxis';
 import {
   MetricAlert,
   MetricDateField,
@@ -161,6 +163,9 @@ export default function SovnPage() {
     });
   }, [days]);
 
+  const sleepHoursAxis = useChartYAxis(numericValues(chartData, ['sleep_hours_merged', 'sleep_goal_hours']));
+  const sleepPhaseAxis = useChartYAxis(stackedValues(chartData, ['deep_hours', 'light_hours', 'rem_hours', 'awake_hours']));
+
   return (
     <MetricPageLayout
       title="Søvn"
@@ -225,13 +230,19 @@ export default function SovnPage() {
           />
 
           {/* Søvntid vs mål */}
-          <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px">
+          <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px" controls={sleepHoursAxis.controls}>
             <div className="h-[400px]">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={CHART_MARGIN.default}>
                   <ThemedCartesianGrid />
                   <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
-                  <ThemedYAxis yAxisId="left" label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
+                  <ThemedYAxis
+                    yAxisId="left"
+                    domain={sleepHoursAxis.domain}
+                    allowDataOverflow={sleepHoursAxis.allowDataOverflow}
+                    tickFormatter={(tick) => Number(tick).toFixed(1)}
+                    label={{ value: 'Timer', angle: -90, position: 'insideLeft' }}
+                  />
                   <ThemedTooltip formatter={(v: any, n: any) => [n?.toLowerCase().includes('score') ? v : `${v?.toFixed ? v.toFixed(1) : v} t`, n]} labelFormatter={(l) => format(new Date(l), 'EEEE, dd. MMMM yyyy', { locale: nb })} />
                   <ThemedLegend />
                   <Line yAxisId="left" type="monotone" dataKey="sleep_hours_merged" name="Søvntid" stroke="#3498db" dot={false} strokeWidth={2} connectNulls />
@@ -242,13 +253,18 @@ export default function SovnPage() {
           </LegacyChartFrame>
 
           {/* Søvnfaser */}
-          <LegacyChartFrame title="Søvnfaser per dag (timer)" height="400px">
+          <LegacyChartFrame title="Søvnfaser per dag (timer)" height="400px" controls={sleepPhaseAxis.controls}>
             <div className="h-[400px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} margin={CHART_MARGIN.default}>
                   <ThemedCartesianGrid />
                   <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
-                  <ThemedYAxis label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
+                  <ThemedYAxis
+                    domain={sleepPhaseAxis.domain}
+                    allowDataOverflow={sleepPhaseAxis.allowDataOverflow}
+                    tickFormatter={(tick) => Number(tick).toFixed(1)}
+                    label={{ value: 'Timer', angle: -90, position: 'insideLeft' }}
+                  />
                   <ThemedTooltip formatter={(v: any, n: any) => [`${v?.toFixed ? v.toFixed(1) : v} t`, n]} labelFormatter={(l) => format(new Date(l), 'EEEE, dd. MMMM yyyy', { locale: nb })} />
                   <ThemedLegend />
                   <Bar stackId="sleep" dataKey="deep_hours" name="Dyp" fill="#2ecc71" />

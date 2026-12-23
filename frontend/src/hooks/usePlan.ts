@@ -14,5 +14,7 @@ export function usePlan(date?: string) {
     queryKey: planKeys.dashboard(date),
     queryFn: () => planApi.plan(date),
     ...COCKPIT_QUERY_DEFAULTS,
+    retry: 24,
+    retryDelay: 5000,
   });
 }

@@ -10,6 +10,8 @@ import {
 } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
 import { ChartShell } from "@/components/charts/ChartShell";
+import { useChartYAxis } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 import {
   formatChartAxisDate,
   formatChartNumber,
@@ -53,7 +55,16 @@ function DayTooltip({ day, metrics }: { day?: TrainingStressDailyPoint; metrics:
   );
 }
 
-function DailyChart({ data, metrics }: ChartProps & { metrics: Metric[] }) {
+function DailyChart({
+  data,
+  metrics,
+  domain,
+  allowDataOverflow,
+}: ChartProps & {
+  metrics: Metric[];
+  domain: [number, number];
+  allowDataOverflow: boolean;
+}) {
   // Enkeltstående dager mellom to hull er usynlige med bare linjer.
   const isolated = data.some((day, index) => day.tss != null
     && data[index - 1]?.tss == null && data[index + 1]?.tss == null);
@@ -67,7 +78,7 @@ function DailyChart({ data, metrics }: ChartProps & { metrics: Metric[] }) {
           minTickGap={24}
           tickFormatter={(date) => formatChartAxisDate(date, data.length > 365 ? "monthYear" : "dayMonth")}
         />
-        <ThemedYAxis width={36} />
+        <ThemedYAxis width={36} domain={domain} allowDataOverflow={allowDataOverflow} />
         <Tooltip
           filterNull={false}
           content={({ payload }) => <DayTooltip day={payload?.[0]?.payload} metrics={metrics} />}
@@ -91,25 +102,39 @@ function DailyChart({ data, metrics }: ChartProps & { metrics: Metric[] }) {
 }
 
 export const TrainingLoadChart = memo(function TrainingLoadChart({ data }: ChartProps) {
+  const yAxis = useChartYAxis(numericValues(data, ["tss", "ctl", "atl"]));
   return (
     <ChartShell
       title="Treningsbelastning over tid"
       subtitle="CTL og ATL er vektede snitt av daglig TSS over henholdsvis 42 og 7 dager. De nyeste dagene teller mest."
+      controls={yAxis.controls}
       heightClassName="h-[360px]"
     >
-      <DailyChart data={data} metrics={["tss", "ctl", "atl"]} />
+      <DailyChart
+        data={data}
+        metrics={["tss", "ctl", "atl"]}
+        domain={yAxis.domain}
+        allowDataOverflow={yAxis.allowDataOverflow}
+      />
     </ChartShell>
   );
 });
 
 export const TrainingFormChart = memo(function TrainingFormChart({ data }: ChartProps) {
+  const yAxis = useChartYAxis(numericValues(data, ["form"]));
   return (
     <ChartShell
       title="Belastningsbalanse over tid"
       subtitle="Når balansen er negativ, er den kortsiktige belastningen høyere enn den langsiktige."
+      controls={yAxis.controls}
       heightClassName="h-[320px]"
     >
-      <DailyChart data={data} metrics={["form"]} />
+      <DailyChart
+        data={data}
+        metrics={["form"]}
+        domain={yAxis.domain}
+        allowDataOverflow={yAxis.allowDataOverflow}
+      />
     </ChartShell>
   );
 });

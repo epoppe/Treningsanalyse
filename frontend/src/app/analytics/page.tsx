@@ -19,6 +19,8 @@ import {
   ThemedXAxis,
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import PlotlyChart from '../../components/PlotlyChart';
 import {
   analyticsApi,
@@ -682,6 +684,13 @@ export default function AnalyticsPage() {
       }));
   }, [powerCurve]);
 
+  const speedAxis = useChartYAxis(
+    speedYearChartData.yearKeys.flatMap((year) =>
+      numericValues(speedYearChartData.rows, [`pace_${year}`]),
+    ),
+  );
+  const powerAxis = useChartYAxis(numericValues(durationChartData, ['value']));
+
   const flaggedRows = useMemo(
     () => mergedRows.filter((row) => row.flags.length > 0).slice(0, 25),
     [mergedRows],
@@ -814,6 +823,7 @@ export default function AnalyticsPage() {
                       ? ` · beregnet ${formatDate(speedYearComparison.calculated_at)}`
                       : ''}
                   </SmallMeta>
+                  {speedAxis.controls}
                   <ChartBox>
                     <ResponsiveContainer width="100%" height={340}>
                       <LineChart
@@ -825,8 +835,8 @@ export default function AnalyticsPage() {
                         <ThemedYAxis
                           reversed
                           width={76}
-                          domain={speedYearChartData.paceAxis.domain}
-                          ticks={speedYearChartData.paceAxis.ticks}
+                          domain={speedAxis.domain}
+                          allowDataOverflow={speedAxis.allowDataOverflow}
                           allowDecimals={false}
                           tickFormatter={(value) => formatPaceFromSecPerKm(Number(value))}
                         />
@@ -881,13 +891,15 @@ export default function AnalyticsPage() {
                     {powerCurve?.effort_count ?? 0} beste effort-punkter · beregnet{' '}
                     {formatDate(powerCurve?.calculated_at)}
                   </SmallMeta>
+                  {powerAxis.controls}
                   <ChartBox>
                     <ResponsiveContainer width="100%" height={320}>
                       <LineChart data={durationChartData} margin={CHART_MARGIN.labeled}>
                         <ThemedCartesianGrid />
                         <ThemedXAxis dataKey="duration_label" />
                         <ThemedYAxis
-                          domain={['auto', 'auto']}
+                          domain={powerAxis.domain}
+                          allowDataOverflow={powerAxis.allowDataOverflow}
                           tickFormatter={(value) => `${Math.round(Number(value))} W`}
                         />
                         <ThemedTooltip

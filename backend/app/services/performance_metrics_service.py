@@ -8,10 +8,25 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from .activity_query import activity_summary_query
+
 from ..database.models.activity import Activity, AnalyticsSnapshot
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
+from .coaching_process_cache import (
+    classification_missing,
+    get_cached_details,
+    get_computed,
+    set_cached_details,
+    set_computed,
+)
 from .coaching_request_cache import cached_activity_details
+from .analytics_snapshot_store import (
+    effort_fingerprint,
+    load_snapshot_body,
+    snapshot_payload_is_current,
+    store_snapshot_body,
+)
 from .power_service import PowerService
 
 
@@ -143,6 +158,30 @@ class PerformanceMetricsService:
         if duration_s <= 0 or power_watts is None:
             return False
         return float(power_watts) <= self._max_plausible_avg_power(duration_s)
+
+    def _prefetch_details(self, activities: List[Activity]) -> None:
+        """Les FIT-rader for mange aktiviteter i ett parquet-oppslag."""
+        if self.storage is None or not hasattr(self.storage, "get_activity_details_map"):
+            return
+        path = getattr(self.storage, "activity_details_file", None)
+        missing = []
+        for activity in activities:
+            if activity.activity_id is None:
+                continue
+            hit, _frame = get_cached_details(activity.activity_id, path)
+            if not hit:
+                missing.append(activity.activity_id)
+        if not missing:
+            return
+        loaded = self.storage.get_activity_details_map(missing)
+        if not isinstance(loaded, tuple) or len(loaded) != 2 or not isinstance(loaded[0], dict):
+            return
+        found, _status = loaded
+        for activity_id in missing:
+            key = str(activity_id)
+            frame = found.get(key)
+            set_cached_details(activity_id, path, frame)
+            self._details_cache[key] = frame
 
     def _details_for_activity(self, activity: Activity) -> Optional[pd.DataFrame]:
         if activity.activity_id is None:
@@ -477,7 +516,7 @@ class PerformanceMetricsService:
     ) -> List[Activity]:
         end_dt = datetime.combine(end_date or date.today(), time.max).replace(tzinfo=timezone.utc)
         query = (
-            self.db.query(Activity)
+            activity_summary_query(self.db)
             .filter(Activity.start_time <= end_dt)
             .order_by(Activity.start_time.asc())
         )
@@ -500,7 +539,7 @@ class PerformanceMetricsService:
         start = datetime(year, 1, 1)
         end = datetime(year + 1, 1, 1)
         query = (
-            self.db.query(Activity)
+            activity_summary_query(self.db)
             .filter(Activity.start_time >= start, Activity.start_time < end)
             .order_by(Activity.start_time.asc())
         )
@@ -517,14 +556,68 @@ class PerformanceMetricsService:
         include_treadmill: bool = False,
         end_date: Optional[date] = None,
     ) -> List[Dict[str, Any]]:
-        efforts: List[Dict[str, Any]] = []
-        for activity in self._running_activities(
+        activities = self._running_activities(
             days=days,
             include_treadmill=include_treadmill,
             end_date=end_date,
-        ):
-            efforts.extend(self.extract_activity_best_efforts(activity))
+        )
+        wanted = {str(activity.activity_id) for activity in activities if activity.activity_id is not None}
+        efforts = [
+            effort
+            for effort in self._all_best_efforts(include_treadmill=include_treadmill)
+            if str(effort.get("activity_id")) in wanted
+        ]
         return efforts
+
+    def _all_best_efforts(self, *, include_treadmill: bool) -> List[Dict[str, Any]]:
+        """Beregn besteinnsats én gang per prosess. Senere as-of-vinduer filtrerer listen."""
+        path = getattr(self.storage, "activity_details_file", None) if self.storage is not None else None
+        key = f"best_efforts:all:{int(bool(include_treadmill))}"
+        process_key = f"{key}:{self._effort_fingerprint()}"
+        cached = get_computed(process_key, path)
+        if not classification_missing(cached):
+            return cached
+        stored = self._load_stored_best_efforts(key)
+        if stored is not None:
+            set_computed(process_key, stored, path)
+            return stored
+        activities = self._running_activities(
+            days=None,
+            include_treadmill=include_treadmill,
+            end_date=date.today(),
+        )
+        self._prefetch_details(activities)
+        efforts: List[Dict[str, Any]] = []
+        for activity in activities:
+            efforts.extend(self.extract_activity_best_efforts(activity))
+        set_computed(process_key, efforts, path)
+        self._store_best_efforts(key, efforts)
+        return efforts
+
+    def _effort_fingerprint(self) -> str:
+        return effort_fingerprint(self.db, self.storage)
+
+    def _load_stored_best_efforts(self, key: str) -> Optional[List[Dict[str, Any]]]:
+        row = self.db.query(AnalyticsSnapshot).filter_by(metric_key=key).first()
+        payload = row.payload if row is not None else None
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("fingerprint") != self._effort_fingerprint():
+            return None
+        efforts = payload.get("efforts")
+        return efforts if isinstance(efforts, list) else None
+
+    def _store_best_efforts(self, key: str, efforts: List[Dict[str, Any]]) -> None:
+        try:
+            row = self.db.query(AnalyticsSnapshot).filter_by(metric_key=key).first()
+            if row is None:
+                row = AnalyticsSnapshot(metric_key=key)
+                self.db.add(row)
+            row.payload = {"fingerprint": self._effort_fingerprint(), "efforts": efforts}
+            row.calculated_at = datetime.now(timezone.utc)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
 
     def collect_best_efforts_for_calendar_year(
         self,
@@ -532,13 +625,16 @@ class PerformanceMetricsService:
         *,
         include_treadmill: bool = False,
     ) -> List[Dict[str, Any]]:
-        efforts: List[Dict[str, Any]] = []
-        for activity in self._running_activities_for_calendar_year(
+        activities = self._running_activities_for_calendar_year(
             year,
             include_treadmill=include_treadmill,
-        ):
-            efforts.extend(self.extract_activity_best_efforts(activity))
-        return efforts
+        )
+        wanted = {str(activity.activity_id) for activity in activities if activity.activity_id is not None}
+        return [
+            effort
+            for effort in self._all_best_efforts(include_treadmill=include_treadmill)
+            if str(effort.get("activity_id")) in wanted
+        ]
 
     def _build_duration_curve_from_efforts(
         self,
@@ -629,6 +725,12 @@ class PerformanceMetricsService:
         Manglende kortere varigheter fylles fra samme økt som beste lengre
         varighet det året (f.eks. 6/12 min fra løpet som ga 20 min).
         """
+        snapshot_key = f"pace_by_year:{int(years)}:{int(bool(include_treadmill))}"
+        fingerprint = self._effort_fingerprint()
+        stored = load_snapshot_body(self.db, snapshot_key, fingerprint)
+        if isinstance(stored, dict) and stored.get("years"):
+            return stored
+
         current_year = datetime.now(timezone.utc).year
         target_years = [current_year - offset for offset in range(years - 1, -1, -1)]
         rows: List[Dict[str, Any]] = [
@@ -706,11 +808,13 @@ class PerformanceMetricsService:
                     "source": "anchor_activity" if effort.get("_from_anchor") else "year_best",
                 }
 
-        return {
+        result = {
             "years": target_years,
             "rows": rows,
             "include_treadmill": include_treadmill,
         }
+        store_snapshot_body(self.db, snapshot_key, fingerprint, result)
+        return result
 
     def build_duration_curve_year_comparison(
         self,
@@ -883,6 +987,9 @@ class PerformanceMetricsService:
             "by_year_with_treadmill": by_year_with_treadmill,
         }
 
+        fingerprint = self._effort_fingerprint()
+        critical_speed["fingerprint"] = fingerprint
+        duration_curve["fingerprint"] = fingerprint
         outdoor_cs = critical_speed["outdoor"]
         self._upsert_snapshot(
             "critical_speed",
@@ -907,8 +1014,14 @@ class PerformanceMetricsService:
         snapshot = self.db.query(AnalyticsSnapshot).filter_by(metric_key=metric_key).first()
         if not snapshot:
             return None
-        payload = snapshot.payload or {}
+        payload = dict(snapshot.payload or {})
         payload["calculated_at"] = snapshot.calculated_at.isoformat() if snapshot.calculated_at else None
         payload["data_quality_score"] = snapshot.data_quality_score
         payload["model_quality"] = snapshot.model_quality
+        return payload
+
+    def get_fresh_snapshot_payload(self, metric_key: str) -> Optional[Dict[str, Any]]:
+        payload = self.get_snapshot_payload(metric_key)
+        if not snapshot_payload_is_current(payload, self._effort_fingerprint()):
+            return None
         return payload

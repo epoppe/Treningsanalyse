@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { buildPlotlyLayout, buildPlotlyTraces } from "@/components/charts/plotlyTheme";
+import { useChartYAxis } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 
 const Plot = dynamic<any>(() => import("react-plotly.js"), {
   ssr: false,
@@ -28,6 +30,8 @@ const PlotlyChart = ({
   traceMode = "lines+markers",
   textKey,
 }: PlotlyChartProps) => {
+  const yAxis = useChartYAxis(numericValues(data ?? [], yKeys));
+
   if (!data || data.length === 0) {
     return (
       <p className="flex h-full items-center justify-center text-sm text-slate-500">
@@ -46,16 +50,28 @@ const PlotlyChart = ({
     yAxisTitle,
   });
 
-  const layout = buildPlotlyLayout({ title, xAxisTitle, yAxisTitle });
+  const layout = {
+    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle }),
+    yaxis: {
+      ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle }).yaxis,
+      range: yAxis.domain,
+      autorange: false,
+    },
+  };
 
   return (
-    <Plot
-      data={traces}
-      layout={layout}
-      style={{ width: "100%", height: "100%" }}
-      useResizeHandler
-      config={{ displayModeBar: false, responsive: true }}
-    />
+    <div className="flex h-full flex-col gap-2">
+      {yAxis.controls}
+      <div className="min-h-0 flex-1">
+        <Plot
+          data={traces}
+          layout={layout}
+          style={{ width: "100%", height: "100%" }}
+          useResizeHandler
+          config={{ displayModeBar: false, responsive: true }}
+        />
+      </div>
+    </div>
   );
 };
 

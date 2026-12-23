@@ -14,6 +14,8 @@ import {
 import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
 import { getMetricDefinition } from '@/lib/metrics';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { analysisApi } from '../../utils/api';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
@@ -230,6 +232,8 @@ export default function VO2MaxPage() {
     });
   }, [data]);
 
+  const yAxis = useChartYAxis(numericValues(chartData, ['vo2max']));
+
   const statistics = useMemo(() => {
     if (data.length === 0) return null;
     
@@ -364,7 +368,7 @@ export default function VO2MaxPage() {
         </LoadingContainer>
       ) : data.length > 0 ? (
         <>
-          <LegacyChartFrame title="VO₂max over tid">
+          <LegacyChartFrame title="VO₂max over tid" controls={yAxis.controls}>
             <div className="h-[400px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} margin={CHART_MARGIN.legacy}>
@@ -378,7 +382,8 @@ export default function VO2MaxPage() {
                 />
                 <ThemedYAxis
                   label={axisLabelProps(vo2Def.axisLabel)}
-                  domain={['dataMin - 2', 'dataMax + 2']}
+                  domain={yAxis.domain}
+                  allowDataOverflow={yAxis.allowDataOverflow}
                   tickFormatter={(tick) => String(Number(tick).toFixed(1))}
                 />
                 <ThemedTooltip

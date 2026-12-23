@@ -6,6 +6,7 @@ import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/ana
 import { ChartShell } from "@/components/charts/ChartShell";
 import { CHART_COLORS } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
 import { useSegmentSpeedAtHr } from "@/hooks/useAnalysisWorkspace";
 import type {
   SegmentHrQuality,
@@ -453,9 +454,12 @@ export default function SegmentSpeedAtHr() {
         </label>
       )}
       <div className="mt-3">
+        <ChartYAxisScope values={plottedValues.filter((value) => typeof value === "number")}>
+          {(yAxis) => (
         <ChartShell
           isEmpty={plottedValues.length === 0}
           emptyMessage="Ingen måneder med tilstrekkelig datagrunnlag for valgt puls."
+          controls={yAxis.controls}
           heightClassName="h-72"
         >
           <ResponsiveContainer width="100%" height="100%">
@@ -463,7 +467,8 @@ export default function SegmentSpeedAtHr() {
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
               <ThemedYAxis
-                domain={yDomain(plottedValues.filter((value) => typeof value === "number"), pace)}
+                domain={yAxis.domain}
+                allowDataOverflow={yAxis.allowDataOverflow}
                 reversed={pace}
                 tickFormatter={pace ? (value: number) => formatPace(value) : undefined}
                 unit={pace ? undefined : " km/t"}
@@ -551,6 +556,8 @@ export default function SegmentSpeedAtHr() {
             </ComposedChart>
           </ResponsiveContainer>
         </ChartShell>
+          )}
+        </ChartYAxisScope>
       </div>
       {standardizationActive && (
         <div className="mt-2 space-y-1 text-xs text-slate-600">

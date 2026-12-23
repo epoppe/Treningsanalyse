@@ -47,10 +47,10 @@ const ActivityDetailsCharts = ({
       <ChartShell title="Fart over tid" heightClassName="h-96">
         <PlotlyChart
           data={detailsData}
-          xKey="elapsed_time"
+          xKey="timestamp"
           yKeys={["speed"]}
           title="Fart over tid"
-          xAxisTitle="Tid (sek)"
+          xAxisTitle="Tid"
           yAxisTitle="Fart (km/t)"
         />
       </ChartShell>

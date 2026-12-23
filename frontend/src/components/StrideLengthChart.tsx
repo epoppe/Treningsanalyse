@@ -18,6 +18,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartShell';
+import { ChartYAxisScope } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { Activity } from '../types';
 import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, differenceInYears, parseISO, eachWeekOfInterval, eachMonthOfInterval } from 'date-fns';
 import { useState } from 'react';
@@ -157,23 +159,19 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
 
   const dataWithMovingAverage = calculateMovingAverage(chartData, 4);
 
-  const yAxisDomain = () => {
-    const allValues = dataWithMovingAverage.map(d => d.strideLength).filter(v => v !== null) as number[];
-    if (allValues.length === 0) return [0.8, 2.2];
-    const min = Math.min(...allValues);
-    const max = Math.max(...allValues);
-    const padding = (max - min) * 0.1;
-    return [Math.max(0, min - padding), max + padding];
-  };
-
   return (
+    <ChartYAxisScope values={numericValues(dataWithMovingAverage, ['strideLength', 'movingAverage'])}>
+      {(yAxis) => (
     <LegacyChartFrame
       title={`${title} ${groupingTitle}`}
       height="400px"
       controls={
-        <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
-          {showTrend ? 'Skjul trend' : 'Vis trend'}
-        </LegacyChartToggle>
+        <>
+          {yAxis.controls}
+          <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
+            {showTrend ? 'Skjul trend' : 'Vis trend'}
+          </LegacyChartToggle>
+        </>
       }
     >
       <div className="h-[300px]">
@@ -187,7 +185,8 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
             />
           <ThemedYAxis 
             yAxisId="left" 
-            domain={yAxisDomain()}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             label={axisLabelProps(strideDef.axisLabel)}
             tickFormatter={(value) => value.toFixed(2)}
             />
@@ -216,6 +215,8 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
       </ResponsiveContainer>
       </div>
     </LegacyChartFrame>
+      )}
+    </ChartYAxisScope>
   );
 }
 

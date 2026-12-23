@@ -79,7 +79,7 @@ def get_coaching_analysis(
     """Samlet coachinganalyse: fitness/fatigue, 80/20, terskler og HRV-readiness."""
     service = CoachingAnalysisService(db, storage)
     if not recalculate:
-        snapshot = service.get_snapshot_payload()
+        snapshot = service.get_fresh_snapshot_payload()
         if (
             snapshot
             and snapshot.get("period", {}).get("days") == days
@@ -156,7 +156,9 @@ def get_critical_speed(
     if recalculate:
         payload = service.recalculate_performance_snapshots()["critical_speed"]
     else:
-        payload = service.get_snapshot_payload("critical_speed")
+        payload = service.get_fresh_snapshot_payload("critical_speed")
+        if payload is None:
+            payload = service.recalculate_performance_snapshots()["critical_speed"]
     return service.resolve_critical_speed_payload(payload, include_treadmill=include_treadmill)
 
 
@@ -230,7 +232,9 @@ def get_duration_curve_year_comparison(
     if recalculate:
         payload = service.recalculate_performance_snapshots()["duration_curve"]
     else:
-        payload = service.get_snapshot_payload("duration_curve")
+        payload = service.get_fresh_snapshot_payload("duration_curve")
+        if payload is None:
+            payload = service.recalculate_performance_snapshots()["duration_curve"]
 
     snapshot_key = "by_year_with_treadmill" if include_treadmill else "by_year"
     by_year_snapshot = (payload or {}).get(snapshot_key, {})
@@ -288,15 +292,9 @@ def get_duration_curve(
         )
         calculated_at = datetime.now(timezone.utc).isoformat()
     else:
-        payload = service.get_snapshot_payload("duration_curve")
+        payload = service.get_fresh_snapshot_payload("duration_curve")
         if payload is None:
-            payload = {
-                "all_time": {"curves": {"speed": [], "power": []}, "effort_count": 0},
-                "last_90_days": {"curves": {"speed": [], "power": []}, "effort_count": 0},
-                "last_365_days": {"curves": {"speed": [], "power": []}, "effort_count": 0},
-                "by_year": {},
-                "calculated_at": None,
-            }
+            payload = service.recalculate_performance_snapshots()["duration_curve"]
         scoped = payload.get(scope, {})
         calculated_at = payload.get("calculated_at")
     curves = scoped.get("curves", {})

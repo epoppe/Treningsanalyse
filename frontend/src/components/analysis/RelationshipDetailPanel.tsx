@@ -24,6 +24,8 @@ import {
   formatWithUnit,
 } from "@/lib/chartFormatters";
 import { getAnalysisMetricLabel } from "@/lib/metrics";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 
 function mapOutcomeMetric(outcome: string): string | null {
   const map: Record<string, string> = {
@@ -93,7 +95,11 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
   );
 
   return (
-    <div className="mt-2 h-40 w-full">
+    <ChartYAxisScope values={numericValues(rows, keys)}>
+      {(yAxis) => (
+    <div className="mt-2 w-full">
+      {yAxis.controls}
+      <div className="h-40 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={rows} margin={CHART_MARGIN.compact}>
           <ThemedCartesianGrid />
@@ -102,7 +108,7 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
             minTickGap={28}
             tickFormatter={(v) => formatChartAxisDate(String(v), "dayMonth")}
           />
-          <ThemedYAxis width={36} />
+          <ThemedYAxis width={36} domain={yAxis.domain} allowDataOverflow={yAxis.allowDataOverflow} />
           <ThemedTooltip
             labelFormatter={(label) => formatChartTooltipDate(String(label))}
             formatter={(value: any, name: any) => {
@@ -129,7 +135,10 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
           ))}
         </LineChart>
       </ResponsiveContainer>
+      </div>
     </div>
+      )}
+    </ChartYAxisScope>
   );
 }
 

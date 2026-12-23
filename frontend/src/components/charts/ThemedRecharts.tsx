@@ -15,6 +15,7 @@ import {
   CHART_MARGIN,
   CHART_TOOLTIP,
 } from "./chartTheme";
+import { formatChartAxisTick } from "@/lib/chartYAxis";
 
 export { CHART_MARGIN, chartColor, yearComparisonColors } from "./chartTheme";
 
@@ -39,6 +40,7 @@ export const ThemedYAxis = class ThemedYAxis extends YAxis {
     ...YAxis.defaultProps,
     width: 48,
     tick: CHART_AXIS.tick,
+    tickFormatter: formatChartAxisTick,
     axisLine: { stroke: CHART_AXIS.stroke },
     tickLine: { stroke: CHART_AXIS.stroke },
   };

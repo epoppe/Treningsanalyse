@@ -22,6 +22,8 @@ import {
   LegacyChartToggle,
   LegacyInfoPanel,
 } from '@/components/charts/ChartShell';
+import { ChartYAxisScope } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { nb } from 'date-fns/locale';
@@ -158,25 +160,6 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
 
   const hasBaselineData = baselineValues.length > 0;
 
-  // Beregn Y-akse domene basert på data
-  const yAxisDomain = () => {
-    const allValues = chartDataWithFilledBaselines.flatMap(d => [
-      d.last_night_avg,
-      d.rolling_avg_7d,
-      showBaselines ? d.baseline_balanced_lower : null,
-      showBaselines ? d.baseline_balanced_upper : null
-    ]).filter((v): v is number => v != null && !isNaN(v as number));
-
-    if (allValues.length === 0) return [0, 100];
-
-    const min = Math.min(...allValues);
-    const max = Math.max(...allValues);
-    // Redusert padding for å gi mer "zoom" på dataene
-    const padding = (max - min) * 0.05; // Redusert fra 0.1 til 0.05
-
-    return [Math.max(0, min - padding), max + padding];
-  };
-
   // Beregn statistikk
   const avgHrv = sortedData.reduce((sum, d) => sum + d.last_night_avg, 0) / sortedData.length;
   const latestHrv = sortedData[sortedData.length - 1]?.last_night_avg;
@@ -185,7 +168,13 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
   const chartData = chartDataWithFilledBaselines;
 
   return (
-    <LegacyChartFrame title={title} height="600px">
+    <ChartYAxisScope values={numericValues(chartData, [
+      'last_night_avg',
+      'rolling_avg_7d',
+      ...(showBaselines ? ['baseline_balanced_lower', 'baseline_balanced_upper'] : []),
+    ])}>
+      {(yAxis) => (
+    <LegacyChartFrame title={title} height="600px" controls={yAxis.controls}>
       {subtitle ? (
         <LegacyInfoPanel>{subtitle}</LegacyInfoPanel>
       ) : null}
@@ -221,7 +210,8 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
           />
           <ThemedYAxis
             label={{ value: 'HRV (ms)', angle: -90, position: 'insideLeft' }}
-            domain={yAxisDomain()}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             tickFormatter={(tick) => String(Math.round(tick))}
           />
           <ThemedTooltip content={<CustomTooltip />} />
@@ -291,5 +281,7 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
       </ResponsiveContainer>
       </div>
     </LegacyChartFrame>
+      )}
+    </ChartYAxisScope>
   );
 } 

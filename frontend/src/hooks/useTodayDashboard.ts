@@ -15,5 +15,7 @@ export function useTodayDashboard(date?: string, enabled = true) {
     queryFn: () => todayApi.today(date),
     enabled,
     ...COCKPIT_QUERY_DEFAULTS,
+    retry: 24,
+    retryDelay: 5000,
   });
 }

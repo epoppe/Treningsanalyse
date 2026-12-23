@@ -17,6 +17,8 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
+import { useChartYAxis } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
 import { Activity } from '../types';
 import { useEffect, useMemo, useState } from 'react';
@@ -165,9 +167,10 @@ export default function MonthlyComparisonChart({ activities, metric, title, useS
   const yearColors = yearComparisonColors(years.length);
 
   const showNoData = !useServerSummaries && activities.length === 0;
+  const yAxis = useChartYAxis(numericValues(finalChartData, years.map((year) => year.toString())));
 
   return (
-    <LegacyChartFrame title={title} height="400px">
+    <LegacyChartFrame title={title} height="400px" controls={yAxis.controls}>
       {loading && <p className="mb-2 text-sm text-slate-500">Henter serverdata...</p>}
       {showNoData ? (
         <p className="text-sm text-slate-500">Ingen data å vise for denne perioden.</p>
@@ -177,7 +180,11 @@ export default function MonthlyComparisonChart({ activities, metric, title, useS
           <BarChart data={finalChartData} margin={CHART_MARGIN.labeled}>
             <ThemedCartesianGrid />
             <ThemedXAxis dataKey="month" />
-            <ThemedYAxis label={axisLabelProps(getYAxisLabel())} />
+            <ThemedYAxis
+              label={axisLabelProps(getYAxisLabel())}
+              domain={yAxis.domain}
+              allowDataOverflow={yAxis.allowDataOverflow}
+            />
             <ThemedTooltip
               content={({ active, payload, label }) => {
                 if (active && payload && payload.length) {

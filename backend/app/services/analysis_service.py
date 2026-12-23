@@ -575,6 +575,11 @@ class AnalysisService:
                 logger.warning(f"Aktivitet {activity_id} ikke funnet i database")
                 return None
 
+            if not force_recalculate:
+                stored = self._stored_efficiency_metrics(activity_id, activity, db)
+                if stored is not None:
+                    return stored
+
             details_df = self._get_fit_details_for_activity(activity_id, activity)
             if details_df is None or details_df.empty:
                 logger.warning(f"Ingen FIT-data tilgjengelig for aktivitet {activity_id}")
@@ -653,7 +658,7 @@ class AnalysisService:
                 decoupling_percent,
             )
 
-            return self._build_efficiency_metrics_response(
+            response = self._build_efficiency_metrics_response(
                 activity_id,
                 activity,
                 calculation_method,
@@ -681,12 +686,67 @@ class AnalysisService:
                     "decoupling_data_quality_score": suitability["decoupling_data_quality_score"],
                 },
             )
+            if persist:
+                self._store_efficiency_metrics(activity_id, activity, db, response)
+            return response
 
         except HTTPException:
             raise
         except Exception as e:
             logger.error(f"Feil ved beregning av efficiency metrics for aktivitet {activity_id}: {e}")
             return None
+
+    def _efficiency_snapshot_key(self, activity_id: int) -> str:
+        return f"activity_efficiency:{activity_id}"
+
+    def _efficiency_fingerprint(self, activity: Activity) -> str:
+        from .analytics_snapshot_store import parquet_mtime
+
+        return "|".join(
+            [
+                str(activity.activity_id),
+                str(activity.avg_efficiency_factor or ""),
+                str(activity.decoupling_percent or ""),
+                str(parquet_mtime(self.storage)),
+            ]
+        )
+
+    def _stored_efficiency_metrics(
+        self,
+        activity_id: int,
+        activity: Activity,
+        db: Session,
+    ) -> Optional[Dict[str, Any]]:
+        if activity.avg_efficiency_factor is None or activity.decoupling_percent is None:
+            return None
+        from .analytics_snapshot_store import load_snapshot_body
+
+        stored = load_snapshot_body(
+            db,
+            self._efficiency_snapshot_key(activity_id),
+            self._efficiency_fingerprint(activity),
+        )
+        if isinstance(stored, dict) and stored.get("efficiency_factor") is not None:
+            cached = dict(stored)
+            cached["calculation_method"] = "cached"
+            return cached
+        return None
+
+    def _store_efficiency_metrics(
+        self,
+        activity_id: int,
+        activity: Activity,
+        db: Session,
+        response: Dict[str, Any],
+    ) -> None:
+        from .analytics_snapshot_store import store_snapshot_body
+
+        store_snapshot_body(
+            db,
+            self._efficiency_snapshot_key(activity_id),
+            self._efficiency_fingerprint(activity),
+            response,
+        )
 
     def _build_efficiency_metrics_response(
         self,

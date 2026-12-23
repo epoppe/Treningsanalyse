@@ -6,6 +6,7 @@ import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/ana
 import { ChartShell } from "@/components/charts/ChartShell";
 import { CHART_COLORS } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
 import { useSegmentHrHistory } from "@/hooks/useAnalysisWorkspace";
 import type { SegmentHrHistoryPoint, SegmentHrHistorySeries, SegmentHrQuality } from "@/types/analysis";
 
@@ -469,16 +470,19 @@ export default function SegmentHrHistory() {
         </p>
       )}
       <div className="mt-3">
+        <ChartYAxisScope values={plottedValues.filter((value) => typeof value === "number")}>
+          {(yAxis) => (
         <ChartShell
           isEmpty={plottedValues.length === 0}
           emptyMessage="Ingen måneder med tilstrekkelig datagrunnlag for valgt hastighet."
+          controls={yAxis.controls}
           heightClassName="h-72"
         >
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
-              <ThemedYAxis domain={yDomain(plottedValues.filter((value) => typeof value === "number"))} unit=" bpm" />
+              <ThemedYAxis domain={yAxis.domain} allowDataOverflow={yAxis.allowDataOverflow} unit=" bpm" />
               <Tooltip
                 wrapperStyle={{ zIndex: 30 }}
                 content={({ active, label }) => (
@@ -561,6 +565,8 @@ export default function SegmentHrHistory() {
             </ComposedChart>
           </ResponsiveContainer>
         </ChartShell>
+          )}
+        </ChartYAxisScope>
       </div>
       {(adjustmentActive || combinedActive) && (
         <div className="mt-2 space-y-1 text-xs text-slate-600">

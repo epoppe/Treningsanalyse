@@ -23,6 +23,8 @@ import {
   formatChartTooltipDate,
   formatWithUnit,
 } from "@/lib/chartFormatters";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 
 const ZONE_COLORS = [chartColor(0), chartColor(2), chartColor(1)];
 
@@ -76,6 +78,11 @@ export function IntensityDistributionPanel({
             Ingen sonefordelingsdata.
           </p>
         ) : (
+          <ChartYAxisScope values={numericValues(rows, keys)}>
+            {(yAxis) => (
+          <div className="flex h-full flex-col gap-1">
+          {yAxis.controls}
+          <div className="min-h-0 flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={CHART_MARGIN.compact}>
               <ThemedCartesianGrid />
@@ -84,7 +91,12 @@ export function IntensityDistributionPanel({
                 minTickGap={40}
                 tickFormatter={(v) => formatChartAxisDate(String(v), "dayMonth")}
               />
-              <ThemedYAxis width={40} label={axisLabelProps("Andel (%)")} />
+              <ThemedYAxis
+                width={40}
+                domain={yAxis.domain}
+                allowDataOverflow={yAxis.allowDataOverflow}
+                label={axisLabelProps("Andel (%)")}
+              />
               <ThemedTooltip
                 labelFormatter={(label) => formatChartTooltipDate(String(label))}
                 formatter={(value: any, name: any) => [
@@ -107,6 +119,10 @@ export function IntensityDistributionPanel({
               ))}
             </LineChart>
           </ResponsiveContainer>
+          </div>
+          </div>
+            )}
+          </ChartYAxisScope>
         )}
       </div>
       {data?.note ? <p className="mt-2 text-[11px] text-slate-500">{data.note}</p> : null}

@@ -7,12 +7,13 @@ from statistics import median, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from ..database.models import HRV, RestingHeartRate
 from ..database.models.activity import Activity
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
+from .activity_query import activity_summary_query
 from .load_windows import complete_sum
 from .metric_evidence import confidence_from_sample_count
 from .coaching_session_types import HARD_SESSION_TYPES
@@ -59,6 +60,9 @@ class AthleteCalibrationService:
         self._ppap = ppap or PpapMetricsService(db, storage)
         self._classifier = SessionClassifierService(db, storage)
         self._quality = SessionQualityService(db, storage, self._ppap)
+        self._window_start: Optional[date] = None
+        self._window_end: Optional[date] = None
+        self._window_by_day: Optional[Dict[date, List[Activity]]] = None
 
     def calibrate_all(
         self,
@@ -76,6 +80,7 @@ class AthleteCalibrationService:
         elif training_context is not None and hasattr(training_context, "history_start"):
             start = max(start, training_context.history_start)
         self._ppap.prime_load_series(start, end)
+        self._prime_activity_window(start, end + timedelta(days=1))
         parameters = [
             self.calibrate_hrv_drop(start, end),
             self.calibrate_rhr_rise(start, end),
@@ -165,17 +170,7 @@ class AthleteCalibrationService:
         default_min = DEFAULTS["tsb_hard_session_min"]
         default_max = DEFAULTS["tsb_hard_session_max"]
         good_tsb: List[float] = []
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= end,
-                )
-            )
-            .all()
-        )
+        activities = self._activities_between(start, end)
         for activity in activities:
             if not is_running_activity(activity) or not activity.start_time:
                 continue
@@ -446,13 +441,67 @@ class AthleteCalibrationService:
         cv = pstdev(samples) / abs(mean_v)
         return cv <= MAX_CV_FOR_PERSONALIZE
 
-    def _day_has_hard(self, day: date) -> bool:
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+    def _prime_activity_window(self, start: date, end: date) -> None:
+        rows = (
+            activity_summary_query(self.db)
+            .filter(
+                and_(
+                    func.date(Activity.start_time) >= start,
+                    func.date(Activity.start_time) <= end,
+                )
+            )
+            .all()
+        )
+        by_day: Dict[date, List[Activity]] = {}
+        for activity in rows:
+            if activity.start_time is None:
+                continue
+            by_day.setdefault(activity.start_time.date(), []).append(activity)
+        self._window_start = start
+        self._window_end = end
+        self._window_by_day = by_day
+
+    def _activities_on(self, day: date) -> List[Activity]:
+        if (
+            self._window_by_day is not None
+            and self._window_start is not None
+            and self._window_end is not None
+            and self._window_start <= day <= self._window_end
+        ):
+            return list(self._window_by_day.get(day, []))
+        return (
+            activity_summary_query(self.db)
             .filter(func.date(Activity.start_time) == day)
             .all()
         )
+
+    def _activities_between(self, start: date, end: date) -> List[Activity]:
+        if (
+            self._window_by_day is not None
+            and self._window_start is not None
+            and self._window_end is not None
+            and self._window_start <= start
+            and end <= self._window_end
+        ):
+            rows: List[Activity] = []
+            current = start
+            while current <= end:
+                rows.extend(self._window_by_day.get(current, []))
+                current += timedelta(days=1)
+            return rows
+        return (
+            activity_summary_query(self.db)
+            .filter(
+                and_(
+                    func.date(Activity.start_time) >= start,
+                    func.date(Activity.start_time) <= end,
+                )
+            )
+            .all()
+        )
+
+    def _day_has_hard(self, day: date) -> bool:
+        activities = self._activities_on(day)
         for activity in activities:
             if not is_running_activity(activity):
                 continue
@@ -461,12 +510,7 @@ class AthleteCalibrationService:
         return False
 
     def _hard_or_any_quality(self, day: date) -> Optional[float]:
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
-            .filter(func.date(Activity.start_time) == day)
-            .all()
-        )
+        activities = self._activities_on(day)
         scores = []
         for activity in activities:
             if not is_running_activity(activity):
@@ -481,17 +525,7 @@ class AthleteCalibrationService:
 
         total = 0.0
         found = False
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= end,
-                )
-            )
-            .all()
-        )
+        activities = self._activities_between(start, end)
         for activity in activities:
             if not is_running_activity(activity) or not activity.duration:
                 continue

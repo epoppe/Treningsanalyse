@@ -29,6 +29,8 @@ import {
   formatChartTooltipDate,
   formatWithUnit,
 } from "@/lib/chartFormatters";
+import { ChartYAxisScope } from "@/components/charts/ChartYAxisControls";
+import { numericValues } from "@/lib/chartYAxis";
 import { getAnalysisMetricLabel } from "@/lib/metrics";
 
 const COLORS = [...ANALYSIS_CHART_COLORS];
@@ -164,6 +166,11 @@ export function DevelopmentTimeline({
                     Ingen målinger i {unit || "denne enheten"} for valgt periode.
                   </p>
                 ) : (
+                <ChartYAxisScope values={numericValues(groupRows, group)}>
+                  {(yAxis) => (
+                <div className="flex h-full flex-col gap-1">
+                {yAxis.controls}
+                <div className="min-h-0 flex-1">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={groupRows}
@@ -179,7 +186,12 @@ export function DevelopmentTimeline({
                       minTickGap={32}
                       tickFormatter={(v) => formatChartAxisDate(String(v), "dayMonth")}
                     />
-                    <ThemedYAxis width={44} unit={unit ? ` ${unit}` : undefined} />
+                    <ThemedYAxis
+                      width={44}
+                      domain={yAxis.domain}
+                      allowDataOverflow={yAxis.allowDataOverflow}
+                      unit={unit ? ` ${unit}` : undefined}
+                    />
                     <ThemedTooltip
                       labelFormatter={(label) => formatChartTooltipDate(String(label))}
                       formatter={(value: any, name: any) => {
@@ -245,6 +257,10 @@ export function DevelopmentTimeline({
                     ) : null}
                   </LineChart>
                 </ResponsiveContainer>
+                </div>
+                </div>
+                  )}
+                </ChartYAxisScope>
                 )}
                 </div>
               </div>

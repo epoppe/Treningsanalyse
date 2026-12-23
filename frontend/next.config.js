@@ -1,6 +1,11 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Desktop-proxyen venter ellers 30s. Første planberegning kan ta lengre tid før snapshot finnes.
+  experimental: {
+    optimizePackageImports: ['@tremor/react', 'recharts'],
+    proxyTimeout: 180000,
+  },
   output: 'standalone',
   compiler: {
     styledComponents: true,
@@ -26,9 +31,6 @@ const nextConfig = {
         destination: `${api}/health/:path*`,
       },
     ];
-  },
-  experimental: {
-    optimizePackageImports: ['@tremor/react', 'recharts'],
   },
   webpack: (config) => {
     config.resolve.fallback = {

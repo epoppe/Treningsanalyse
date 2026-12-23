@@ -21,6 +21,8 @@ import {
   LegacyChartToggle,
   LegacyInfoPanel,
 } from '@/components/charts/ChartShell';
+import { ChartYAxisScope } from '@/components/charts/ChartYAxisControls';
+import { numericValues } from '@/lib/chartYAxis';
 import { axisLabelProps, formatChartTooltipDate, formatWithUnit } from '@/lib/chartFormatters';
 import { useState } from 'react';
 import { format, parseISO } from 'date-fns';
@@ -124,22 +126,6 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
     return { ...item, rolling_avg_7d: null };
   });
 
-  // Beregn Y-akse domene basert på data
-  const yAxisDomain = () => {
-    const allValues = dataWithRollingAvg.flatMap(d => [
-      d.overall_score,
-      d.rolling_avg_7d
-    ]).filter((v): v is number => v !== null && v !== undefined && !isNaN(v as number));
-    
-    if (allValues.length === 0) return [0, 100];
-
-    const min = Math.min(...allValues);
-    const max = Math.max(...allValues);
-    const padding = (max - min) * 0.1;
-
-    return [Math.max(0, min - padding), Math.min(100, max + padding)];
-  };
-
   // Beregn statistikk
   const validScores = dataWithRollingAvg
     .map(d => d.overall_score)
@@ -153,7 +139,9 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
   const latestTrend = dataWithRollingAvg[dataWithRollingAvg.length - 1]?.rolling_avg_7d;
 
   return (
-    <LegacyChartFrame title={title} height="600px">
+    <ChartYAxisScope values={numericValues(dataWithRollingAvg, ['overall_score', 'rolling_avg_7d'])}>
+      {(yAxis) => (
+    <LegacyChartFrame title={title} height="600px" controls={yAxis.controls}>
       <LegacyInfoPanel>
         <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -185,7 +173,8 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
           />
           <ThemedYAxis
             label={axisLabelProps(sleepScoreDef.axisLabel)}
-            domain={yAxisDomain()}
+            domain={yAxis.domain}
+            allowDataOverflow={yAxis.allowDataOverflow}
             tickFormatter={(tick) => String(Math.round(tick))}
           />
           <ThemedTooltip content={<CustomTooltip />} />
@@ -218,6 +207,8 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
       </ResponsiveContainer>
       </div>
     </LegacyChartFrame>
+      )}
+    </ChartYAxisScope>
   );
 }
 
