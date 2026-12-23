@@ -47,6 +47,12 @@ class ImportRow:
 
     def fields(self, type_id: int | None) -> dict[str, Any]:
         """Én felles feltmapping for duplikater, nye og oppdaterte aktiviteter."""
+        from ..training_effect_values import (
+            extract_explicit_epoc,
+            extract_garmin_training_load,
+            parse_training_effect,
+        )
+
         raw = self.data
         pace = normalize_garmin_average_pace(raw.get("averagePace"))
         speed = raw.get("averageSpeed")
@@ -87,13 +93,13 @@ class ImportRow:
             "average_pace": pace,
             "activity_type_id": type_id,
             "average_running_cadence": raw.get("averageRunningCadenceInStepsPerMinute"),
-            "total_training_effect": first("aerobicTrainingEffect", "trainingEffect"),
-            "total_anaerobic_training_effect": raw.get("anaerobicTrainingEffect"),
+            "total_training_effect": parse_training_effect(first("aerobicTrainingEffect")),
+            "total_anaerobic_training_effect": parse_training_effect(first("anaerobicTrainingEffect")),
             "training_effect_label": raw.get("trainingEffectLabel"),
             "aerobic_training_effect_message": raw.get("aerobicTrainingEffectMessage"),
             "anaerobic_training_effect_message": raw.get("anaerobicTrainingEffectMessage"),
-            "epoc": first("epoc", "EPOC"),
-            "garmin_training_load": raw.get("activityTrainingLoad"),
+            "epoc": extract_explicit_epoc(raw),
+            "garmin_training_load": extract_garmin_training_load(raw),
             "original_tss": first("trainingStressScore", "tss"),
             "intensity_factor": raw.get("intensityFactor"),
             "lactate_threshold_heart_rate": raw.get("lactateThresholdHeartRate"),

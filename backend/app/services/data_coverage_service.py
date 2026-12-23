@@ -683,7 +683,7 @@ class DataCoverageService:
             Activity.ground_contact_time.is_(None),
         )
         missing_te = self._scalar_count(
-            (Activity.total_training_effect.is_(None)) | (Activity.total_training_effect <= 0)
+            Activity.total_training_effect.is_(None)
         )
 
         if fit.get("fit_missing_all_derived_metrics", 0) > 0:
