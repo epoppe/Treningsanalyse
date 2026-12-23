@@ -101,6 +101,8 @@ def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
     elif "steady_running_segment_state" not in tables:
         # Eldre create_all-databaser matcher forrige head, ikke de nye segmenttabellene.
         target = "c13644d93e71"
+    elif "garmin_health_timeseries" not in tables:
+        target = "a4c8e2b91f70"
     logger.info(
         "Eksisterende database uten alembic_version funnet. "
         "Stempler schema til %s før oppgradering.",

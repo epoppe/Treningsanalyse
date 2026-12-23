@@ -38,9 +38,7 @@ class Activity(Base):
         Index(
             'idx_activities_missing_training_effect',
             'start_time',
-            sqlite_where=text(
-                '(total_training_effect IS NULL OR total_training_effect <= 0)'
-            ),
+            sqlite_where=text("total_training_effect IS NULL"),
         ),
     )
 
@@ -103,8 +101,8 @@ class Activity(Base):
     tss_source_hash = Column(String(64), nullable=True)
     tss_calculated_at = Column(DateTime(timezone=True), nullable=True)
     intensity_factor = Column(Float, nullable=True)
-    total_training_effect = Column(Float, nullable=True)  # Aerobic Training Effect (1.0-5.0)
-    total_anaerobic_training_effect = Column(Float, nullable=True)  # Anaerobic Training Effect (1.0-5.0)
+    total_training_effect = Column(Float, nullable=True)  # Aerobic Training Effect (0.0-5.0)
+    total_anaerobic_training_effect = Column(Float, nullable=True)  # Anaerobic Training Effect (0.0-5.0)
     training_effect_label = Column(String(100), nullable=True)
     aerobic_training_effect_message = Column(String(255), nullable=True)
     anaerobic_training_effect_message = Column(String(255), nullable=True)
