@@ -14,6 +14,7 @@ import Vo2WorkDurationResponse from "@/components/analysis/Vo2WorkDurationRespon
 import TrainingResponseScatter from "@/components/analysis/TrainingResponseScatter";
 import TrainingResponseEvidence from "@/components/analysis/TrainingResponseEvidence";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
   useEasyVolumeSpeedResponse,
   useLoadSpeedResponse,
@@ -762,7 +763,10 @@ export default function TrainingResponseOverview() {
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="text-sm font-semibold text-slate-900">Hva henger sammen med din løpsfremgang?</h2>
+      <h2 className="text-sm font-semibold text-slate-900">
+        Hva henger sammen med din løpsfremgang?
+        <InfoTooltip metric="speed_at_standardized_hr" />
+      </h2>
       <p className="mt-1 text-xs text-slate-500">
         Se hvordan treningsmengde og forskjellige typer trening har samvariert med senere endringer i løpsfart
         ved samme puls.
@@ -875,7 +879,10 @@ export default function TrainingResponseOverview() {
         <p>Positive verdier betyr at perioder med mer av denne treningsformen oftere har vært forbundet med større fremgang i løpsfart.</p>
         <p>Negative verdier betyr at perioder med mer av denne treningsformen har vært forbundet med mindre fremgang eller større tilbakegang.</p>
         <p>Verdier nær null viser liten monoton sammenheng i det tilgjengelige datagrunnlaget.</p>
-        <p>Koeffisienten er Spearmans rangkorrelasjon. +0,60 betyr ikke 60 prosent bedre resultat.</p>
+        <p>
+          Koeffisienten er Spearmans rangkorrelasjon. +0,60 betyr ikke 60 prosent bedre resultat.
+          <InfoTooltip metric="spearman" />
+        </p>
       </div>
 
       <ul className="mt-4 space-y-3">
@@ -977,6 +984,8 @@ export default function TrainingResponseOverview() {
                     {row.possibleBlockCount != null ? ` av ${row.possibleBlockCount} mulige` : ""}
                     {" · "}
                     {stabilityLabel(row.directionStable)}
+                    <InfoTooltip metric="observations_analysis_blocks" />
+                    <InfoTooltip metric="data_basis_training_response" />
                   </p>
                   {row.confoundingWarnings.find((warning) => !warning.id.endsWith("missing")) ? (
                     <p className="mt-1 text-xs text-slate-600">
@@ -1046,6 +1055,8 @@ export default function TrainingResponseOverview() {
                       </p>
                       <p title="Vi har undersøkt om sammenhengen beholder samme retning når én analyseperiode om gangen fjernes.">
                         Stabilitet: {stabilityLabel(row.id === "vo2" && vo2WorkView ? vo2Work?.correlation.direction_stable ?? null : row.directionStable)}
+                        <InfoTooltip metric="stability" />
+                        <InfoTooltip metric="leave_one_out" />
                       </p>
                       <p className="text-slate-500">
                         Vi har undersøkt om sammenhengen beholder samme retning når én analyseperiode om gangen fjernes.

@@ -1,6 +1,7 @@
 "use client";
 
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { usePersonalBaselines } from "@/hooks/useAnalysisWorkspace";
 import type { ComparableHrAtSpeed } from "@/types/analysis";
 
@@ -37,7 +38,10 @@ function ComparableHrSection({ comparison }: { comparison: ComparableHrAtSpeed }
   const delta = comparison.median_hr_delta;
   return (
     <section className="mt-4 rounded-lg bg-slate-50 px-3 py-3">
-      <h3 className="text-sm font-semibold text-slate-900">Puls ved sammenlignbar løpsfart</h3>
+      <h3 className="text-sm font-semibold text-slate-900">
+        Puls ved sammenlignbar løpsfart
+        <InfoTooltip metric="hr_at_standardized_speed" />
+      </h3>
       {delta != null && comparison.conclude ? (
         <p className="mt-1 text-lg font-semibold text-slate-900">{formatHrDelta(delta)}</p>
       ) : (
@@ -95,13 +99,23 @@ export default function PersonalBaselines() {
       <h2 className="text-sm font-semibold text-slate-900">Personlige normalverdier</h2>
       <p className="mt-1 text-xs text-slate-500">
         Median og MAD for 28 dager, beregnet til og med {query.data?.baseline_ends}. Dagens måling inngår ikke.
+        <InfoTooltip metric="median" />
+        <InfoTooltip metric="mad" />
       </p>
       <dl className="mt-3 grid gap-2 md:grid-cols-2">
         {entries.map(([key, label]) => {
           const row = metrics[key];
           return (
             <div key={key} className="rounded-lg bg-slate-50 px-3 py-2">
-              <dt className="text-xs text-slate-500">{label}</dt>
+              <dt className="text-xs text-slate-500">
+                {label}
+                {key === "hrv_rmssd" ? <InfoTooltip metric="hrv" /> : null}
+                {key === "resting_heart_rate" ? <InfoTooltip metric="resting_heart_rate" /> : null}
+                {key === "body_battery_max" ? <InfoTooltip metric="body_battery" /> : null}
+                {key === "hr_at_standardized_speed" ? <InfoTooltip metric="hr_at_standardized_speed" /> : null}
+                {key === "running_economy" ? <InfoTooltip metric="running_economy" /> : null}
+                {key === "aerobic_decoupling" ? <InfoTooltip metric="hr_drift" /> : null}
+              </dt>
               <dd className="text-sm font-medium text-slate-900">
                 {row ? `${row.median} · MAD ${row.mad} · n=${row.n}` : "Mangler"}
               </dd>

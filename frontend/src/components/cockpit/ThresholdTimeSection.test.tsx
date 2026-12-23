@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { sessionClassificationApi } from "@/dashboard/sessionClassificationApi";
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
@@ -98,7 +99,7 @@ describe("ThresholdTimeSection", () => {
     mockPayload(payload());
     render(<ThresholdTimeSection activityId="42" />);
     expect(await screen.findByText("Historisk terskelpuls: 170 bpm")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Tid nær terskelpuls" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Tid nær terskelpuls/ })).toBeInTheDocument();
     expect(screen.getByText("Pulsområde: 157–170 bpm")).toBeInTheDocument();
     expect(screen.getByText("Registrert tid nær terskel: 24 min 18 sek")).toBeInTheDocument();
     expect(screen.getByText("Registrert tid over terskel: 3 min 12 sek")).toBeInTheDocument();
@@ -177,11 +178,12 @@ describe("ThresholdTimeSection", () => {
   it("keeps the existing session classification visible", async () => {
     classificationApi.get.mockResolvedValue(classification);
     mockPayload(payload());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <>
+      <QueryClientProvider client={client}>
         <SessionClassificationReview activityId="42" />
         <ThresholdTimeSection activityId="42" />
-      </>,
+      </QueryClientProvider>,
     );
     expect(await screen.findByText("Automatisk vurdering: Rolig løping")).toBeInTheDocument();
     expect(await screen.findByText("Registrert tid nær terskel: 24 min 18 sek")).toBeInTheDocument();
@@ -193,6 +195,6 @@ describe("ThresholdTimeSection", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     render(<ThresholdTimeSection activityId="42" />);
     expect(await screen.findByText("Pulsområde: 157–170 bpm")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Tid nær terskelpuls" }).closest("section")).toHaveClass("px-3");
+    expect(screen.getByRole("heading", { name: /Tid nær terskelpuls/ }).closest("section")).toHaveClass("px-3");
   });
 });

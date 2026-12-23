@@ -15,6 +15,7 @@ import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
 import { getMetricDefinition } from '@/lib/metrics';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
 import { analysisApi } from '../../utils/api';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
 
@@ -259,7 +260,7 @@ export default function VO2MaxPage() {
 
   return (
     <PageContainer>
-      <Title>VO₂max</Title>
+      <Title>VO₂max <InfoTooltip metric="vo2max" /></Title>
 
       <FilterContainer>
         <FilterGroup>

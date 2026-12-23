@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ClassificationBasis } from "@/analysis/analysisApi";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useQualitySessionSpacing } from "@/hooks/useAnalysisWorkspace";
 import type { QualitySessionSpacingGroup, QualitySessionSpacingPayload } from "@/types/analysis";
 
@@ -91,7 +92,10 @@ export default function QualitySessionSpacing({
 
   return (
     <section className="mt-4 rounded-lg border border-slate-200 p-3" data-testid="quality-session-spacing">
-      <h3 className="text-sm font-semibold text-slate-900">Tid mellom kvalitetsøkter</h3>
+      <h3 className="text-sm font-semibold text-slate-900">
+        Tid mellom kvalitetsøkter
+        <InfoTooltip metric="observations_session_pairs" />
+      </h3>
       <p className="mt-1 text-xs text-slate-500">
         Historisk sammenheng mellom tid siden forrige terskel- eller VO2-intervalløkt og observert løpsfart ved {targetHrBpm} slag under neste kvalitetsøkt.
       </p>

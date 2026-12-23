@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip } from "recharts";
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { ChartShell } from "@/components/charts/ChartShell";
 import { CHART_COLORS } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
@@ -323,7 +324,10 @@ export default function SegmentSpeedAtHr() {
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="text-sm font-semibold text-slate-900">Fart ved samme puls</h2>
+      <h2 className="text-sm font-semibold text-slate-900">
+        Fart ved samme puls
+        <InfoTooltip metric="speed_at_standardized_hr" />
+      </h2>
       <p className="mt-1 text-xs text-slate-500">Hvor raskt løper du ved samme puls over tid?</p>
       <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Historikklengde for fart">
         {MONTH_OPTIONS.map((option) => (

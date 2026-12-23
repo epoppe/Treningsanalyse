@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { formatDuration } from "@/components/cockpit/ThresholdTimeSection";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import type { ThreeZoneIntensityDistribution as Distribution } from "@/types/thresholdTime";
 
 function formatPct(value: number | null): string {
@@ -34,6 +35,9 @@ export function ThreeZoneIntensityDistribution({ distribution }: { distribution?
     >
       <h3 id="three-zone-heading" className="text-sm font-semibold text-slate-900 dark:text-slate-100">
         Intensitetsfordeling
+        <InfoTooltip metric="intensity_distribution" />
+        <InfoTooltip metric="lt1" />
+        <InfoTooltip metric="lt2" />
       </h3>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
         Fordeling av registrert pulstid basert på din historiske terskelpuls.

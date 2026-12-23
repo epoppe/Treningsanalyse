@@ -69,15 +69,15 @@ it('skiller mellom kalenderdager, aktivitetsdager, hvile og manglende data', asy
   ])).toMatchInlineSnapshot(`
     [
       [
-        "Langsiktig (CTL)",
+        "Langsiktig (CTL) i",
         "—",
       ],
       [
-        "Kortsiktig (ATL)",
+        "Kortsiktig (ATL) i",
         "—",
       ],
       [
-        "Balanse (CTL − ATL)",
+        "Balanse (CTL − ATL) i",
         "—",
       ],
       [
