@@ -67,6 +67,9 @@ export default function TodayCockpitPage() {
 
       <AthleteStateCard state={data.athlete_state} />
 
+      {query.isFetching && !query.isLoading ? (
+        <p className="text-xs text-slate-500" role="status">Oppdaterer dagens oversikt i bakgrunnen…</p>
+      ) : null}
       {data.data_quality_overview ? <DataQualityCard overview={data.data_quality_overview} /> : null}
 
       <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { sessionClassificationApi } from "@/dashboard/sessionClassificationApi";
 import { IntervalWorkSummary, formatClock, paceLabel, speedKmh } from "@/components/cockpit/IntervalWorkSummary";
@@ -217,7 +218,12 @@ describe("SessionClassificationReview work summary", () => {
   it("keeps older classification payloads without a work summary", async () => {
     const { interval_work_summary: _ignored, ...older } = classification;
     api.get.mockResolvedValue(older);
-    render(<SessionClassificationReview activityId="42" />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionClassificationReview activityId="42" />
+      </QueryClientProvider>,
+    );
     expect(await screen.findByText("Automatisk vurdering: VO2-intervaller")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Arbeidsdrag og intensitet" })).not.toBeInTheDocument();
   });
@@ -231,7 +237,12 @@ describe("SessionClassificationReview work summary", () => {
       effective_session_type: "threshold",
       predicted_session_type_at_review: "vo2_intervals",
     });
-    render(<SessionClassificationReview activityId="42" />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionClassificationReview activityId="42" />
+      </QueryClientProvider>,
+    );
     expect(await screen.findByText("16 min 2 sek samlet arbeidstid")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Vis arbeidsdrag" }));
     expect(api.get).toHaveBeenCalledTimes(1);

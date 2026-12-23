@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { IntervalWorkSummary } from "@/components/cockpit/IntervalWorkSummary";
 import { sessionClassificationApi } from "@/dashboard/sessionClassificationApi";
 import {
@@ -28,6 +29,7 @@ function explanation(evidence: string[] | null): string | null {
 }
 
 export function SessionClassificationReview({ activityId }: { activityId: string }) {
+  const queryClient = useQueryClient();
   const [payload, setPayload] = useState<SessionClassificationPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export function SessionClassificationReview({ activityId }: { activityId: string
       setPayload(next);
       setEditing(false);
       setNotice("Vurderingen er lagret.");
+      await queryClient.invalidateQueries({ queryKey: ["analysis"] });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Kunne ikke lagre vurderingen.");
     } finally {
@@ -88,6 +91,7 @@ export function SessionClassificationReview({ activityId }: { activityId: string
       setEditing(false);
       setChosen(next.manual_session_type || next.session_types[0] || "");
       setNotice("Vurderingen er tilbakestilt.");
+      await queryClient.invalidateQueries({ queryKey: ["analysis"] });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Kunne ikke tilbakestille vurderingen.");
     } finally {

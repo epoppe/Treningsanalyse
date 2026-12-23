@@ -77,14 +77,13 @@ function UtviklingPanel() {
   // Wide canvas for brush — keep chip period so user can select within loaded window.
   const timeseries = useTimeseries(state.period, state.metrics);
   const development = useDevelopment(panelPeriod, !brushRange, selectedRange);
-  const secondaryReady = !development.isLoading && !development.isFetching;
-  const comparison = usePeriodComparison(panelPeriod, secondaryReady, selectedRange);
-  const intensity = useIntensityDistribution(panelPeriod, secondaryReady, selectedRange);
-  const durationCurve = useDurationCurveHistory(panelPeriod, secondaryReady, selectedRange);
+  const comparison = usePeriodComparison(panelPeriod, true, selectedRange);
+  const intensity = useIntensityDistribution(panelPeriod, true, selectedRange);
+  const durationCurve = useDurationCurveHistory(panelPeriod, true, selectedRange);
   const backtrace = useBestPeriodBacktrace(
     state.period === "28d" ? "2y" : state.period,
     state.backtrace,
-    secondaryReady,
+    true,
   );
 
   const toggleMetric = (metric: string) => {
@@ -125,6 +124,9 @@ function UtviklingPanel() {
               onRetry={() => development.refetch()}
             />
           </div>
+        ) : null}
+        {development.isFetching && !development.isLoading ? (
+          <p className="mt-2 text-xs text-slate-500" role="status">Oppdaterer utviklingen i bakgrunnen…</p>
         ) : null}
         {development.data ? (
           <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4">
@@ -244,9 +246,8 @@ function SammenhengerPanel() {
     : state.period;
   const query = useRelationships(panelPeriod, selectedRange);
   const [advanced, setAdvanced] = useState(false);
-  const secondaryReady = !query.isLoading && !query.isFetching;
-  const matrix = useRelationshipMatrix(panelPeriod, advanced, secondaryReady, selectedRange);
-  const training = useTrainingResponse(panelPeriod, state.outcome, secondaryReady, selectedRange);
+  const matrix = useRelationshipMatrix(panelPeriod, advanced, true, selectedRange);
+  const training = useTrainingResponse(panelPeriod, state.outcome, true, selectedRange);
 
   const presets = catalog.data?.presets || [];
 
@@ -355,14 +356,6 @@ function HistorikkPanel() {
   const performance = useHistoryPerformanceRecovery(historyMonths);
   const annotations = useHistoryAnnotations(20);
 
-  if (query.isLoading) return <AnalysisSkeleton className="h-64" />;
-  if (query.isError) {
-    return <AnalysisError title="Kunne ikke hente historikk" onRetry={() => query.refetch()} />;
-  }
-  if (!query.data) {
-    return <AnalysisEmpty title="Ingen historikk" />;
-  }
-
   return (
     <div className="space-y-3">
       <header>
@@ -371,6 +364,13 @@ function HistorikkPanel() {
           År → måned → uke. Bruk børsten i Utvikling eller klikk en dato for ukeutforsker.
         </p>
       </header>
+      {query.isLoading ? <AnalysisSkeleton className="h-64" /> : null}
+      {query.isError ? (
+        <AnalysisError title="Kunne ikke hente historikk" onRetry={() => query.refetch()} />
+      ) : null}
+      {!query.isLoading && !query.isError && !query.data ? (
+        <AnalysisEmpty title="Ingen historikk" />
+      ) : null}
       {state.week ? (
         <WeekExplorer
           data={weekQuery.data}
@@ -391,7 +391,7 @@ function HistorikkPanel() {
       />
       <HistoryAnnotationsPanel data={annotations.data} isLoading={annotations.isLoading} />
 
-      <HistoryTimeline data={query.data} />
+      {query.data ? <HistoryTimeline data={query.data} /> : null}
       <p className="text-xs text-slate-500">
         Full råvolumgraf (legacy):{" "}
         <Link href="/statistikk" className="underline">
@@ -406,7 +406,7 @@ export default function AnalyseWorkspace() {
   const { state } = useAnalysisUrlState();
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-3 py-4 md:px-4">
+    <div className="mx-auto max-w-6xl min-w-0 space-y-4 px-3 py-4 md:px-4">
       <header className="space-y-1">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
           Analyseworkspace

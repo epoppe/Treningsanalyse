@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useParams } from "next/navigation";
 import ActivityAnalytics from "@/components/ActivityAnalytics";
 import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
@@ -37,6 +38,7 @@ const ActivityDetailPage = () => {
   const [detailsState, setDetailsState] = useState<AsyncLoadState>("loading");
   const [detailsData, setDetailsData] = useState<Record<string, unknown>[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (!id || Number.isNaN(id)) return;
@@ -81,14 +83,10 @@ const ActivityDetailPage = () => {
 
     void fetchDetails();
     return () => controller.abort();
-  }, [id]);
+  }, [id, reloadToken]);
 
   if (Number.isNaN(id)) {
     return <p className="p-4 text-sm text-slate-600">Ugyldig aktivitets-ID.</p>;
-  }
-
-  if (detailsState === "loading") {
-    return <p className="p-4 text-sm text-slate-600">Laster aktivitetsdetaljer…</p>;
   }
 
   return (
@@ -143,14 +141,29 @@ const ActivityDetailPage = () => {
         </p>
       </InterpretationBlock>
 
+      {detailsState === "loading" ? (
+        <p className="p-1 text-sm text-slate-600" role="status">Laster FIT-detaljer…</p>
+      ) : null}
+
       {detailsState === "error" ? (
-        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
-          Feil ved henting av aktivitetsdetaljer: {error}
-        </p>
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
+          <p>Kunne ikke hente aktivitetsdetaljene akkurat nå.</p>
+          {error ? <p className="mt-1 text-xs">{error}</p> : null}
+          <button
+            type="button"
+            className="mt-2 text-xs font-medium underline"
+            onClick={() => setReloadToken((value) => value + 1)}
+          >
+            Prøv igjen
+          </button>
+        </div>
       ) : null}
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-slate-900">Tekniske grafer</h2>
+        <h2 className="text-sm font-semibold text-slate-900">
+          Tekniske grafer
+          <InfoTooltip metric="fit_data" />
+        </h2>
         <ActivityDetailsCharts detailsState={detailsState} detailsData={detailsData} />
       </section>
     </main>

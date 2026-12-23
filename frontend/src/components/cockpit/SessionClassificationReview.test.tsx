@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { sessionClassificationApi } from "@/dashboard/sessionClassificationApi";
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
@@ -66,6 +68,11 @@ const base: SessionClassificationPayload = {
   ],
 };
 
+function renderReview(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 describe("SessionClassificationReview", () => {
   beforeEach(() => {
     api.get.mockReset();
@@ -78,7 +85,7 @@ describe("SessionClassificationReview", () => {
 
   it("shows the automatic classification and score", async () => {
     api.get.mockResolvedValue(base);
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     expect(await screen.findByText("Automatisk vurdering: Terskeltrening")).toBeInTheDocument();
     expect(screen.getByText(/Klassifiseringsscore: 0,84/)).toBeInTheDocument();
     expect(screen.getByText("Datakilde: Rundedata")).toBeInTheDocument();
@@ -95,7 +102,7 @@ describe("SessionClassificationReview", () => {
       predicted_session_type_at_review: "threshold",
       effective_session_type: "threshold",
     });
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     fireEvent.click(await screen.findByRole("button", { name: "Bekreft klassifisering" }));
     expect(await screen.findByText("Status: Bekreftet av deg")).toBeInTheDocument();
     expect(screen.getByText("Vurderingen er lagret.")).toBeInTheDocument();
@@ -119,7 +126,7 @@ describe("SessionClassificationReview", () => {
       predicted_session_type_at_review: "vo2_intervals",
       effective_session_type: "threshold",
     });
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     fireEvent.click(await screen.findByRole("button", { name: "Endre økttype" }));
     fireEvent.change(screen.getByLabelText("Økttype"), { target: { value: "threshold" } });
     fireEvent.click(screen.getByRole("button", { name: "Lagre økttype" }));
@@ -137,7 +144,7 @@ describe("SessionClassificationReview", () => {
       predicted_session_type_at_review: "threshold",
     });
     api.reset.mockResolvedValue(base);
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     fireEvent.click(await screen.findByRole("button", { name: "Tilbakestill" }));
     await waitFor(() => expect(screen.queryByText("Status: Korrigert manuelt")).not.toBeInTheDocument());
     expect(screen.getByText("Vurderingen er tilbakestilt.")).toBeInTheDocument();
@@ -153,7 +160,7 @@ describe("SessionClassificationReview", () => {
       historical_thresholds_available: false,
       effective_session_type: "unknown",
     });
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     expect(
       await screen.findByText(
         "Appen har ikke tilstrekkelig grunnlag til å klassifisere økten. Du kan registrere økttypen manuelt.",
@@ -171,17 +178,17 @@ describe("SessionClassificationReview", () => {
       predicted_session_type_at_review: "threshold",
       effective_session_type: "tempo",
     });
-    const view = render(<SessionClassificationReview activityId="42" />);
+    const view = renderReview(<SessionClassificationReview activityId="42" />);
     expect(await screen.findByText("Din vurdering: Tempoløping")).toBeInTheDocument();
     view.unmount();
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     expect(await screen.findByText("Status: Korrigert manuelt")).toBeInTheDocument();
   });
 
   it("shows a save error", async () => {
     api.get.mockResolvedValue(base);
     api.save.mockRejectedValue(new Error("Kunne ikke lagre vurderingen (500)."));
-    render(<SessionClassificationReview activityId="42" />);
+    renderReview(<SessionClassificationReview activityId="42" />);
     fireEvent.click(await screen.findByRole("button", { name: "Bekreft klassifisering" }));
     expect(await screen.findByText("Kunne ikke lagre vurderingen (500).")).toBeInTheDocument();
   });
@@ -211,7 +218,7 @@ describe("SessionClassificationReview", () => {
       reasons: [],
       activity_id: "42",
     });
-    render(
+    renderReview(
       <>
         <SessionClassificationReview activityId="42" />
         <SessionFeelFeedback activityId="42" />

@@ -1,13 +1,22 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { analysisApi, recoveryCoverageQueryKey, speedResponseQueryKey, type AnalysisRangeOpts, type ClassificationBasis } from "@/analysis/analysisApi";
+
+const ANALYSIS_STALE_MS = 15 * 60 * 1000;
+const ANALYSIS_QUERY_DEFAULTS = {
+  staleTime: ANALYSIS_STALE_MS,
+  placeholderData: keepPreviousData,
+  refetchOnWindowFocus: false,
+  retry: 1,
+} as const;
 
 export function useAnalysisCatalog() {
   return useQuery({
     queryKey: ["analysis", "catalog"],
     queryFn: () => analysisApi.catalog(),
     staleTime: 300_000,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 }
@@ -20,8 +29,7 @@ export function useDevelopment(
   return useQuery({
     queryKey: ["analysis", "development", period, multiHorizon, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.development(period, multiHorizon, range),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -30,8 +38,7 @@ export function useTimeseries(period: string, metrics: string[], range?: Analysi
     queryKey: ["analysis", "timeseries", period, metrics.join(","), range?.startDate, range?.endDate],
     queryFn: () => analysisApi.timeseries(period, metrics, range),
     enabled: metrics.length > 0,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -39,8 +46,7 @@ export function useRelationships(period: string, range?: AnalysisRangeOpts) {
   return useQuery({
     queryKey: ["analysis", "relationships", period, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.relationships(period, range),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -54,8 +60,7 @@ export function useRelationshipMatrix(
     queryKey: ["analysis", "relationship-matrix", period, advanced, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.relationshipMatrix(period, advanced, range),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -69,8 +74,7 @@ export function useTrainingResponse(
     queryKey: ["analysis", "training-response", period, outcome, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.trainingResponse(period, outcome, range),
     enabled: enabled && Boolean(outcome),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -79,8 +83,7 @@ export function useIntensityDistribution(period: string, enabled = true, range?:
     queryKey: ["analysis", "intensity-distribution", period, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.intensityDistribution(period, range),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -89,8 +92,7 @@ export function useDurationCurveHistory(period: string, enabled = true, range?: 
     queryKey: ["analysis", "duration-curve", period, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.durationCurveHistory(period, range),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -104,8 +106,7 @@ export function useBestPeriodBacktrace(
     queryKey: ["analysis", "best-period", period, metric, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.bestPeriodBacktrace(period, metric, range),
     enabled: enabled && Boolean(metric),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -113,8 +114,7 @@ export function useHistory(period: string) {
   return useQuery({
     queryKey: ["analysis", "history", period],
     queryFn: () => analysisApi.history(period),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -123,8 +123,7 @@ export function usePeriodComparison(period: string, enabled = true, range?: Anal
     queryKey: ["analysis", "period-comparison", period, range?.startDate, range?.endDate],
     queryFn: () => analysisApi.periodComparison(period, range),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -133,8 +132,7 @@ export function useWeekExplorer(weekDate?: string) {
     queryKey: ["analysis", "week", weekDate],
     queryFn: () => analysisApi.week(weekDate!),
     enabled: Boolean(weekDate),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -142,8 +140,7 @@ export function useHighlights(period = "1y") {
   return useQuery({
     queryKey: ["analysis", "highlights", period],
     queryFn: () => analysisApi.highlights(period),
-    staleTime: 120_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -157,8 +154,7 @@ export function useRelationshipLag(
     queryKey: ["analysis", "relationship-lag", stimulus, outcome, period],
     queryFn: () => analysisApi.relationshipLag(stimulus!, outcome!, period),
     enabled: enabled && Boolean(stimulus && outcome),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -167,8 +163,7 @@ export function useHistoryYoy(months = 12, enabled = true) {
     queryKey: ["analysis", "history-yoy", months],
     queryFn: () => analysisApi.historyYoy(months),
     enabled,
-    staleTime: 120_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -177,8 +172,7 @@ export function useHistoryPerformanceRecovery(months = 12, enabled = true) {
     queryKey: ["analysis", "history-performance", months],
     queryFn: () => analysisApi.historyPerformanceRecovery(months),
     enabled,
-    staleTime: 120_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -186,8 +180,7 @@ export function usePersonalBaselines() {
   return useQuery({
     queryKey: ["analysis", "personal-baselines"],
     queryFn: () => analysisApi.personalBaselines(),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -195,8 +188,7 @@ export function useSegmentHrTrend(windowDays: number) {
   return useQuery({
     queryKey: ["analysis", "segment-hr-trend", windowDays],
     queryFn: () => analysisApi.segmentHrTrend(windowDays),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -208,8 +200,7 @@ export function useSegmentSpeedAtHr(
   return useQuery({
     queryKey: ["analysis", "segment-speed-at-hr", months, adjustmentMode, day ?? null],
     queryFn: () => analysisApi.segmentSpeedAtHr(months, day, adjustmentMode),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -221,8 +212,7 @@ export function useSegmentHrHistory(
   return useQuery({
     queryKey: ["analysis", "segment-hr-history", months, adjustmentMode, day ?? null],
     queryFn: () => analysisApi.segmentHrHistory(months, day, adjustmentMode),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -231,8 +221,7 @@ export function useLoadSpeedResponse(targetHrBpm: number, months: number, day?: 
     queryKey: ["analysis", "load-speed-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.loadSpeedResponse(targetHrBpm, months, day),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -247,8 +236,7 @@ export function useThresholdSpeedResponse(
     queryKey: speedResponseQueryKey("threshold-speed-response", targetHrBpm, months, day, basis),
     queryFn: () => analysisApi.thresholdSpeedResponse(targetHrBpm, months, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -263,8 +251,7 @@ export function useVo2SpeedResponse(
     queryKey: speedResponseQueryKey("vo2-speed-response", targetHrBpm, months, day, basis),
     queryFn: () => analysisApi.vo2SpeedResponse(targetHrBpm, months, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -279,8 +266,7 @@ export function useTrainingResponseEvidence(
     queryKey: speedResponseQueryKey("training-response-evidence", targetHrBpm, months, day, basis),
     queryFn: () => analysisApi.trainingResponseEvidence(targetHrBpm, months, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -294,8 +280,7 @@ export function useThresholdTimeResponse(
     queryKey: ["analysis", "threshold-time-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.thresholdTimeResponse(targetHrBpm, months, day),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -309,8 +294,7 @@ export function useHrvSpeedResponse(
     queryKey: ["analysis", "hrv-speed-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.hrvSpeedResponse(targetHrBpm, months, day),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -325,8 +309,7 @@ export function useQualitySessionSpacing(
     queryKey: speedResponseQueryKey("quality-session-spacing", targetHrBpm, months, day, basis),
     queryFn: () => analysisApi.qualitySessionSpacing(targetHrBpm, months, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -340,8 +323,7 @@ export function useRestingHrSpeedResponse(
     queryKey: ["analysis", "resting-hr-speed-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.restingHrSpeedResponse(targetHrBpm, months, day),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -355,8 +337,7 @@ export function useRecoveryAnalysisCoverage(
     queryKey: recoveryCoverageQueryKey(targetHrBpm, day, basis),
     queryFn: () => analysisApi.recoveryAnalysisCoverage(targetHrBpm, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -370,8 +351,7 @@ export function useSleepSpeedResponse(
     queryKey: ["analysis", "sleep-speed-response", targetHrBpm, months, day ?? null],
     queryFn: () => analysisApi.sleepSpeedResponse(targetHrBpm, months, day),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -386,8 +366,7 @@ export function useEasyVolumeSpeedResponse(
     queryKey: speedResponseQueryKey("easy-volume-speed-response", targetHrBpm, months, day, basis),
     queryFn: () => analysisApi.easyVolumeSpeedResponse(targetHrBpm, months, day, basis),
     enabled,
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -395,8 +374,8 @@ export function useSessionClassificationQuality(months: number, day?: string) {
   return useQuery({
     queryKey: ["analysis", "session-classification-quality", months, day ?? null],
     queryFn: () => analysisApi.sessionClassificationQuality(months, day),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 }
@@ -405,8 +384,7 @@ export function usePersonalGoals() {
   return useQuery({
     queryKey: ["analysis", "personal-goals"],
     queryFn: () => analysisApi.personalGoals(),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -414,8 +392,7 @@ export function usePersonalAdvice() {
   return useQuery({
     queryKey: ["analysis", "personal-advice"],
     queryFn: () => analysisApi.personalAdvice(),
-    staleTime: 60_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
 
@@ -424,7 +401,6 @@ export function useHistoryAnnotations(limit = 24, enabled = true) {
     queryKey: ["analysis", "history-annotations", limit],
     queryFn: () => analysisApi.historyAnnotations(limit),
     enabled,
-    staleTime: 120_000,
-    retry: 1,
+    ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
