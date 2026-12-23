@@ -3,6 +3,7 @@ import logging
 import random
 import traceback
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta, date, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -29,6 +30,14 @@ from app.services.garmin_auth import (
     is_not_found_error,
 )
 from app.services.telegram_notifier import build_notifier_from_settings
+from app.services.stress_detail_series import build_detailed_stress_payload
+from app.services.training_effect_values import (
+    extract_aerobic_training_effect,
+    extract_anaerobic_training_effect,
+    extract_explicit_epoc,
+    extract_garmin_training_load,
+    parse_training_effect,
+)
 from app.utils.body_battery_timeseries import enrich_body_battery_day_data
 
 # Sett opp logging tidlig så den er tilgjengelig
@@ -364,6 +373,8 @@ class GarminClient:
         self.token_dir = Path(token_dir)
         self.client_id = str(uuid.uuid4())
         self._initialized = False
+        self._response_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        self._response_cache_limit = 48
         self.notifier = build_notifier_from_settings(settings)
         self.auth = GarminAuthManager(
             email=email,
@@ -425,11 +436,36 @@ class GarminClient:
     #  Transport-hjelpere (auto-refresh + typede unntak)                 #
     # ------------------------------------------------------------------ #
 
-    async def _connect_api(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    def _cache_key(self, path: str, params: Optional[Dict[str, Any]] = None) -> tuple[Any, ...]:
+        frozen_params = tuple(sorted((params or {}).items()))
+        return (path, frozen_params)
+
+    def _remember_response(self, key: tuple[Any, ...], value: Any) -> Any:
+        self._response_cache[key] = value
+        self._response_cache.move_to_end(key)
+        while len(self._response_cache) > self._response_cache_limit:
+            self._response_cache.popitem(last=False)
+        return value
+
+    async def _connect_api(
+        self,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        cache: bool = False,
+    ) -> Any:
         """GET mot Garmin connectapi. Fornyer token før kall ved behov."""
+        key = self._cache_key(path, params)
+        if cache and key in self._response_cache:
+            self._response_cache.move_to_end(key)
+            return self._response_cache[key]
         if params is not None:
-            return await asyncio.to_thread(self.auth.connectapi, path, params=params)
-        return await asyncio.to_thread(self.auth.connectapi, path)
+            data = await asyncio.to_thread(self.auth.connectapi, path, params=params)
+        else:
+            data = await asyncio.to_thread(self.auth.connectapi, path)
+        if cache:
+            self._remember_response(key, data)
+        return data
 
     async def _download(self, path: str) -> bytes:
         """Nedlasting (FIT-fil) via garminconnect med auto-refresh."""
@@ -569,7 +605,7 @@ class GarminClient:
         logger.debug(f"Henter live HRV-data for {date_str}")
 
         try:
-            raw_hrv = await self._connect_api(f"/hrv-service/hrv/{date_str}")
+            raw_hrv = await self._connect_api(f"/hrv-service/hrv/{date_str}", cache=True)
         except GarminReauthRequiredError:
             raise
         except GarminNotFoundError:
@@ -614,6 +650,17 @@ class GarminClient:
             message=f"Garmin returnerte HRV uten brukbar last_night_avg for {date_str}.",
         )
 
+    async def get_hrv_raw(self, date: datetime) -> Optional[Dict[str, Any]]:
+        """Returner hele HRV-responsen, inkludert hrvReadings."""
+        if not self.is_authenticated():
+            return None
+        date_str = date.strftime("%Y-%m-%d")
+        try:
+            raw_hrv = await self._connect_api(f"/hrv-service/hrv/{date_str}", cache=True)
+        except GarminNotFoundError:
+            return None
+        return raw_hrv if isinstance(raw_hrv, dict) else None
+
     async def get_hrv_data(self, date: datetime) -> Optional[Dict[str, Any]]:
         """Henter HRV-data for en spesifikk dato."""
         live_result = await self.fetch_hrv_live(date)
@@ -636,10 +683,7 @@ class GarminClient:
 
         try:
             logger.info(f"Henter hvilepuls for {date_str}")
-            data = await self._connect_api(
-                f"/wellness-service/wellness/dailyHeartRate/{self._username()}",
-                params={"date": date_str},
-            )
+            data = await self.get_daily_heart_rate_raw(date_str)
             if not isinstance(data, dict):
                 logger.info(f"Uventet hvilepuls-respons for {date_str}: {type(data).__name__}")
                 return None
@@ -670,6 +714,93 @@ class GarminClient:
             logger.error(traceback.format_exc())
             return None
 
+    async def get_daily_heart_rate_raw(self, target_date: date | datetime | str) -> Optional[Dict[str, Any]]:
+        """Returner dailyHeartRate-responsen uten å forkaste heartRateValues."""
+        if not self.is_authenticated():
+            return None
+        if isinstance(target_date, datetime):
+            date_str = target_date.strftime("%Y-%m-%d")
+        elif isinstance(target_date, date):
+            date_str = target_date.strftime("%Y-%m-%d")
+        else:
+            date_str = str(target_date)
+        try:
+            data = await self._connect_api(
+                f"/wellness-service/wellness/dailyHeartRate/{self._username()}",
+                params={"date": date_str},
+                cache=True,
+            )
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
+    async def get_sleep_data_raw(self, date: datetime) -> Optional[Dict[str, Any]]:
+        """Returner detaljert dailySleepData uten tidlig aggregat-retur."""
+        if not self.is_authenticated():
+            return None
+        date_str = date.strftime("%Y-%m-%d")
+        username = self._username()
+        try:
+            data = await self._connect_api(
+                f"/wellness-service/wellness/dailySleepData/{username}",
+                params={"date": date_str, "nonSleepBufferMinutes": 60},
+                cache=True,
+            )
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
+    async def get_user_summary_raw(self, date_str: str) -> Optional[Dict[str, Any]]:
+        if not self.is_authenticated():
+            return None
+        try:
+            data = await self._connect_api(
+                f"/usersummary-service/usersummary/daily/{self._username()}",
+                params={"calendarDate": date_str},
+                cache=True,
+            )
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
+    async def get_steps_chart_raw(self, date_str: str) -> Any:
+        if not self.is_authenticated():
+            return None
+        try:
+            return await self._connect_api(
+                f"/wellness-service/wellness/dailySummaryChart/{self._username()}",
+                params={"date": date_str},
+            )
+        except GarminNotFoundError:
+            return None
+
+    async def get_intensity_minutes_raw(self, date_str: str) -> Optional[Dict[str, Any]]:
+        if not self.is_authenticated():
+            return None
+        try:
+            data = await self._connect_api(f"/wellness-service/wellness/daily/im/{date_str}")
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
+    async def get_respiration_raw(self, date_str: str) -> Optional[Dict[str, Any]]:
+        if not self.is_authenticated():
+            return None
+        try:
+            data = await self._connect_api(f"/wellness-service/wellness/daily/respiration/{date_str}")
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
+    async def get_spo2_raw(self, date_str: str) -> Optional[Dict[str, Any]]:
+        if not self.is_authenticated():
+            return None
+        try:
+            data = await self._connect_api(f"/wellness-service/wellness/daily/spo2/{date_str}")
+            return data if isinstance(data, dict) else None
+        except GarminNotFoundError:
+            return None
+
     async def get_activity_epoc_data(self, activity_id: str) -> Optional[Dict[str, Any]]:
         """Henter EPOC (Exercise Post Oxygen Consumption) data for en aktivitet."""
         if not self.is_authenticated():
@@ -687,11 +818,13 @@ class GarminClient:
                 summary = activity_data['summaryDTO']
 
                 epoc_data = {
-                    "activity_training_load": summary.get("activityTrainingLoad"),
-                    "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
+                    "activity_training_load": extract_garmin_training_load(summary),
+                    "epoc": extract_explicit_epoc(summary),
                     "training_effect": summary.get('trainingEffect'),
-                    "aerobic_training_effect": summary.get('aerobicTrainingEffect'),
-                    "anaerobic_training_effect": summary.get('anaerobicTrainingEffect'),
+                    "aerobic_training_effect": extract_aerobic_training_effect(
+                        summary, allow_summary_training_effect=True
+                    ),
+                    "anaerobic_training_effect": extract_anaerobic_training_effect(summary),
                     "training_effect_label": summary.get('trainingEffectLabel'),
                     "aerobic_te_message": summary.get('aerobicTrainingEffectMessage'),
                     "anaerobic_te_message": summary.get('anaerobicTrainingEffectMessage'),
@@ -738,19 +871,24 @@ class GarminClient:
                 summary = activity_data['summaryDTO']
 
                 training_effect_data = {
-                    # Garmin: 'aerobicTrainingEffect' er aerob TE; 'trainingEffect' er total/combined
-                    "aerobic_training_effect": summary.get('aerobicTrainingEffect') or summary.get('trainingEffect'),
-                    "anaerobic_training_effect": summary.get('anaerobicTrainingEffect'),
+                    # Garmin: 'aerobicTrainingEffect' er aerob TE. Generisk trainingEffect brukes ikke.
+                    "aerobic_training_effect": extract_aerobic_training_effect(
+                        summary, allow_summary_training_effect=True
+                    ),
+                    "anaerobic_training_effect": extract_anaerobic_training_effect(summary),
                     "aerobic_te_message": summary.get('aerobicTrainingEffectMessage'),
                     "anaerobic_te_message": summary.get('anaerobicTrainingEffectMessage'),
                     "training_effect_label": summary.get('trainingEffectLabel'),
-                    "training_load": summary.get("activityTrainingLoad"),
-                    "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
+                    "training_load": extract_garmin_training_load(summary),
+                    "epoc": extract_explicit_epoc(summary),
                 }
 
-                logger.info(f"Hentet Training Effect for aktivitet {activity_id}: "
-                           f"Aerobic={training_effect_data['aerobic_training_effect']}, "
-                           f"Anaerobic={training_effect_data['anaerobic_training_effect']}")
+                logger.info(
+                    "Hentet Training Effect for aktivitet %s: aerob_present=%s anaerobic_present=%s",
+                    activity_id,
+                    training_effect_data["aerobic_training_effect"] is not None,
+                    training_effect_data["anaerobic_training_effect"] is not None,
+                )
 
                 return training_effect_data
             else:
@@ -851,10 +989,13 @@ class GarminClient:
             "min_available_stamina": summary.get("minAvailableStamina"),
             "recovery_time": self._extract_activity_recovery_time_minutes(activity_data, summary),
             "activity_body_battery_delta": summary.get("differenceBodyBattery"),
-            "training_load": summary.get("activityTrainingLoad"),
-            "epoc": _garmin_first_float(summary, ["epoc", "EPOC"]),
-            "aerobic_training_effect": summary.get("aerobicTrainingEffect") or summary.get("trainingEffect"),
-            "anaerobic_training_effect": summary.get("anaerobicTrainingEffect"),
+            "training_load": extract_garmin_training_load(summary),
+            "epoc": extract_explicit_epoc(summary),
+            "aerobic_training_effect": extract_aerobic_training_effect(
+                summary, allow_summary_training_effect=True
+            ),
+            "anaerobic_training_effect": extract_anaerobic_training_effect(summary),
+            "generic_training_effect": parse_training_effect(summary.get("trainingEffect")),
             "training_effect_label": summary.get("trainingEffectLabel"),
             "aerobic_training_effect_message": summary.get("aerobicTrainingEffectMessage"),
             "anaerobic_training_effect_message": summary.get("anaerobicTrainingEffectMessage"),
@@ -1183,10 +1324,7 @@ class GarminClient:
 
             # 1) Prøv usersummary allMetrics
             try:
-                sleep_data = await self._connect_api(
-                    f"/usersummary-service/usersummary/daily/{username}",
-                    params={"calendarDate": date_str},
-                )
+                sleep_data = await self.get_user_summary_raw(date_str)
                 if isinstance(sleep_data, dict) and 'allMetrics' in sleep_data:
                     metrics = sleep_data.get('allMetrics', {}).get('metricsMap', {})
                     sleep_time = metrics.get('SLEEP_TIME', {}).get('value')
@@ -1358,12 +1496,23 @@ class GarminClient:
             "total_time": rest_min + stress_min,
         }
 
-    async def get_stress_data(self, date_input) -> Optional[Dict[str, Any]]:
-        """Henter stressdata for en spesifikk dato via dailyStress-endepunktet."""
+    async def get_stress_data(
+        self,
+        date_input,
+        *,
+        include_details: bool = False,
+        raise_on_api_error: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Henter stressdata for en spesifikk dato via dailyStress-endepunktet.
+
+        Aggregatene beregnes som før. Når ``include_details`` er satt, legges den
+        kompakte tidsserien ved fra samme Garmin-respons uten ekstra API-kall.
+        """
         if not self.is_authenticated():
             logger.error("Ikke autentisert. Kan ikke hente stressdata.")
             return None
 
+        date_str = ""
         try:
             if isinstance(date_input, datetime):
                 date_obj = date_input.date()
@@ -1381,19 +1530,29 @@ class GarminClient:
                 f"/wellness-service/wellness/dailyStress/{date_str}"
             )
 
+            details = None
+            if include_details and isinstance(stress_data, dict):
+                details = build_detailed_stress_payload(date_str, stress_data.get("stressValuesArray"))
+
             if isinstance(stress_data, dict) and stress_data.get("stressValuesArray"):
                 result = self._compute_stress_buckets(date_str, stress_data)
                 if result and (result.get("stress_time") or result.get("rest_time")):
                     logger.info(
-                        f"Hentet stressdata for {date_str}: nivå={result.get('stress_level')}, "
-                        f"stress={result.get('stress_time')}min, hvile={result.get('rest_time')}min"
+                        f"Hentet stressaggregater for {date_str}"
                     )
+                    if details:
+                        result = {**result, "detailed_stress_data": details}
                     return result
+                if details:
+                    logger.info(f"Lagret bare detaljserie for {date_str}; aggregater mangler")
+                    return {"date": date_str, "detailed_stress_data": details}
                 logger.info(f"Ingen målbar stressdata for {date_str}")
                 return None
-            else:
-                logger.info(f"Ingen stressdata funnet for {date_str}")
-                return None
+
+            if details:
+                return {"date": date_str, "detailed_stress_data": details}
+            logger.info(f"Ingen stressdata funnet for {date_str}")
+            return None
 
         except GarminReauthRequiredError:
             raise
@@ -1402,9 +1561,13 @@ class GarminClient:
             return None
         except (GarminRateLimitError, GarminApiError) as e:
             logger.error(f"API-feil ved henting av stressdata for {date_str}: {e}")
+            if raise_on_api_error:
+                raise
             return None
         except Exception as e:
             logger.error(f"Feil ved henting av stressdata for {date_str}: {e}")
+            if raise_on_api_error:
+                raise
             return None
 
     async def get_stress_range(self, start_date, end_date) -> List[Dict[str, Any]]:

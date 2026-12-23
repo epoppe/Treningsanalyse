@@ -648,6 +648,34 @@ export const syncApi = {
     return apiCall('post', url, { timeout: SYNC_TRIGGER_TIMEOUT_MS });
   },
   
+  getStressDetailCoverage: () =>
+    apiCall('get', '/sync/stress-details/coverage'),
+
+  getGarminCoverage: () =>
+    apiCall('get', '/sync/garmin-coverage', { timeout: 60000 }),
+
+  estimateGarminHistoryBackfill: (payload: Record<string, unknown>) =>
+    apiCall('post', '/sync/garmin-coverage/estimate', { body: payload, timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  recoverGarminLocalSources: () =>
+    apiCall('post', '/sync/garmin-coverage/local-recover', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  startGarminHistoryBackfill: (payload: Record<string, unknown>) =>
+    apiCall('post', '/sync/garmin-coverage/backfill', { body: payload, timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  stopGarminHistoryBackfill: () =>
+    apiCall('post', '/sync/garmin-coverage/backfill/stop', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  backfillStressDetails: (startDate?: string, endDate?: string, batchSize?: number) => {
+    const params = new URLSearchParams();
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
+    if (batchSize) params.append('batch_size', String(batchSize));
+    const queryString = params.toString();
+    const url = `/sync/stress-details/backfill${queryString ? `?${queryString}` : ''}`;
+    return apiCall('post', url, { timeout: SYNC_TRIGGER_TIMEOUT_MS });
+  },
+
   // --- Jobb-status ---
   retryPendingMetrics: () =>
     apiCall('post', '/sync/metrics/retry', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),

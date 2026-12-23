@@ -22,6 +22,7 @@ from ..body_battery_service import BodyBatteryService
 from ...utils.activity_filters import is_running_activity
 from ..activity_time import activity_local_date
 from ..training_stress_service import activity_date_bounds
+from ..training_effect_values import parse_training_effect
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,14 @@ class PerformanceSyncService:
                 value = normalize_stride_length_meters(value)
             elif attr == "ground_contact_time":
                 value = normalize_ground_contact_time_ms(value)
+            elif attr in {"total_training_effect", "total_anaerobic_training_effect"}:
+                value = parse_training_effect(value)
+                existing_te = parse_training_effect(getattr(activity, attr, None))
+                if existing_te is not None:
+                    continue
             if value is not None and getattr(activity, attr, None) != value:
+                if attr == "epoc" and getattr(activity, "epoc", None) is not None:
+                    continue
                 setattr(activity, attr, value)
                 changed = True
         repair = validate_and_repair_activity(activity, storage=self.storage)
@@ -324,14 +332,8 @@ class PerformanceSyncService:
                 is_recent = activity_start_time >= recent_cutoff
                 # Ikke hopp over hvis dette er aller siste aktivitet (skal alltid oppdateres)
                 is_latest = (latest_activity_id is not None and activity_id == latest_activity_id)
-                # Behandle 0 som manglende – gyldig TE er 1.0–5.0
-                has_valid_aerobic_te = (
-                    activity.total_training_effect is not None and activity.total_training_effect > 0
-                )
-                has_valid_anaerobic_te = (
-                    activity.total_anaerobic_training_effect is not None
-                    and activity.total_anaerobic_training_effect > 0
-                )
+                has_valid_aerobic_te = parse_training_effect(activity.total_training_effect) is not None
+                has_valid_anaerobic_te = parse_training_effect(activity.total_anaerobic_training_effect) is not None
                 missing_activity_body_battery = (
                     activity.activity_body_battery_delta is None
                     or activity.body_battery_start is None
@@ -377,8 +379,17 @@ class PerformanceSyncService:
                     summary_metrics = await self.garmin_client.get_activity_summary_metrics(activity_id)
                     if not summary_metrics:
                         failed_count += 1
+                    before_te = (
+                        activity.total_training_effect,
+                        activity.total_anaerobic_training_effect,
+                    )
                     changed = bool(summary_metrics and self._apply_activity_summary_metrics(activity, summary_metrics))
-                    if await bb_service.enrich_activity_body_battery_from_wellness(activity) or changed:
+                    te_changed = before_te != (
+                        activity.total_training_effect,
+                        activity.total_anaerobic_training_effect,
+                    )
+                    bb_changed = await bb_service.enrich_activity_body_battery_from_wellness(activity)
+                    if te_changed or bb_changed or changed:
                         updated_count += 1
                     elif summary_metrics:
                         skipped_count += 1
@@ -424,8 +435,8 @@ class PerformanceSyncService:
 
     async def sync_training_effect_for_missing(self, force: bool = False) -> dict:
         """
-        Henter Training Effect fra Garmin for aktiviteter som mangler eller har 0.
-        Gyldig TE er 1.0–5.0. Brukes for å fikse aktiviteter som viser 0 i frontend.
+        Henter Training Effect fra Garmin for aktiviteter som mangler aerob eller anaerob verdi.
+        Gyldig TE er 0.0–5.0. Eksplisitt 0 telles som tilstede.
         """
         from sqlalchemy import or_, desc
         try:
@@ -436,28 +447,58 @@ class PerformanceSyncService:
             else:
                 activities = self.db.query(Activity).filter(
                     or_(
-                        or_(
-                            Activity.total_training_effect.is_(None),
-                            Activity.total_training_effect <= 0,
-                        ),
-                        or_(
-                            Activity.total_anaerobic_training_effect.is_(None),
-                            Activity.total_anaerobic_training_effect <= 0,
-                        ),
+                        Activity.total_training_effect.is_(None),
+                        Activity.total_anaerobic_training_effect.is_(None),
+                        Activity.total_training_effect < 0,
+                        Activity.total_training_effect > 5,
+                        Activity.total_anaerobic_training_effect < 0,
+                        Activity.total_anaerobic_training_effect > 5,
                     )
                 ).order_by(desc(Activity.start_time)).all()
-            updated = 0
+            activities_examined = 0
+            activities_changed = 0
+            aerobic_te_updated = 0
+            anaerobic_te_updated = 0
+            epoc_updated = 0
+            garmin_training_load_updated = 0
+            body_battery_updated = 0
+            unchanged = 0
+            unavailable_at_source = 0
             failed = 0
             bb_service = BodyBatteryService(self.garmin_client)
             for i, act in enumerate(activities, 1):
+                activities_examined += 1
                 try:
+                    before = (
+                        act.total_training_effect,
+                        act.total_anaerobic_training_effect,
+                        act.epoc,
+                        act.garmin_training_load,
+                    )
                     summary_metrics = await self.garmin_client.get_activity_summary_metrics(str(act.activity_id))
                     if summary_metrics:
                         self._apply_activity_summary_metrics(act, summary_metrics)
-                    if await bb_service.enrich_activity_body_battery_from_wellness(act):
-                        updated += 1
-                    elif summary_metrics:
-                        updated += 1
+                    bb_changed = await bb_service.enrich_activity_body_battery_from_wellness(act)
+                    if bb_changed:
+                        body_battery_updated += 1
+                    te_aerobic_changed = before[0] != act.total_training_effect and parse_training_effect(act.total_training_effect) is not None
+                    te_anaerobic_changed = before[1] != act.total_anaerobic_training_effect and parse_training_effect(act.total_anaerobic_training_effect) is not None
+                    epoc_changed = before[2] != act.epoc and act.epoc is not None
+                    load_changed = before[3] != act.garmin_training_load and act.garmin_training_load is not None
+                    if te_aerobic_changed:
+                        aerobic_te_updated += 1
+                    if te_anaerobic_changed:
+                        anaerobic_te_updated += 1
+                    if epoc_changed:
+                        epoc_updated += 1
+                    if load_changed:
+                        garmin_training_load_updated += 1
+                    if te_aerobic_changed or te_anaerobic_changed:
+                        activities_changed += 1
+                    elif not summary_metrics:
+                        unavailable_at_source += 1
+                    else:
+                        unchanged += 1
                     await asyncio.sleep(0.5)
                 except Exception as e:
                     logger.warning(f"TE feil for {act.activity_id}: {e}")
@@ -465,8 +506,17 @@ class PerformanceSyncService:
             self.db.commit()
             return {
                 "status": "Fullført",
-                "message": f"{updated} oppdatert, {failed} feilet",
-                "updated_count": updated,
+                "message": f"{activities_changed} Training Effect-oppdateringer, {failed} feilet",
+                "updated_count": activities_changed,
+                "activities_examined": activities_examined,
+                "activities_changed": activities_changed,
+                "aerobic_te_updated": aerobic_te_updated,
+                "anaerobic_te_updated": anaerobic_te_updated,
+                "epoc_updated": epoc_updated,
+                "garmin_training_load_updated": garmin_training_load_updated,
+                "body_battery_updated": body_battery_updated,
+                "unchanged": unchanged,
+                "unavailable_at_source": unavailable_at_source,
                 "failed_count": failed,
                 "total_processed": len(activities),
             }

@@ -22,6 +22,7 @@ from .training_load import ActivityLoadEstimate, DailyTrainingLoad
 from .steady_running_segment import SteadyRunningSegmentRecord, SteadyRunningSegmentState
 from .lactate_threshold_history import LactateThresholdHistory
 from .session_type_review import SessionTypeReview
+from .garmin_health import GarminDailyWellness, GarminHealthTimeseries, GarminHistoryCheckpoint
 from .coaching_v5 import (
     RecommendationRecord,
     TrainingPlan,
@@ -69,6 +70,9 @@ __all__ = [
     'SteadyRunningSegmentRecord',
     'LactateThresholdHistory',
     'SessionTypeReview',
+    'GarminHealthTimeseries',
+    'GarminDailyWellness',
+    'GarminHistoryCheckpoint',
     'RecommendationRecord',
     'TrainingPlan',
     'TrainingPlanVersion',

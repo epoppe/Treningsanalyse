@@ -11,6 +11,8 @@ export const JOB_TYPE_LABELS: Record<string, string> = {
   training_effect_sync: 'Training Effect',
   hrv_sync: 'HRV til database',
   body_battery_sync: 'Body Battery',
+  stress_detail_backfill: 'Detaljerte stressdata',
+  garmin_history_backfill: 'Garmin-data og historisk dekning',
   calculations: 'Beregninger / cache',
 };
 

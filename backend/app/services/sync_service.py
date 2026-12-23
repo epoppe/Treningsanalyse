@@ -45,6 +45,8 @@ class SyncService:
         self.rhr_sync = RestingHeartRateSyncService(self)
         self.sleep_sync = SleepSyncService(self)
         self.stress_sync = StressSyncService(self)
+        from .garmin_health_sync import GarminHealthSyncService
+        self.garmin_health_sync = GarminHealthSyncService(self)
         self.weather_sync = WeatherSyncService(self)
         self.activity_sync = ActivitySyncService(self)
         self.performance_sync = PerformanceSyncService(self)
@@ -160,20 +162,24 @@ class SyncService:
 
     async def sync_health_data(self, start_date: datetime, end_date: datetime, force_refresh_recent: bool = False):
         """Synkroniserer helsedata (HRV, Body Battery) for en gitt periode, inkrementelt."""
-        # HRV-data er kun tilgjengelig fra 2023 og fremover
+        # HRV-aggregater er begrenset til 2023+, men andre helsetyper skal ikke arve den grensen.
         hrv_start_date = max(start_date, datetime(2023, 1, 1, tzinfo=timezone.utc))
         
-        if hrv_start_date > end_date:
-            logger.info(f"HRV-synkronisering hoppes over - perioden {start_date.date()} til {end_date.date()} er før 2023")
-            return
-        
-        logger.info(f"Starter synkronisering av helsedata fra {hrv_start_date.date()} til {end_date.date()} (HRV fra 2023)")
+        logger.info(
+            "Starter synkronisering av helsedata fra %s til %s (HRV fra %s)",
+            start_date.date(),
+            end_date.date(),
+            hrv_start_date.date(),
+        )
         
         if not await self.garmin_client.initialize():
             logger.error("Kunne ikke initialisere Garmin-klient for helsedata-synk.")
             return
 
-        await self.hrv_sync.sync_hrv_data(hrv_start_date, end_date, force_refresh_recent)
+        if hrv_start_date <= end_date:
+            await self.hrv_sync.sync_hrv_data(hrv_start_date, end_date, force_refresh_recent)
+        else:
+            logger.info("HRV-synkronisering hoppes over - perioden er før 2023")
 
         try:
             await self.rhr_sync.sync_resting_heart_rate_data(start_date, end_date, force_refresh_recent)
@@ -185,7 +191,7 @@ class SyncService:
             bb_service = BodyBatteryService(self.garmin_client)
             # Finn startdato for BB (inkrementell)
             bb_state = self.db.query(SyncState).filter_by(key="body_battery").first()
-            bb_start_date = hrv_start_date
+            bb_start_date = start_date
             if bb_state and bb_state.last_synced_date:
                 bb_start_date = max(bb_start_date, datetime.combine(bb_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc) + timedelta(days=1))
             bb_start_str = bb_start_date.strftime('%Y-%m-%d')
@@ -207,7 +213,7 @@ class SyncService:
             logger.warning(f"Body Battery synk feilet, fortsetter: {e}")
 
         try:
-            await self.sleep_sync.sync_sleep_data(hrv_start_date, end_date, force_refresh_recent)
+            await self.sleep_sync.sync_sleep_data(start_date, end_date, force_refresh_recent)
         except Exception as e:
             logger.warning(f"Søvn synk feilet: {e}")
 
@@ -215,6 +221,25 @@ class SyncService:
             await self.stress_sync.sync_stress_data(start_date, end_date, force_refresh_recent)
         except Exception as e:
             logger.warning(f"Stress synk feilet: {e}")
+
+        try:
+            await self.garmin_health_sync.sync_recent(start_date, end_date, force_refresh_recent)
+        except Exception as e:
+            logger.warning("Utvidet helsesynk feilet: %s", e)
+
+    async def backfill_detailed_stress(
+        self,
+        start_date=None,
+        end_date=None,
+        batch_size=None,
+        progress_callback=None,
+    ) -> dict:
+        return await self.stress_sync.backfill_detailed_stress(
+            start_date=start_date,
+            end_date=end_date,
+            batch_size=batch_size,
+            progress_callback=progress_callback,
+        )
 
     async def _download_and_store_fit_file(self, activity_id: int):
         """Hjelpefunksjon for å laste ned og lagre en FIT-fil for en gitt aktivitet."""

@@ -81,6 +81,13 @@ export interface SyncJobResultPayload extends ImportOutcome {
   validation?: SyncValidationReport;
   synced_activity_ids?: string[];
   period?: { start?: string; end?: string };
+  start_date?: string;
+  end_date?: string;
+  examined_days?: number;
+  updated_days?: number;
+  unavailable_days?: number;
+  error_days?: number;
+  remaining_days?: number;
 }
 
 export interface SyncJobStatusResponse {

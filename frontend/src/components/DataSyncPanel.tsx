@@ -146,6 +146,39 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
 
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [stressCoverage, setStressCoverage] = useState<{
+    days_with_stress_summary: number;
+    days_with_detailed_stress: number;
+    days_missing_detailed_stress: number;
+    detailed_day_coverage_pct: number;
+  } | null>(null);
+  const [stressBackfill, setStressBackfill] = useState<{
+    start_date?: string;
+    end_date?: string;
+    examined_days?: number;
+    updated_days?: number;
+    unavailable_days?: number;
+    error_days?: number;
+    remaining_days?: number;
+  } | null>(null);
+
+  const loadStressCoverage = async () => {
+    try {
+      const coverage = await api.getStressDetailCoverage() as {
+        days_with_stress_summary: number;
+        days_with_detailed_stress: number;
+        days_missing_detailed_stress: number;
+        detailed_day_coverage_pct: number;
+      };
+      setStressCoverage(coverage);
+    } catch {
+      setStressCoverage(null);
+    }
+  };
+
+  useEffect(() => {
+    loadStressCoverage();
+  }, []);
 
   useEffect(() => {
     if (!jobId) return;
@@ -160,9 +193,16 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
         ].filter(Boolean);
         setStatusMessage(summaryParts.length ? summaryParts.join(' · ') : `Status: ${syncStatusLabel(statusData.status)}`);
 
+        if (statusData.job_type === 'stress_detail_backfill' && statusData.result) {
+          setStressBackfill(statusData.result as typeof stressBackfill);
+        }
+
         if (statusData.status === 'completed' || statusData.status === 'failed') {
           clearInterval(interval);
           setJobId(null);
+          if (statusData.job_type === 'stress_detail_backfill') {
+            loadStressCoverage();
+          }
           if (statusData.status === 'completed') {
             // Vis metrics-beregning hvis tilgjengelig
             let message = 'Synkronisering fullført! Henter nye data...';
@@ -255,6 +295,19 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
     }
   };
   
+  const handleStressDetailBackfill = async () => {
+    try {
+      setStatusMessage('Starter henting av manglende stressdetaljer...');
+      const response = await api.backfillStressDetails(startDate || undefined, endDate || undefined) as { job_id: string };
+      setJobId(response.job_id);
+    } catch (err: any) {
+      console.error('Feil ved etterfylling av stressdetaljer:', err);
+      setStatusMessage('Kunne ikke starte henting av stressdetaljer.');
+    }
+  };
+
+  const formatCount = (value: number) => value.toLocaleString('nb-NO');
+
   const isLoading = !!jobId;
 
   return (
@@ -315,6 +368,35 @@ const DataSyncPanel: React.FC<DataSyncPanelProps> = ({
       </InputGroup>
       
       {statusMessage && <StatusMessage>{statusMessage}</StatusMessage>}
+
+      <div style={{ marginTop: 12, fontSize: 11, color: '#ddd' }}>
+        <div style={{ fontWeight: 600, marginBottom: 6 }}>Detaljerte stressdata</div>
+        {stressCoverage ? (
+          <>
+            <div>Dager med stressdata: {formatCount(stressCoverage.days_with_stress_summary)}</div>
+            <div>Dager med detaljdata: {formatCount(stressCoverage.days_with_detailed_stress)}</div>
+            <div>Dager uten detaljdata: {formatCount(stressCoverage.days_missing_detailed_stress)}</div>
+            <div>Dekning på dagsnivå: {stressCoverage.detailed_day_coverage_pct.toLocaleString('nb-NO')} %</div>
+          </>
+        ) : (
+          <div>Ingen detaljert stressdekning tilgjengelig ennå.</div>
+        )}
+        <div style={{ marginTop: 8 }}>
+          <SyncButton onClick={handleStressDetailBackfill} disabled={isLoading}>
+            {isLoading ? 'Opptatt...' : 'Hent manglende stressdetaljer'}
+          </SyncButton>
+        </div>
+        {stressBackfill && (
+          <div style={{ marginTop: 8 }}>
+            <div>Valgt datoperiode: {stressBackfill.start_date || 'start'} – {stressBackfill.end_date || 'slutt'}</div>
+            <div>Undersøkte dager: {formatCount(stressBackfill.examined_days || 0)}</div>
+            <div>Oppdaterte dager: {formatCount(stressBackfill.updated_days || 0)}</div>
+            <div>Dager uten tilgjengelige data: {formatCount(stressBackfill.unavailable_days || 0)}</div>
+            <div>Feil: {formatCount(stressBackfill.error_days || 0)}</div>
+            <div>Gjenstående dager: {formatCount(stressBackfill.remaining_days || 0)}</div>
+          </div>
+        )}
+      </div>
     </SyncPanelContainer>
   );
 };

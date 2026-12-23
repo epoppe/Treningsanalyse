@@ -203,6 +203,9 @@ class AlembicMigrationTests(unittest.TestCase):
             self.assertIn("coaching_model_registry", tables)
             self.assertIn("shadow_recommendations", tables)
             self.assertIn("validation_runs", tables)
+            self.assertIn("garmin_health_timeseries", tables)
+            self.assertIn("garmin_daily_wellness", tables)
+            self.assertIn("garmin_history_checkpoints", tables)
         finally:
             dispose_engine(engine)
 
