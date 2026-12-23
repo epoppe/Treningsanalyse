@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..database.models.activity import Activity
 from ..database.models.summaries import MonthlySummary, WeeklySummary
+from ..database.models.training_load import DailyTrainingLoad
 from ..dependencies import get_db, get_data_storage
 from ..services.trend_analysis_service import METRIC_FETCHERS, TrendAnalysisService
 from ..services.history_cockpit_service import HistoryCockpitService
@@ -88,6 +89,32 @@ RELATIONSHIP_PRESETS = [
 
 def _period_days(period: str) -> int:
     return PERIOD_DAYS.get(period, 90)
+
+
+def _observed_tss(db: Session, start: date, end: date) -> Optional[float]:
+    """Sum stored daily TSS. Incomplete days keep the window missing."""
+    rows = (
+        db.query(DailyTrainingLoad.tss, DailyTrainingLoad.coverage_status)
+        .filter(
+            DailyTrainingLoad.day >= start,
+            DailyTrainingLoad.day <= end,
+        )
+        .all()
+    )
+    if not rows:
+        return None
+    total = 0.0
+    observed = 0
+    for tss, status in rows:
+        if status in {"incomplete", "unknown"} or (tss is None and status != "rest"):
+            return None
+        if tss is None:
+            continue
+        total += float(tss)
+        observed += 1
+    if observed == 0:
+        return None
+    return round(total, 2)
 
 
 def _history_start(db: Session, end: date, period: str) -> Tuple[date, str]:
@@ -1198,7 +1225,7 @@ def get_best_period_backtrace(
                     )
                     continue
                 total_duration = sum(float(w.total_duration or 0) for w in weeks_rows)
-                total_tss = sum(float(w.total_tss or 0) for w in weeks_rows)
+                total_tss = _observed_tss(db, block_start, block_end)
                 total_distance = sum(float(w.total_distance or 0) for w in weeks_rows)
                 activity_count = sum(int(w.total_activities or 0) for w in weeks_rows)
                 blocks.append(
@@ -1207,7 +1234,7 @@ def get_best_period_backtrace(
                         "status": "ok",
                         "sample_weeks": len(weeks_rows),
                         "total_duration_seconds": round(total_duration, 1),
-                        "total_tss": round(total_tss, 2),
+                        "total_tss": total_tss,
                         "total_distance_meters": round(total_distance, 1),
                         "activity_count": activity_count,
                         "avg_weekly_duration_seconds": round(
@@ -1303,7 +1330,7 @@ def get_change_aligned(
                 "total_duration_seconds": round(
                     sum(float(w.total_duration or 0) for w in rows), 1
                 ),
-                "total_tss": round(sum(float(w.total_tss or 0) for w in rows), 2),
+                "total_tss": _observed_tss(db, a, b),
                 "activity_count": sum(int(w.total_activities or 0) for w in rows),
             }
 
