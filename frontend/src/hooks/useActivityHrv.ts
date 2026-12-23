@@ -79,7 +79,11 @@ export function useActivityHrv(activities: Activity[]) {
         if (requestId.current !== currentRequest) return;
         results.forEach(({ chunk, data, failed }) => {
           chunk.forEach((activityId) => {
-            const value = failed ? null : lastNightAvg(data[activityId]);
+            if (failed) {
+              next[activityId] = null;
+              return;
+            }
+            const value = lastNightAvg(data[activityId]);
             hrvCache.set(activityId, value);
             next[activityId] = value;
           });
