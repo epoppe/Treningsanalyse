@@ -163,6 +163,28 @@ describe("distance comparison", () => {
     expect(buildDistanceSeries(points, "heart_rate").series).toBeNull();
   });
 
+  it("prepares and looks up five long series without a linear scan", () => {
+    const started = Date.now();
+    const series = Array.from({ length: 5 }, (_, seriesIndex) => {
+      const records = Array.from({ length: 10000 }, (_, index) => record(index, {
+        distance: index * 2,
+        heart_rate: 140 + seriesIndex,
+        speed: 3,
+      }));
+      const points = prepareComparisonPoints(records, start);
+      return { points, keyed: distanceLookupPoints(points) };
+    });
+    let hits = 0;
+    for (const item of series) {
+      for (let index = 0; index < 200; index += 1) {
+        if (lookupKeyedPoint(item.keyed, "distance", 12000)?.distanceM === 12000) hits += 1;
+      }
+      expect(buildDistanceSeries(item.points, "heart_rate").series?.x).toHaveLength(10000);
+    }
+    expect(hits).toBe(1000);
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+
   it("treats identical zoom ranges as the same interval", () => {
     expect(sameAxisRange([1, 2], [1, 2])).toBe(true);
     expect(sameAxisRange([1, 2], [1, 3])).toBe(false);

@@ -1,7 +1,56 @@
-/** Sammenligning av to løpeturer. FIT-fart og snittfart er lagret i m/s. Tempo er sek/km. */
+/** Sammenligning av løpeturer. FIT-fart og snittfart er lagret i m/s. Tempo er sek/km. */
 
 export const CURRENT_COLOR = "#2563eb";
 export const PREVIOUS_COLOR = "#ea580c";
+export const MAX_COMPARISON_ACTIVITIES = 5;
+export const COMPARISON_PAGE_SIZE = 25;
+
+export interface ComparisonSeriesStyle {
+  color: string;
+  dash: string;
+  marker: string;
+}
+
+export const COMPARISON_SERIES_STYLES: ComparisonSeriesStyle[] = [
+  { color: CURRENT_COLOR, dash: "solid", marker: "━" },
+  { color: PREVIOUS_COLOR, dash: "dash", marker: "┅" },
+  { color: "#15803d", dash: "dot", marker: "┈" },
+  { color: "#7e22ce", dash: "dashdot", marker: "┉" },
+  { color: "#be185d", dash: "longdash", marker: "╌" },
+];
+
+export type ComparisonSource = "suggested" | "manual";
+
+export interface ComparisonSelection {
+  activityId: string;
+  source: ComparisonSource;
+  colorIndex: number;
+}
+
+export function comparisonStyle(colorIndex: number): ComparisonSeriesStyle {
+  return COMPARISON_SERIES_STYLES[colorIndex] ?? COMPARISON_SERIES_STYLES[0];
+}
+
+export function addComparisonSelection(
+  current: ComparisonSelection[],
+  activityId: string,
+  referenceId: string,
+  source: ComparisonSource,
+): ComparisonSelection[] {
+  if (!activityId || activityId === referenceId) return current;
+  if (current.some((item) => item.activityId === activityId)) return current;
+  if (current.length >= MAX_COMPARISON_ACTIVITIES - 1) return current;
+  const used = new Set(current.map((item) => item.colorIndex));
+  const colorIndex = [1, 2, 3, 4].find((slot) => !used.has(slot)) ?? 1;
+  return [...current, { activityId, source, colorIndex }];
+}
+
+export function removeComparisonSelection(
+  current: ComparisonSelection[],
+  activityId: string,
+): ComparisonSelection[] {
+  return current.filter((item) => item.activityId !== activityId);
+}
 export const FIT_SPEED_MPS_TO_KMH = 3.6;
 /** Samme gap-terskel som FIT-intervallstrukturen: større hopp tegnes ikke som sammenhengende linje. */
 export const LARGE_GAP_SECONDS = 5;

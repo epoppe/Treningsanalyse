@@ -8,8 +8,15 @@ import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useComparableSessions } from "@/hooks/useDashboard";
 import type { AsyncLoadState } from "@/utils/metricState";
-import type { FitRecord } from "@/utils/activityComparison";
+import {
+  MAX_COMPARISON_ACTIVITIES,
+  addComparisonSelection,
+  removeComparisonSelection,
+  type ComparisonSelection,
+  type FitRecord,
+} from "@/utils/activityComparison";
 import { workoutTypeLabel } from "./cockpitUtils";
+import { ActivityComparisonPicker } from "./ActivityComparisonPicker";
 
 const ActivityComparison = dynamic(
   () => import("./ActivityComparison").then((module) => module.ActivityComparison),
@@ -24,14 +31,16 @@ export function ComparableSessionsCard({
   isLoading,
   isError,
   onRetry,
-  comparisonActivityId,
+  comparisonActivityIds,
+  selectionFull,
   onCompare,
 }: {
   data?: ComparableSessionsPayload;
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
-  comparisonActivityId?: string | null;
+  comparisonActivityIds?: string[];
+  selectionFull?: boolean;
   onCompare?: (activityId: string) => void;
 }) {
   if (isLoading) return <AnalysisSkeleton className="h-28" />;
@@ -78,7 +87,7 @@ export function ComparableSessionsCard({
       {data.matches?.length ? (
         <ul className="mt-3 space-y-2 text-xs text-slate-600">
           {data.matches.slice(0, 3).map((match) => {
-            const selected = Boolean(match.activity_id && match.activity_id === comparisonActivityId);
+            const selected = Boolean(match.activity_id && comparisonActivityIds?.includes(match.activity_id));
             return (
               <li
                 key={match.activity_id}
@@ -96,6 +105,7 @@ export function ComparableSessionsCard({
                       type="button"
                       className="min-h-11 min-w-11 rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-800"
                       aria-pressed={selected}
+                      disabled={selected || Boolean(selectionFull)}
                       onClick={() => onCompare(match.activity_id!)}
                     >
                       Sammenlign
@@ -126,7 +136,13 @@ export function ComparableSessionsSection({
   currentDetailsState?: AsyncLoadState;
 }) {
   const query = useComparableSessions(activityId);
-  const [comparisonActivityId, setComparisonActivityId] = useState<string | null>(null);
+  const [comparisons, setComparisons] = useState<ComparisonSelection[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const selectionFull = comparisons.length >= MAX_COMPARISON_ACTIVITIES - 1;
+
+  const addActivity = (nextId: string, source: ComparisonSelection["source"]) => {
+    setComparisons((current) => addComparisonSelection(current, nextId, activityId, source));
+  };
 
   return (
     <div>
@@ -135,16 +151,43 @@ export function ComparableSessionsSection({
         isLoading={query.isLoading}
         isError={query.isError}
         onRetry={() => query.refetch()}
-        comparisonActivityId={comparisonActivityId}
-        onCompare={(nextId) => setComparisonActivityId(nextId)}
+        comparisonActivityIds={comparisons.map((item) => item.activityId)}
+        selectionFull={selectionFull}
+        onCompare={(nextId) => addActivity(nextId, "suggested")}
       />
-      {comparisonActivityId ? (
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="min-h-11 rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-800"
+          disabled={selectionFull}
+          onClick={() => setPickerOpen(true)}
+        >
+          Velg annen løpetur
+        </button>
+        {selectionFull ? (
+          <p className="text-sm text-slate-600">Du kan sammenligne maksimalt fem økter, inkludert den åpne aktiviteten.</p>
+        ) : null}
+      </div>
+      {comparisons.length > 0 ? (
         <ActivityComparison
           currentActivityId={activityId}
-          comparisonActivityId={comparisonActivityId}
+          comparisons={comparisons}
           currentDetails={currentDetails}
           currentDetailsState={currentDetailsState}
-          onClose={() => setComparisonActivityId(null)}
+          onRemove={(nextId) => setComparisons((current) => removeComparisonSelection(current, nextId))}
+          onClose={() => setComparisons([])}
+        />
+      ) : null}
+      {pickerOpen ? (
+        <ActivityComparisonPicker
+          referenceId={activityId}
+          disabled={selectionFull}
+          selectedIds={comparisons.map((item) => item.activityId)}
+          onSelect={(nextId) => {
+            addActivity(nextId, "manual");
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
         />
       ) : null}
     </div>

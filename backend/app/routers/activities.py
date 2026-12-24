@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, Query
 from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timedelta
 from ..config import settings
 from ..dependencies import get_db
 from ..database.models.activity import Activity
@@ -12,6 +12,7 @@ from ..storage import DataStorage
 from ..dependencies import get_data_storage, get_garmin_client
 from ..services.training_stress_service import activity_tss
 from ..services.vo2_max_resolver import build_vo2_max_precise_lookup, resolve_vo2_max_precise
+from ..utils.activity_filters import apply_running_activity_filter
 import plotly.graph_objects as go
 import plotly.io as pio
 import pandas as pd
@@ -172,6 +173,12 @@ def get_activities(
         None,
         description="Kommaseparerte activity_id — returnerer kun disse (ignorerer limit/offset)",
     ),
+    until: Optional[str] = Query(None, description="Hent aktiviteter til og med denne datoen (YYYY-MM-DD)"),
+    q: Optional[str] = Query(None, description="Søk i aktivitetsnavn"),
+    min_distance: Optional[float] = Query(None, description="Minste registrerte distanse i meter"),
+    max_distance: Optional[float] = Query(None, description="Største registrerte distanse i meter"),
+    running: bool = Query(False, description="Bare løpeaktiviteter etter eksisterende klassifisering"),
+    exclude_activity_id: Optional[str] = Query(None, description="Utelat én aktivitets-ID"),
     force_refresh: Optional[str] = Query(None, description="Force refresh of power calculations"),
     db: Session = Depends(get_db)
 ):
@@ -195,15 +202,38 @@ def get_activities(
 
         if id_list:
             query = query.filter(Activity.activity_id.in_(id_list))
-        # Legg til since filter hvis gitt
-        elif since:
-            try:
-                since_date = datetime.strptime(since, "%Y-%m-%d")
-                query = query.filter(Activity.start_time >= since_date)
-                logger.info(f"Filtrerer aktiviteter etter {since_date}")
-            except ValueError:
-                logger.warning(f"Ugyldig since dato format: {since}")
-        
+        else:
+            # Filtrering skjer før paginering. activity_ids beholder gammel oppførsel.
+            if since:
+                try:
+                    since_date = datetime.strptime(since, "%Y-%m-%d")
+                    query = query.filter(Activity.start_time >= since_date)
+                    logger.info(f"Filtrerer aktiviteter etter {since_date}")
+                except ValueError:
+                    logger.warning(f"Ugyldig since dato format: {since}")
+            if until:
+                try:
+                    until_date = datetime.strptime(until, "%Y-%m-%d") + timedelta(days=1)
+                    query = query.filter(Activity.start_time < until_date)
+                except ValueError:
+                    logger.warning(f"Ugyldig until dato format: {until}")
+            if q and q.strip():
+                escaped = (
+                    q.strip()
+                    .replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_")
+                )
+                query = query.filter(Activity.activity_name.ilike(f"%{escaped}%", escape="\\"))
+            if min_distance is not None:
+                query = query.filter(Activity.distance >= min_distance)
+            if max_distance is not None:
+                query = query.filter(Activity.distance <= max_distance)
+            if running:
+                query = apply_running_activity_filter(query, include_treadmill=True)
+            if exclude_activity_id:
+                query = query.filter(Activity.activity_id != exclude_activity_id)
+
         query = query.order_by(Activity.start_time.desc())
         if id_list:
             activities = query.all()

@@ -4,8 +4,6 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { CHART_AXIS, CHART_GRID } from "@/components/charts/chartTheme";
 import {
-  CURRENT_COLOR,
-  PREVIOUS_COLOR,
   formatAxisValue,
   formatDecimal,
   sameAxisRange,
@@ -32,10 +30,7 @@ function ActivityComparisonChartView({
   title,
   yAxisTitle,
   axisMode,
-  currentName,
-  previousName,
-  current,
-  previous,
+  series,
   axisEnd,
   xRange,
   markerX,
@@ -46,10 +41,13 @@ function ActivityComparisonChartView({
   title: string;
   yAxisTitle: string;
   axisMode: ComparisonAxisMode;
-  currentName: string;
-  previousName: string;
-  current: ComparisonSeries | null;
-  previous: ComparisonSeries | null;
+  series: Array<{
+    id: string;
+    name: string;
+    color: string;
+    dash: string;
+    series: ComparisonSeries | null;
+  }>;
   axisEnd: number | null;
   xRange: [number, number] | null;
   markerX: number | null;
@@ -63,36 +61,20 @@ function ActivityComparisonChartView({
   rangeRef.current = xRange;
   axisEndRef.current = axisEnd;
 
-  const traces = useMemo(() => {
-    const next = [];
-    if (current) {
-      next.push({
-        type: "scatter",
-        mode: "lines",
-        name: currentName,
-        x: current.x,
-        y: current.y,
-        text: current.hover,
-        hovertemplate: `%{text}<extra>${currentName}</extra>`,
-        line: { color: CURRENT_COLOR, width: 2 },
-        connectgaps: false,
-      });
-    }
-    if (previous) {
-      next.push({
-        type: "scatter",
-        mode: "lines",
-        name: previousName,
-        x: previous.x,
-        y: previous.y,
-        text: previous.hover,
-        hovertemplate: `%{text}<extra>${previousName}</extra>`,
-        line: { color: PREVIOUS_COLOR, width: 2, dash: "dash" },
-        connectgaps: false,
-      });
-    }
-    return next;
-  }, [current, previous, currentName, previousName]);
+  const traces = useMemo(() => series.flatMap((item) => {
+    if (!item.series) return [];
+    return [{
+      type: "scatter",
+      mode: "lines",
+      name: item.name,
+      x: item.series.x,
+      y: item.series.y,
+      text: item.series.hover,
+      hovertemplate: `%{text}<extra>${item.name}</extra>`,
+      line: { color: item.color, width: 2, dash: item.dash },
+      connectgaps: false,
+    }];
+  }), [series]);
 
   const visibleRange = useMemo<[number, number] | undefined>(
     () => xRange ?? (axisEnd === null ? undefined : [0, axisEnd]),
@@ -128,7 +110,7 @@ function ActivityComparisonChartView({
       ticktext: tickValues?.map((value) => (
         axisMode === "time" ? formatAxisValue("time", value) : formatDecimal(value, 2)
       )),
-      range: visibleRange,
+      range: visibleRange ? [visibleRange[0], visibleRange[1]] : undefined,
       rangemode: "tozero",
     },
     yaxis: {
