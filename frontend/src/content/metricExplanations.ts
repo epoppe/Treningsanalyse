@@ -502,6 +502,42 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Parvis modus bruker hvert pars egen felles distanse. Rangeringsmodus bruker samme felles distanse for alle. Markert verdi er observert, ikke nødvendigvis fysiologisk best.",
     source: "computed",
   },
+  gps_segment: {
+    id: "gps_segment",
+    title: "Segment",
+    text: "En geografisk definert delstrekning som kan gjenkjennes på tvers av forskjellige løpeturer.",
+    source: "computed",
+  },
+  segment_passage: {
+    id: "segment_passage",
+    title: "Passering",
+    text: "Én komplett gjennomføring av segmentet. En løpetur kan inneholde flere passeringer av samme segment. Antall passeringer, aktiviteter og aktivitetsdager er ulike tall.",
+    source: "computed",
+  },
+  segment_timing: {
+    id: "segment_timing",
+    title: "Tidspresisjon",
+    text: "Viser hvor sikkert start- og sluttidspunktet kan beregnes ut fra GPS-sporet og registreringsfrekvensen.",
+    source: "computed",
+  },
+  segment_distance_before: {
+    id: "segment_distance_before",
+    title: "Distanse før segment",
+    text: "Viser hvor langt du allerede hadde løpt før du startet segmentet. Dette kan påvirke prestasjonen.",
+    source: "computed",
+  },
+  segment_match: {
+    id: "segment_match",
+    title: "Geografisk samsvar",
+    text: "Viser hvor godt det registrerte GPS-sporet følger segmentets definerte geografiske trasé.",
+    source: "computed",
+  },
+  segment_best_time: {
+    id: "segment_best_time",
+    title: "Beste observerte tid",
+    text: "Den raskeste godkjente passeringstiden i tilgjengelig historikk for denne segmentversjonen og løpsretningen.",
+    source: "computed",
+  },
   status_temporary_error: {
     id: "status_temporary_error",
     title: "Midlertidig feil",

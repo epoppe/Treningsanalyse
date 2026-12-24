@@ -103,6 +103,10 @@ def _stamp_head_if_legacy(connection: Connection, cfg: Config) -> bool:
         target = "c13644d93e71"
     elif "garmin_health_timeseries" not in tables:
         target = "a4c8e2b91f70"
+    elif "route_groups" not in tables:
+        target = "b7e1c4a92d10"
+    elif "segments" not in tables:
+        target = "c8d4e2a91b70"
     logger.info(
         "Eksisterende database uten alembic_version funnet. "
         "Stempler schema til %s før oppgradering.",
