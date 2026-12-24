@@ -13,17 +13,74 @@ import {
 
 const Plot = dynamic<any>(() => import("react-plotly.js"), { ssr: false });
 
-function markerShapes(markerX: number | null) {
-  if (markerX === null) return [];
-  return [{
-    type: "line",
-    x0: markerX,
-    x1: markerX,
-    y0: 0,
-    y1: 1,
-    yref: "paper",
-    line: { color: "#334155", width: 1, dash: "dot" },
-  }];
+function markerShapes(
+  markerX: number | null,
+  highlightRange: [number, number] | null,
+  zeroLine: boolean,
+  showDeltaBands: boolean,
+  yExtent: [number, number] | null,
+) {
+  const shapes: Array<Record<string, unknown>> = [];
+  if (showDeltaBands && yExtent) {
+    shapes.push({
+      type: "rect",
+      xref: "paper",
+      x0: 0,
+      x1: 1,
+      y0: 0,
+      y1: Math.max(yExtent[1], 0),
+      fillcolor: "rgba(22, 163, 74, 0.08)",
+      line: { width: 0 },
+      layer: "below",
+    });
+    shapes.push({
+      type: "rect",
+      xref: "paper",
+      x0: 0,
+      x1: 1,
+      y0: Math.min(yExtent[0], 0),
+      y1: 0,
+      fillcolor: "rgba(220, 38, 38, 0.08)",
+      line: { width: 0 },
+      layer: "below",
+    });
+  }
+  if (zeroLine) {
+    shapes.push({
+      type: "line",
+      xref: "paper",
+      x0: 0,
+      x1: 1,
+      y0: 0,
+      y1: 0,
+      line: { color: "#334155", width: 1 },
+    });
+  }
+  if (highlightRange) {
+    shapes.push({
+      type: "rect",
+      x0: highlightRange[0],
+      x1: highlightRange[1],
+      y0: 0,
+      y1: 1,
+      yref: "paper",
+      fillcolor: "rgba(37, 99, 235, 0.08)",
+      line: { width: 0 },
+      layer: "below",
+    });
+  }
+  if (markerX !== null) {
+    shapes.push({
+      type: "line",
+      x0: markerX,
+      x1: markerX,
+      y0: 0,
+      y1: 1,
+      yref: "paper",
+      line: { color: "#334155", width: 1, dash: "dot" },
+    });
+  }
+  return shapes;
 }
 
 function ActivityComparisonChartView({
@@ -35,6 +92,11 @@ function ActivityComparisonChartView({
   xRange,
   markerX,
   revision,
+  highlightRange = null,
+  zeroLine = false,
+  showDeltaBands = false,
+  markers = [],
+  hoverMode = "closest",
   onMarker,
   onRange,
 }: {
@@ -52,6 +114,11 @@ function ActivityComparisonChartView({
   xRange: [number, number] | null;
   markerX: number | null;
   revision: string;
+  highlightRange?: [number, number] | null;
+  zeroLine?: boolean;
+  showDeltaBands?: boolean;
+  markers?: Array<{ x: number; y: number; label: string }>;
+  hoverMode?: "closest" | "x unified";
   onMarker: (value: number | null, pinned: boolean) => void;
   onRange: (range: [number, number] | null) => void;
 }) {
@@ -61,20 +128,44 @@ function ActivityComparisonChartView({
   rangeRef.current = xRange;
   axisEndRef.current = axisEnd;
 
-  const traces = useMemo(() => series.flatMap((item) => {
-    if (!item.series) return [];
-    return [{
-      type: "scatter",
-      mode: "lines",
-      name: item.name,
-      x: item.series.x,
-      y: item.series.y,
-      text: item.series.hover,
-      hovertemplate: `%{text}<extra>${item.name}</extra>`,
-      line: { color: item.color, width: 2, dash: item.dash },
-      connectgaps: false,
-    }];
-  }), [series]);
+  const traces = useMemo(() => {
+    const lines = series.flatMap((item) => {
+      if (!item.series) return [];
+      return [{
+        type: "scatter",
+        mode: "lines",
+        name: item.name,
+        x: item.series.x,
+        y: item.series.y,
+        text: item.series.hover,
+        hovertemplate: item.series.hover.length > 0 ? `%{text}<extra>${item.name}</extra>` : `%{x}<extra>${item.name}</extra>`,
+        line: { color: item.color, width: 2, dash: item.dash },
+        connectgaps: false,
+      }];
+    });
+    if (markers.length === 0) return lines;
+    return [
+      ...lines,
+      {
+        type: "scatter",
+        mode: "markers+text",
+        name: "Markeringer",
+        x: markers.map((item) => item.x),
+        y: markers.map((item) => item.y),
+        text: markers.map((item) => item.label),
+        textposition: "top center",
+        hoverinfo: "skip",
+        marker: { color: "#0f172a", size: 8, symbol: "diamond" },
+        showlegend: false,
+      },
+    ];
+  }, [markers, series]);
+
+  const yExtent = useMemo<[number, number] | null>(() => {
+    const values = series.flatMap((item) => item.series?.y.filter((value): value is number => value !== null) ?? []);
+    if (values.length === 0) return null;
+    return [Math.min(...values, 0), Math.max(...values, 0)];
+  }, [series]);
 
   const visibleRange = useMemo<[number, number] | undefined>(
     () => xRange ?? (axisEnd === null ? undefined : [0, axisEnd]),
@@ -92,7 +183,7 @@ function ActivityComparisonChartView({
     font: { family: "inherit", color: "#475569", size: 11 },
     margin: { l: 48, r: 12, t: 28, b: 72 },
     autosize: true,
-    hovermode: "closest",
+    hovermode: hoverMode,
     dragmode: "zoom",
     uirevision: revision,
     legend: {
@@ -119,7 +210,7 @@ function ActivityComparisonChartView({
       linecolor: CHART_AXIS.stroke,
       tickfont: { size: 10, color: CHART_AXIS.tick.fill },
     },
-  }), [axisMode, revision, tickValues, visibleRange, yAxisTitle]);
+  }), [axisMode, hoverMode, revision, tickValues, visibleRange, yAxisTitle]);
 
   useEffect(() => {
     const node = graphDiv.current;
@@ -128,12 +219,12 @@ function ActivityComparisonChartView({
     import("plotly.js").then((module) => {
       if (cancelled || !graphDiv.current) return;
       const plotly = module.default ?? module;
-      plotly.relayout(graphDiv.current, { shapes: markerShapes(markerX) });
+      plotly.relayout(graphDiv.current, { shapes: markerShapes(markerX, highlightRange, zeroLine, showDeltaBands, yExtent) });
     }).catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [markerX, revision, visibleRange]);
+  }, [highlightRange, markerX, revision, showDeltaBands, visibleRange, yExtent, zeroLine]);
 
   return (
     <div className="h-72 w-full min-w-0 touch-pan-y" data-testid={`comparison-chart-${title}`}>
