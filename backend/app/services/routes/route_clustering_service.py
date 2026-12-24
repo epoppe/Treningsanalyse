@@ -128,6 +128,36 @@ def assign_group(db: Session, activity_id: str) -> str | None:
             best = (similarity, group, direction)
 
     existing = db.query(RouteMembership).filter_by(activity_id=activity_id).first()
+    own_route_id = existing.route_id if existing and existing.membership_source != "manual" else None
+    if best is None and own_route_id and own_route_id not in excluded_routes:
+        own_group = db.query(RouteGroup).filter_by(route_id=own_route_id).first()
+        if own_group is not None:
+            other_ids = [
+                row.activity_id
+                for row in db.query(RouteMembership).filter(
+                    RouteMembership.route_id == own_route_id,
+                    RouteMembership.activity_id != activity_id,
+                    RouteMembership.excluded.is_(False),
+                )
+            ]
+            if not other_ids and own_group.representative_activity_id == activity_id:
+                best = (100.0, own_group, existing.direction or "SAME_DIRECTION")
+            for other_id in other_ids:
+                left, right = sorted([activity_id, other_id])
+                stored = (
+                    db.query(ActivityRouteMatch)
+                    .filter_by(activity_id=left, matched_activity_id=right)
+                    .first()
+                )
+                if stored is None or not stored.same_route:
+                    continue
+                direction = stored.direction or ("REVERSE_DIRECTION" if stored.reverse_direction else "SAME_DIRECTION")
+                if direction not in {"SAME_DIRECTION", "REVERSE_DIRECTION", "LOOP_SHIFTED_START"}:
+                    continue
+                similarity = stored.similarity_pct if stored.similarity_pct is not None else (stored.similarity_score or 0) * 100
+                if best is None or similarity > best[0]:
+                    best = (similarity, own_group, direction)
+
     if existing and existing.membership_source != "manual":
         old_route = existing.route_id
         db.delete(existing)

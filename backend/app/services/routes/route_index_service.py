@@ -144,6 +144,13 @@ class RouteIndexService:
             setattr(existing, key, value)
         db.flush()
         upsert_rtree(db, existing)
+        db.query(ActivityRouteMatch).filter(
+            or_(
+                ActivityRouteMatch.activity_id == str(activity.activity_id),
+                ActivityRouteMatch.matched_activity_id == str(activity.activity_id),
+            )
+        ).delete(synchronize_session=False)
+        db.flush()
 
         rejected = {
             row.other_activity_id
@@ -258,14 +265,8 @@ class RouteIndexService:
                     "index": job,
                 }
             details = self._details(str(activity_id))
-            has_gps = (
-                details is not None
-                and "latitude" in details.columns
-                and "longitude" in details.columns
-                and bool(details["latitude"].notna().any())
-                and bool(details["longitude"].notna().any())
-            )
-            if not has_gps:
+            track = prepare_track(str(activity_id), details, activity.distance)
+            if not track.usable:
                 return {
                     "status": "missing_gps",
                     "activityId": str(activity_id),
@@ -314,10 +315,14 @@ class RouteIndexService:
             row.other_activity_id
             for row in db.query(RouteMatchOverride).filter_by(activity_id=str(activity_id), action="reject_match")
         }
+        excluded_ids = {
+            row.activity_id
+            for row in db.query(RouteMembership).filter(RouteMembership.excluded.is_(True))
+        }
         payload_matches = []
         for match in matches:
             other_id = match.matched_activity_id if match.activity_id == str(activity_id) else match.activity_id
-            if other_id in rejected:
+            if other_id in rejected or other_id in excluded_ids:
                 continue
             other = activities.get(other_id)
             other_fp = fingerprints.get(other_id)
@@ -632,6 +637,8 @@ class RouteIndexService:
                 fingerprint.route_group_key = target_id
         if not target.user_name and source.user_name:
             target.user_name = source.user_name
+        db.flush()
+        db.expire(source, ["memberships"])
         db.delete(source)
         db.flush()
         refresh_group(db, target_id)

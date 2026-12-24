@@ -95,3 +95,15 @@ class RouteClusteringTests(unittest.TestCase):
         self.service.rebuild(self.db, resume=False)
         self.assertEqual(self.db.query(RouteMembership).count(), 2)
         self.assertEqual(self.db.query(RouteGroup).count(), 1)
+
+    def test_reindexing_named_singleton_keeps_route_id(self):
+        self.add_run(1, northbound(), 5000, 0)
+        self.service.index_activity("1", self.db)
+        route_id = self.db.query(RouteMembership).filter_by(activity_id="1").one().route_id
+        self.service.rename_route(route_id, "Morgenrunde", self.db)
+        self.service.index_activity("1", self.db, force=True)
+        membership = self.db.query(RouteMembership).filter_by(activity_id="1").one()
+        self.assertEqual(membership.route_id, route_id)
+        group = self.db.query(RouteGroup).filter_by(route_id=route_id).one()
+        self.assertEqual(group.user_name, "Morgenrunde")
+        self.assertEqual(self.db.query(RouteGroup).count(), 1)
