@@ -84,6 +84,7 @@ Thumbs.db
 *.test.js
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
+!frontend/src/utils/activityComparison.test.ts
 *.spec.js
 *.spec.ts
 
@@ -255,6 +256,7 @@ test_*.py
 !docs/FRONTEND_COCKPIT_V2_AUDIT.md
 !docs/DETAILED_STRESS_DATA.md
 !docs/GARMIN_EXTENDED_DATABASE_6A.md
+!docs/ACTIVITY_COMPARISON.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/
