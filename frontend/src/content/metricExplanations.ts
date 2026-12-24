@@ -382,6 +382,24 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Viser registrert løpsfart ved samme forløpte tid i de to aktivitetene.",
     source: "garmin",
   },
+  comparison_by_time: {
+    id: "comparison_by_time",
+    title: "Sammenligning etter tid",
+    text: "Begge øktene vises fra aktivitetens start. Du kan sammenligne puls og fart etter like lang forløpt tid.",
+    source: "computed",
+  },
+  comparison_by_distance: {
+    id: "comparison_by_distance",
+    title: "Sammenligning etter distanse",
+    text: "Begge øktene vises etter registrert distanse. Du kan sammenligne puls og fart etter like mange tilbakelagte kilometer.",
+    source: "garmin",
+  },
+  comparison_synced_marker: {
+    id: "comparison_synced_marker",
+    title: "Synkronisert markør",
+    text: "Markøren viser samme tidspunkt eller distanse i begge grafene.",
+    source: "computed",
+  },
   comparison_difference: {
     id: "comparison_difference",
     title: "Forskjell",

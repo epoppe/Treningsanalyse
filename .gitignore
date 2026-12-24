@@ -85,6 +85,7 @@ Thumbs.db
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
 !frontend/src/utils/activityComparison.test.ts
+!frontend/src/utils/activityComparisonDistance.test.ts
 *.spec.js
 *.spec.ts
 
