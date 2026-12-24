@@ -227,3 +227,213 @@ export function sharedAxisEnd(seriesList: Array<ComparisonSeries | null>): numbe
   }
   return end;
 }
+
+/** Lagret FIT-distanse er kumulativ og oppgitt i meter. */
+export const DISTANCE_METERS_TO_KM = 0.001;
+/** Tilbakegang på høyst 5 meter regnes som målestøy og flytter ikke den plottede distansen bakover. */
+export const SMALL_DISTANCE_REGRESSION_METERS = 5;
+export const TIME_LOOKUP_TOLERANCE_SECONDS = 2;
+export const DISTANCE_LOOKUP_TOLERANCE_METERS = 25;
+
+export type ComparisonAxisMode = "time" | "distance";
+
+export interface PreparedPoint {
+  elapsed: number;
+  distanceM: number | null;
+  heartRate: number | null;
+  speedKmh: number | null;
+}
+
+export interface DistanceSeriesResult {
+  series: ComparisonSeries | null;
+  usable: boolean;
+  truncated: boolean;
+  missingDistance: boolean;
+}
+
+export function prepareComparisonPoints(
+  records: FitRecord[] | null | undefined,
+  activityStart: unknown,
+): PreparedPoint[] {
+  const startMs = parseUtcMs(activityStart);
+  if (startMs === null || !records || records.length === 0) return [];
+
+  const points: PreparedPoint[] = [];
+  for (const record of records) {
+    const timestampMs = parseUtcMs(record.timestamp);
+    if (timestampMs === null) continue;
+    const distance = finiteNumber(record.distance);
+    points.push({
+      elapsed: (timestampMs - startMs) / 1000,
+      distanceM: distance !== null && distance >= 0 ? distance : null,
+      heartRate: finiteNumber(record.heart_rate),
+      speedKmh: speedMpsToKmh(finiteNumber(record.speed)),
+    });
+  }
+  points.sort((left, right) => left.elapsed - right.elapsed);
+
+  const deduped: PreparedPoint[] = [];
+  for (const point of points) {
+    const previous = deduped[deduped.length - 1];
+    if (previous && previous.elapsed === point.elapsed) continue;
+    deduped.push(point);
+  }
+  return deduped;
+}
+
+function metricValue(point: PreparedPoint, metric: "heart_rate" | "speed"): number | null {
+  return metric === "heart_rate" ? point.heartRate : point.speedKmh;
+}
+
+function hoverFor(metric: "heart_rate" | "speed", value: number | null): string {
+  if (value === null) return "Mangler måling";
+  if (metric === "speed") return `${formatDecimal(value, 1)} km/t<br>${paceLabelFromKmh(value)}`;
+  return `${Math.round(value)} bpm`;
+}
+
+export function buildDistanceSeries(
+  points: PreparedPoint[],
+  metric: "heart_rate" | "speed",
+): DistanceSeriesResult {
+  if (points.length === 0) {
+    return { series: null, usable: false, truncated: false, missingDistance: true };
+  }
+
+  const x: number[] = [];
+  const y: Array<number | null> = [];
+  const hover: string[] = [];
+  let acceptedDistance: number | null = null;
+  let previousElapsed: number | null = null;
+  let skippedSincePlot = false;
+  let truncated = false;
+  let missingDistance = false;
+  let validCount = 0;
+  let progressed = false;
+
+  for (const point of points) {
+    if (point.distanceM === null) {
+      missingDistance = true;
+      skippedSincePlot = true;
+      continue;
+    }
+
+    let plotted = point.distanceM;
+    if (acceptedDistance !== null) {
+      const regression = acceptedDistance - point.distanceM;
+      if (regression > SMALL_DISTANCE_REGRESSION_METERS) {
+        truncated = true;
+        break;
+      }
+      if (regression > 0) plotted = acceptedDistance;
+      if (point.distanceM === acceptedDistance || plotted === acceptedDistance) {
+        skippedSincePlot = true;
+        continue;
+      }
+    }
+
+    if (previousElapsed !== null) {
+      const gap = point.elapsed - previousElapsed;
+      if (skippedSincePlot || gap > LARGE_GAP_SECONDS) {
+        x.push((acceptedDistance ?? plotted) * DISTANCE_METERS_TO_KM);
+        y.push(null);
+        hover.push("");
+      }
+    }
+
+    const value = metricValue(point, metric);
+    const distanceKm = plotted * DISTANCE_METERS_TO_KM;
+    x.push(distanceKm);
+    y.push(value);
+    hover.push(`${formatDecimal(distanceKm, 2)} km<br>${hoverFor(metric, value)}`);
+    if (value !== null) validCount += 1;
+    if (acceptedDistance !== null && plotted > acceptedDistance) progressed = true;
+    acceptedDistance = plotted;
+    previousElapsed = point.elapsed;
+    skippedSincePlot = false;
+  }
+
+  const usable = progressed && acceptedDistance !== null;
+  if (!usable || validCount === 0) {
+    return {
+      series: null,
+      usable,
+      truncated,
+      missingDistance: missingDistance || acceptedDistance === null,
+    };
+  }
+  return {
+    series: { x, y, hover },
+    usable: true,
+    truncated,
+    missingDistance,
+  };
+}
+
+/** Første måling ved hver akseptert distanse, i kronologisk rekkefølge. */
+export function distanceLookupPoints(points: PreparedPoint[]): PreparedPoint[] {
+  const accepted: PreparedPoint[] = [];
+  let acceptedDistance: number | null = null;
+  for (const point of points) {
+    if (point.distanceM === null) continue;
+    if (acceptedDistance !== null) {
+      const regression = acceptedDistance - point.distanceM;
+      if (regression > SMALL_DISTANCE_REGRESSION_METERS) break;
+      if (point.distanceM <= acceptedDistance) continue;
+    }
+    accepted.push(point);
+    acceptedDistance = point.distanceM;
+  }
+  return accepted;
+}
+
+export function lookupKeyedPoint(
+  keyed: PreparedPoint[],
+  mode: ComparisonAxisMode,
+  target: number,
+): PreparedPoint | null {
+  if (keyed.length === 0) return null;
+
+  const valueAt = (point: PreparedPoint) => (mode === "time" ? point.elapsed : (point.distanceM as number));
+  let low = 0;
+  let high = keyed.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (valueAt(keyed[mid]) < target) low = mid + 1;
+    else high = mid;
+  }
+  const candidates = [keyed[low], keyed[low - 1]].filter((point): point is PreparedPoint => Boolean(point));
+  let best: PreparedPoint | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const delta = Math.abs(valueAt(candidate) - target);
+    if (delta < bestDelta) {
+      best = candidate;
+      bestDelta = delta;
+    }
+  }
+  const tolerance = mode === "time" ? TIME_LOOKUP_TOLERANCE_SECONDS : DISTANCE_LOOKUP_TOLERANCE_METERS;
+  if (!best || bestDelta > tolerance) return null;
+  return best;
+}
+
+export function lookupPreparedPoint(
+  points: PreparedPoint[],
+  mode: ComparisonAxisMode,
+  target: number,
+): PreparedPoint | null {
+  const keyed = mode === "time" ? points : distanceLookupPoints(points);
+  return lookupKeyedPoint(keyed, mode, target);
+}
+
+export function sameAxisRange(
+  left: [number, number] | null,
+  right: [number, number] | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return Math.abs(left[0] - right[0]) < 1e-6 && Math.abs(left[1] - right[1]) < 1e-6;
+}
+
+export function formatAxisValue(mode: ComparisonAxisMode, value: number): string {
+  if (mode === "time") return formatElapsed(value);
+  return `${formatDecimal(value, 2)} km`;
+}

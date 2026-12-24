@@ -8,7 +8,27 @@ jest.mock("@/hooks/useDashboard", () => ({
 }));
 
 jest.mock("@/components/cockpit/ActivityComparisonChart", () => ({
-  ActivityComparisonChart: ({ title }: { title: string }) => <div>{title}</div>,
+  ActivityComparisonChart: ({
+    title,
+    markerX,
+    xRange,
+    onMarker,
+    onRange,
+  }: {
+    title: string;
+    markerX: number | null;
+    xRange: [number, number] | null;
+    onMarker: (value: number | null, pinned: boolean) => void;
+    onRange: (range: [number, number] | null) => void;
+  }) => (
+    <div>
+      <div>{title}</div>
+      <div>{`${title}-marker:${markerX ?? "none"}`}</div>
+      <div>{`${title}-range:${xRange ? xRange.join("-") : "full"}`}</div>
+      <button type="button" onClick={() => onMarker(1, true)}>{`Marker ${title}`}</button>
+      <button type="button" onClick={() => onRange([1, 2])}>{`Zoom ${title}`}</button>
+    </div>
+  ),
 }));
 
 const mockedComparable = useComparableSessions as jest.Mock;
@@ -110,6 +130,9 @@ describe("activity comparison", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
     expect(await screen.findByRole("heading", { name: "Sammenlign løpeturer" })).toBeInTheDocument();
     expect(await screen.findByText("Dagens økt")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tid" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("Distansebasert sammenligning krever registrerte distansemålinger fra begge økter.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Distanse" })).toBeDisabled();
     expect(screen.getByText("Valgt")).toBeInTheDocument();
     expect(screen.getByText("−4 bpm")).toBeInTheDocument();
     expect(screen.getAllByText("Puls over tid").length).toBeGreaterThan(0);
@@ -122,7 +145,7 @@ describe("activity comparison", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[1]);
     expect(await screen.findByText("Kveldsløp")).toBeInTheDocument();
     expect(await screen.findByText(/FIT-data mangler for den tidligere økten/)).toBeInTheDocument();
-    expect(screen.getByText("Distanse")).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /Distanse/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Avslutt sammenligning" }));
     await waitFor(() => {
@@ -186,6 +209,61 @@ describe("activity comparison", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
     expect(await screen.findByText(/FIT-data mangler for den aktuelle økten/)).toBeInTheDocument();
     expect(await screen.findAllByText("10,00 km")).not.toHaveLength(0);
+  });
+
+  it("switches axis without new API calls and syncs marker and zoom", async () => {
+    const distanceDetails = [
+      { timestamp: "2024-01-02T08:00:00Z", heart_rate: 150, speed: 3.2, distance: 0 },
+      { timestamp: "2024-01-02T08:00:01Z", heart_rate: 152, speed: 3.3, distance: 40 },
+      { timestamp: "2024-01-02T08:00:02Z", heart_rate: 153, speed: 3.3, distance: 80 },
+    ];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("activity_ids=100,201")) {
+        return jsonResponse([
+          activity("100", "Dagens økt", "2024-01-02T08:00:00"),
+          activity("201", "Morgenløp", "2024-01-01T07:00:00"),
+        ]);
+      }
+      if (String(url).includes("/api/activities/201/details")) {
+        return jsonResponse([
+          { timestamp: "2024-01-01T07:00:00Z", heart_rate: 146, speed: 3, distance: 0 },
+          { timestamp: "2024-01-01T07:00:01Z", heart_rate: 147, speed: 3.1, distance: 30 },
+          { timestamp: "2024-01-01T07:00:02Z", heart_rate: 148, speed: 3.1, distance: 60 },
+        ]);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    renderSection(distanceDetails);
+    fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
+    expect(await screen.findByRole("button", { name: "Tid" })).toHaveAttribute("aria-pressed", "true");
+    const distanceButton = await screen.findByRole("button", { name: "Distanse" });
+    await waitFor(() => expect(distanceButton).toBeEnabled());
+    const callsBeforeAxis = fetchMock.mock.calls.length;
+    fireEvent.click(distanceButton);
+    expect(await screen.findByRole("heading", { name: /Puls etter distanse/ })).toBeInTheDocument();
+    expect(screen.getByText(/Samme tilbakelagte distanse betyr ikke/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeAxis);
+
+    fireEvent.click(screen.getByRole("button", { name: "Marker Puls over tid" }));
+    expect(screen.getByText("Puls over tid-marker:1")).toBeInTheDocument();
+    expect(screen.getByText("Fart over tid-marker:1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Marker Fart over tid" }));
+    expect(screen.getByText("Puls over tid-marker:1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom Puls over tid" }));
+    expect(screen.getByText("Puls over tid-range:1-2")).toBeInTheDocument();
+    expect(screen.getByText("Fart over tid-range:1-2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom Fart over tid" }));
+    expect(screen.getByText("Puls over tid-range:1-2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Nullstill zoom" }));
+    expect(screen.getByText("Puls over tid-range:full")).toBeInTheDocument();
+    expect(screen.getByText("Fart over tid-range:full")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeAxis);
+
+    fireEvent.click(screen.getByRole("button", { name: "Tid" }));
+    expect(await screen.findByRole("heading", { name: /Puls over tid/ })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeAxis);
   });
 
   it("opens the difference tooltip from the keyboard", async () => {
