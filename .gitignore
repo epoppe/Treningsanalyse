@@ -88,6 +88,7 @@ Thumbs.db
 !frontend/src/utils/activityComparisonDistance.test.ts
 !frontend/src/utils/activityComparisonSelection.test.ts
 !frontend/src/utils/activityComparisonDeltas.test.ts
+!frontend/src/components/performance/performanceFormat.test.ts
 !frontend/src/components/cockpit/ActivityComparisonPicker.test.tsx
 !frontend/src/components/cockpit/ActivityComparisonDeltas.test.tsx
 *.spec.js
