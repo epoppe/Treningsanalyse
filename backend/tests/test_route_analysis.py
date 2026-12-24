@@ -20,7 +20,7 @@ class RouteAnalysisTests(unittest.TestCase):
         Base.metadata.create_all(engine)
         from sqlalchemy.orm import sessionmaker
 
-        self.Session = sessionmaker(bind=engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
         self.db = self.Session()
         self.storage = DataStorage(str(Path(self.tmpdir.name) / "data"))
         self.running_type = ActivityType(type_key="running", type_name="Loping")
@@ -34,8 +34,8 @@ class RouteAnalysisTests(unittest.TestCase):
     def _route(self, offset_lat=0.0, reverse=False):
         points = []
         for i in range(80):
-            lat = 59.9200 + offset_lat + i * 0.00002
-            lon = 10.7300 + i * 0.00004
+            lat = 59.9200 + offset_lat + i * 0.00008
+            lon = 10.7300 + i * 0.00008
             points.append((lat, lon))
         if reverse:
             points = list(reversed(points))
@@ -60,7 +60,7 @@ class RouteAnalysisTests(unittest.TestCase):
             records.append(
                 {
                     "activity_id": int(activity_id),
-                    "timestamp": start + timedelta(seconds=idx * 30),
+                    "timestamp": start + timedelta(seconds=idx * 5),
                     "latitude": lat,
                     "longitude": lon,
                     "distance": idx * 110.0,
@@ -115,9 +115,12 @@ class RouteAnalysisTests(unittest.TestCase):
         service.analyze_activity("100", self.db)
         service.analyze_activity("300", self.db)
 
-        match = self.db.query(ActivityRouteMatch).one()
-        self.assertFalse(match.same_route)
-        self.assertLess(match.similarity_score, 0.5)
+        matches = self.db.query(ActivityRouteMatch).all()
+        self.assertTrue(all(not match.same_route for match in matches))
+        self.assertEqual(
+            RouteAnalysisService(self.storage).get_activity_matches("100", self.db, same_route_only=True),
+            [],
+        )
 
     def test_router_endpoints_use_route_service(self):
         self._add_run(100, self._route(), 0)

@@ -104,6 +104,11 @@ test_*.py
 !backend/tests/test_advanced_metrics.py
 !backend/tests/test_performance_metrics.py
 !backend/tests/test_route_analysis.py
+!backend/tests/test_route_preprocessing.py
+!backend/tests/test_route_matching.py
+!backend/tests/test_route_clustering.py
+!backend/tests/test_route_statistics.py
+!backend/tests/test_route_index.py
 !backend/tests/test_garmin_performance_metrics.py
 !backend/tests/test_coaching_analysis.py
 !backend/tests/test_desktop_sync_readiness.py
@@ -263,6 +268,7 @@ test_*.py
 !docs/DETAILED_STRESS_DATA.md
 !docs/GARMIN_EXTENDED_DATABASE_6A.md
 !docs/ACTIVITY_COMPARISON.md
+!docs/ROUTE_MATCHING.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

@@ -6,7 +6,16 @@ import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useParams } from "next/navigation";
 import ActivityAnalytics from "@/components/ActivityAnalytics";
 import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
+import dynamic from "next/dynamic";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
+
+const RouteMatchesCard = dynamic(
+  () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
+  {
+    ssr: false,
+    loading: () => <p className="text-sm text-slate-600" role="status">Laster løperute…</p>,
+  },
+);
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
 import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection";
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
@@ -39,6 +48,7 @@ const ActivityDetailPage = () => {
   const [detailsData, setDetailsData] = useState<Record<string, unknown>[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [routeComparisonIds, setRouteComparisonIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!id || Number.isNaN(id)) return;
@@ -116,11 +126,19 @@ const ActivityDetailPage = () => {
         <ActivityAnalytics activityId={id} />
       </InterpretationBlock>
 
+      <InterpretationBlock eyebrow="Samme løperute" title="Samme løperute">
+        <RouteMatchesCard
+          activityId={String(id)}
+          onCompare={(activityIds) => setRouteComparisonIds(activityIds)}
+        />
+      </InterpretationBlock>
+
       <InterpretationBlock eyebrow="How did it compare?" title="Comparable sessions">
         <ComparableSessionsSection
           activityId={String(id)}
           currentDetails={detailsData}
           currentDetailsState={detailsState}
+          requestedComparisonIds={routeComparisonIds}
         />
       </InterpretationBlock>
 

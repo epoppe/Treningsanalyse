@@ -93,6 +93,6 @@ Kjente begrensninger i denne leveransen:
 - Bare aktiviteter med lagrede FIT-detaljer kan vises i puls- og fartsgrafene. Uten FIT-data vises lagrede aktivitetsverdier i tabellen når de finnes.
 - Mølleløp kan velges manuelt fordi løpefilteret følger eksisterende klassifisering med mølle inkludert. Den automatiske matchingen er fortsatt uten mølle.
 - Bevegelsestid inngår ikke i differansene, fordi tidsseriene bare har forløpt tid.
-- Rutelikhet er ikke verifisert. Lik distanse betyr ikke samme rute.
+- Kortet **Samme løperute** på aktivitetsdetaljsiden kan sende valgte historiske gjennomføringer inn i den samme sammenligningen. Rutelikhet kommer fra GPS-sammenligningen beskrevet i `docs/ROUTE_MATCHING.md`. Lik distanse alene betyr ikke samme rute.
 - Lagret decoupling vises bare som per-økt-kontekst. Den brukes ikke som bevis for forskjellen mellom øktene.
 - Lavere puls eller høyere effektivitet kan ikke alene tolkes som bedre form.
