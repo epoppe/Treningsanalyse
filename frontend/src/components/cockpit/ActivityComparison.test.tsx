@@ -420,6 +420,36 @@ describe("activity comparison", () => {
     expect(screen.getByRole("region", { name: "Sammenlign løpeturer" })).toHaveTextContent("Kveldsløp");
   });
 
+  it("warns when a usable distance series is truncated", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const href = String(url);
+      if (href.includes("activity_ids=")) {
+        return jsonResponse([
+          activity("100", "Dagens økt", "2024-01-02T08:00:00"),
+          activity("201", "Morgenløp", "2024-01-01T07:00:00"),
+        ]);
+      }
+      if (href.includes("/api/activities/201/details")) {
+        return jsonResponse([
+          { timestamp: "2024-01-01T07:00:00Z", heart_rate: 146, speed: 3, distance: 0 },
+          { timestamp: "2024-01-01T07:00:01Z", heart_rate: 147, speed: 3.1, distance: 400 },
+          { timestamp: "2024-01-01T07:00:02Z", heart_rate: 148, speed: 3.1, distance: 20 },
+        ]);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    renderSection([
+      { timestamp: "2024-01-02T08:00:00Z", heart_rate: 150, speed: 3.2, distance: 0 },
+      { timestamp: "2024-01-02T08:00:01Z", heart_rate: 152, speed: 3.3, distance: 40 },
+      { timestamp: "2024-01-02T08:00:02Z", heart_rate: 153, speed: 3.3, distance: 80 },
+    ]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
+    const distanceButton = await screen.findByRole("button", { name: "Distanse" });
+    await waitFor(() => expect(distanceButton).toBeEnabled());
+    fireEvent.click(distanceButton);
+    expect(await screen.findByText(/har et større brudd i distanseserien/)).toBeInTheDocument();
+  });
+
   it("opens the difference tooltip from the keyboard", async () => {
     renderSection();
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);

@@ -338,6 +338,12 @@ export function ActivityComparison({
   }));
 
   const omittedDistance = compared.filter((item, index) => activeMode === "distance" && !hiddenIds.includes(item.id) && !distanceUsable[index]);
+  const truncatedDistance = compared.filter((item, index) => (
+    activeMode === "distance"
+    && !hiddenIds.includes(item.id)
+    && distanceUsable[index]
+    && (distanceSeries[index].pulse.truncated || distanceSeries[index].speed.truncated)
+  ));
   const showPulse = pulseCharts.some((item) => item.series);
   const showSpeed = speedCharts.some((item) => item.series);
   const loadingCharts = compared.some((item) => item.detailsState === "loading") || aggregates.isLoading;
@@ -502,6 +508,11 @@ export function ActivityComparison({
       {omittedDistance.map((item) => (
         <p key={item.id} className="text-sm text-slate-600">
           Økten {item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : item.id} mangler tilstrekkelige distansemålinger og vises bare i tidsmodus.
+        </p>
+      ))}
+      {truncatedDistance.map((item) => (
+        <p key={`truncated-${item.id}`} className="text-sm text-slate-600">
+          Økten {item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : item.id} har et større brudd i distanseserien. Målinger etter bruddet er utelatt fra distansesammenligningen.
         </p>
       ))}
 

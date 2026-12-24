@@ -144,6 +144,87 @@ describe("activity comparison picker", () => {
     });
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/details"))).toBe(false);
   });
+
+  it("does not skip a page when Vis flere is clicked during loading or after a failed page", async () => {
+    let releasePage: ((value: unknown) => void) | undefined;
+    let failNextPage = false;
+    fetchMock.mockImplementation((url: string) => {
+      const href = String(url);
+      if (href.includes("activity_ids=100")) {
+        return Promise.resolve(jsonResponse([{ activityId: "100", distance: 10000 }]));
+      }
+      if (href.includes("/details")) {
+        throw new Error("FIT details must not be fetched while searching");
+      }
+      if (href.includes("offset=75")) {
+        throw new Error("page 75 should not be requested before page 50 succeeds");
+      }
+      if (href.includes("offset=50")) {
+        if (failNextPage) {
+          failNextPage = false;
+          return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+        }
+        return Promise.resolve(jsonResponse([{
+          activityId: "303",
+          activityName: "Side tre",
+          startTimeLocal: "2023-11-01T07:00:00",
+          distance: 9000,
+        }]));
+      }
+      if (href.includes("offset=25")) {
+        return new Promise((resolve) => {
+          releasePage = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(Array.from({ length: 25 }, (_, index) => ({
+        activityId: String(500 + index),
+        activityName: `Løp ${index}`,
+        startTimeLocal: "2024-01-01T07:00:00",
+        distance: 10000,
+        duration: 3000,
+        averageSpeed: 3.2,
+        averageHR: 145,
+      }))));
+    });
+
+    render(
+      <ActivityComparisonPicker
+        referenceId="100"
+        disabled={false}
+        selectedIds={[]}
+        onSelect={jest.fn()}
+        onClose={jest.fn()}
+      />,
+    );
+    expect(await screen.findByText("Løp 0")).toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "Vis flere" });
+    fireEvent.click(more);
+    fireEvent.click(more);
+    expect(more).toBeDisabled();
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("offset=25")).length).toBe(1);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("offset=50"))).toBe(false);
+
+    releasePage?.(jsonResponse(Array.from({ length: 25 }, (_, index) => ({
+      activityId: String(700 + index),
+      activityName: index === 0 ? "Side to" : `Side to ${index}`,
+      startTimeLocal: "2023-12-01T07:00:00",
+      distance: 9000,
+      duration: 2700,
+      averageSpeed: 3,
+      averageHR: 140,
+    }))));
+    expect(await screen.findByText("Side to")).toBeInTheDocument();
+    expect(screen.getByText("Løp 0")).toBeInTheDocument();
+
+    failNextPage = true;
+    fireEvent.click(screen.getByRole("button", { name: "Vis flere" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Kunne ikke søke etter løpeturer");
+    expect(screen.getByText("Side to")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Prøv igjen" }));
+    expect(await screen.findByText("Side tre")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("offset=50")).length).toBe(2);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("offset=75"))).toBe(false);
+  });
 });
 
 function jsonResponse(body: unknown) {

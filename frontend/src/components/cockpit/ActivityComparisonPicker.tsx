@@ -48,7 +48,8 @@ export function ActivityComparisonPicker({
 }) {
   const [filters, setFilters] = useState<PickerFilters>(EMPTY_FILTERS);
   const [debouncedQ, setDebouncedQ] = useState("");
-  const [page, setPage] = useState({ key: "", offset: 0 });
+  const [page, setPage] = useState({ key: "", requested: 0, committed: 0 });
+  const [retryNonce, setRetryNonce] = useState(0);
   const [rows, setRows] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +83,8 @@ export function ActivityComparisonPicker({
     referenceId,
     filters.similarDistance ? String(referenceDistanceM) : "",
   ].join("|");
-  const offset = page.key === filterKey ? page.offset : 0;
+  const offset = page.key === filterKey ? page.requested : 0;
+  const committedOffset = page.key === filterKey ? page.committed : 0;
 
   useEffect(() => {
     const requestId = { current: true };
@@ -118,6 +120,7 @@ export function ActivityComparisonPicker({
         const next = Array.isArray(data) ? data : [];
         setRows((current) => (offset === 0 ? next : [...current, ...next]));
         setHasMore(next.length === COMPARISON_PAGE_SIZE);
+        setPage({ key: filterKey, requested: offset, committed: offset });
       })
       .catch((reason: unknown) => {
         if (!requestId.current || controller.signal.aborted) return;
@@ -131,7 +134,10 @@ export function ActivityComparisonPicker({
       requestId.current = false;
       controller.abort();
     };
-  }, [debouncedQ, filterKey, filters.maxKm, filters.minKm, filters.similarDistance, filters.since, filters.until, offset, referenceDistanceM, referenceId]);
+  // committedOffset is read only when a request fails, so a successful page does not refetch.
+  // referenceDistanceM is included in filterKey only while the similar-distance filter is active.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ, filterKey, filters.maxKm, filters.minKm, filters.similarDistance, filters.since, filters.until, offset, referenceId, retryNonce]);
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/40 p-3 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="comparison-picker-heading">
@@ -212,7 +218,18 @@ export function ActivityComparisonPicker({
           <p className="mt-3 text-sm text-slate-600">Du kan sammenligne maksimalt fem økter, inkludert den åpne aktiviteten.</p>
         ) : null}
         {loading ? <p className="mt-3 text-sm text-slate-600" role="status">Søker…</p> : null}
-        {error ? <p className="mt-3 text-sm text-rose-800" role="alert">{error}</p> : null}
+        {error ? (
+          <p className="mt-3 text-sm text-rose-800" role="alert">
+            {error}
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => setRetryNonce((current) => current + 1)}
+            >
+              Prøv igjen
+            </button>
+          </p>
+        ) : null}
         <ul className="mt-3 space-y-2">
           {rows.map((row) => {
             const id = String(row.activityId);
@@ -251,7 +268,15 @@ export function ActivityComparisonPicker({
           <button
             type="button"
             className="mt-3 min-h-11 rounded-md border border-slate-300 px-3 text-sm"
-            onClick={() => setPage({ key: filterKey, offset: offset + COMPARISON_PAGE_SIZE })}
+            disabled={loading || Boolean(error)}
+            onClick={() => {
+              if (loading || error) return;
+              setPage({
+                key: filterKey,
+                requested: committedOffset + COMPARISON_PAGE_SIZE,
+                committed: committedOffset,
+              });
+            }}
           >
             Vis flere
           </button>

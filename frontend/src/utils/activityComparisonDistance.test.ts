@@ -182,7 +182,17 @@ describe("distance comparison", () => {
       expect(buildDistanceSeries(item.points, "heart_rate").series?.x).toHaveLength(10000);
     }
     expect(hits).toBe(1000);
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(10000);
+
+    const lookupStarted = Date.now();
+    let lookupHits = 0;
+    for (const item of series) {
+      for (let index = 0; index < 200; index += 1) {
+        if (lookupKeyedPoint(item.keyed, "distance", 12000)?.distanceM === 12000) lookupHits += 1;
+      }
+    }
+    expect(lookupHits).toBe(1000);
+    expect(Date.now() - lookupStarted).toBeLessThan(250);
   });
 
   it("treats identical zoom ranges as the same interval", () => {

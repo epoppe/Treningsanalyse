@@ -34,7 +34,7 @@ Distanseserien beholder kronologisk rekkefølge og sorteres ikke etter distanse.
 - Manglende, negative og ikke-endelige distanser utelates fra distansegrafen.
 - Ved gjentatt distanse, typisk under stopp, brukes første måling ved den distansen. Senere målinger på samme distanse tegnes ikke, slik at pulsfallet i pausen ikke vises som utvikling over løpt strekning.
 - Tilbakegang på høyst 5 meter regnes som målestøy. Den plottede distansen flyttes ikke bakover, og målingen behandles som gjentatt distanse.
-- Tilbakegang over 5 meter regnes som et større brudd. Serien stopper ved siste gyldige måling før bruddet.
+- Tilbakegang over 5 meter regnes som et større brudd. Serien stopper ved siste gyldige måling før bruddet. En synlig økt med brukbar, men avkuttet distanseserie får en egen forklaring i distansemodus.
 - Tidsmessige målehull over 5 sekunder bryter linjen også når x-aksen er distanse.
 - Første gyldige distansemåling antas ikke å være 0 meter.
 
@@ -50,7 +50,7 @@ Nærmeste målepunkt slås opp med binærsøk på en ferdig sortert nøkkelliste
 
 Vanlig åpning av aktivitetsdetaljer henter ikke sammenligningsdata. FIT-detaljer for den aktuelle økten gjenbrukes. Bare nyvalgte sammenligningsøkter hentes, og React Query cacher nylig valgte økter. Detaljkall begrenses til to om gangen.
 
-Aktivitetsvelgeren søker med `GET /api/activities` og sidestørrelse 25. Valgfrie filtre for navn, dato, distanse og løpeaktiviteter brukes før paginering. Hurtigvalget «Omtrent samme distanse» bruker ±10 % av referanseøktens registrerte distanse. Tekstsøk ventes omtrent 300 ms, og eldre søkesvar overskriver ikke nyere resultater. Søket henter ikke FIT-tidsserier. Løpefilteret følger eksisterende klassifisering og tar med mølleløp, slik at de kan velges manuelt.
+Aktivitetsvelgeren søker med `GET /api/activities` og sidestørrelse 25. Valgfrie filtre for navn, dato, distanse og løpeaktiviteter brukes før paginering. Hurtigvalget «Omtrent samme distanse» bruker ±10 % av referanseøktens registrerte distanse. Tekstsøk ventes omtrent 300 ms, og eldre søkesvar overskriver ikke nyere resultater. Søket henter ikke FIT-tidsserier. Løpefilteret følger eksisterende klassifisering og tar med mølleløp, slik at de kan velges manuelt. «Vis flere» er deaktivert mens en side lastes eller etter en feilet side. Neste side hentes fra siste vellykkede side, og «Prøv igjen» gjentar den feilede siden uten å hoppe over aktiviteter.
 
 ## Avgrensning
 
