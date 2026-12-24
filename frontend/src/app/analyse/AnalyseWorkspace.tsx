@@ -337,6 +337,10 @@ function SammenhengerPanel() {
       ))}
       <p className="text-xs text-slate-500">
         Avansert manuell X/Y:{" "}
+        <Link href="/formutvikling" className="underline">
+          Formutvikling
+        </Link>
+        {" · "}
         <Link href="/sammenhenger" className="underline">
           /sammenhenger
         </Link>
