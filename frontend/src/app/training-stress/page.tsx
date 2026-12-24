@@ -15,6 +15,7 @@ import {
   formatChartNumber,
   formatDurationMinutes,
 } from '@/lib/chartFormatters';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 
 interface Summary {
   current_ctl: number | null;
@@ -240,7 +241,7 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
       <h2>Belastning {formatChartAxisDate(end, 'dayMonthYear')}</h2>
       <Metrics>
         <div>
-          <dt>Langsiktig (CTL)</dt>
+          <dt>Langsiktig (CTL) <InfoTooltip metric="ctl" /></dt>
           <MetricValue
             value={summary.current_ctl}
             change={summary.ctl_change_7d}
@@ -249,7 +250,7 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
           />
         </div>
         <div>
-          <dt>Kortsiktig (ATL)</dt>
+          <dt>Kortsiktig (ATL) <InfoTooltip metric="atl" /></dt>
           <MetricValue
             value={summary.current_atl}
             change={summary.atl_change_7d}
@@ -258,7 +259,7 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
           />
         </div>
         <div>
-          <dt>Balanse (CTL − ATL)</dt>
+          <dt>Balanse (CTL − ATL) <InfoTooltip metric="tsb" /></dt>
           <MetricValue
             value={summary.current_form}
             change={summary.form_change_7d}
@@ -271,7 +272,7 @@ function LoadSummary({ summary, end }: { summary: Summary; end: string }) {
       {summary.trend_summary && <p>{summary.trend_summary}</p>}
       {!summary.trend_summary && summary.trend_comparison_reason && <p>{summary.trend_comparison_reason}</p>}
       {summary.current_ctl == null && <p>Det mangler data for den siste dagen i perioden.</p>}
-      <h2>Hele perioden i TSS</h2>
+      <h2>Hele perioden i TSS <InfoTooltip metric="tss" /></h2>
       <Metrics>
         <div><dt>Sum for kjente dager</dt><dd>{metric(summary.total_tss_period)}</dd></div>
         <div><dt>Snitt per kjent kalenderdag</dt><dd>{metric(summary.avg_daily_load)}</dd></div>

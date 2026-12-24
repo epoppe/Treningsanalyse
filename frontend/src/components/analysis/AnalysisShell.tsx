@@ -150,7 +150,7 @@ export function AnalysisFiltersBar() {
 export function AnalysisTabs() {
   const { state, setParams } = useAnalysisUrlState();
   return (
-    <nav className="flex gap-1 border-b border-slate-200" aria-label="Analysefaner">
+    <nav className="flex max-w-full gap-1 overflow-x-auto border-b border-slate-200" aria-label="Analysefaner">
       {TABS.map((t) => (
         <button
           key={t.id}

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import HrvChart from '../../components/HrvChart';
 import { useHrvData } from '../../hooks/useHealthData';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { subMonths, startOfYear, format } from 'date-fns';
 import {
   MetricAlert,
@@ -88,10 +89,14 @@ export default function HrvPage() {
   }
 
   return (
-    <MetricPageLayout
+      <MetricPageLayout
       title="HRV"
       subtitle="Nattlig HRV, 7-dagers snitt og normalområde"
     >
+      <p className="text-sm text-slate-600">
+        Nattlig HRV
+        <InfoTooltip metric="hrv" />
+      </p>
       <MetricFilterCard>
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-wrap gap-2">

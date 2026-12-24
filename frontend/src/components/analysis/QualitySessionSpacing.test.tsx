@@ -77,7 +77,7 @@ beforeEach(() => {
 
 it("henter ikke analysen før aktivering", () => {
   render(<QualitySessionSpacing targetHrBpm={150} />);
-  expect(screen.getByRole("heading", { name: "Tid mellom kvalitetsøkter" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /Tid mellom kvalitetsøkter/ })).toBeInTheDocument();
   expect(calls.every((call) => call.enabled === false)).toBe(true);
   expect(screen.queryByText("Gyldige øktpar: 0")).not.toBeInTheDocument();
 });

@@ -31,7 +31,8 @@ const ActivityViewControls: React.FC<ActivityViewControlsProps> = ({
         boxSizing: 'border-box',
         alignItems: 'center',
         justifyContent: 'space-between',
-        flexWrap: 'nowrap',
+        flexWrap: 'wrap',
+        gap: '0.75rem',
         border: '1px solid rgba(226, 232, 240, 0.9)',
         borderRadius: '18px',
         background: '#f8fafc',
@@ -39,7 +40,7 @@ const ActivityViewControls: React.FC<ActivityViewControlsProps> = ({
         boxShadow: '0 4px 14px rgba(15, 23, 42, 0.05)',
       }}
     >
-      <div className="flex flex-nowrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {timeFilters.map((filter) => {
           const isActive = currentTimeFilter === filter.value;
           return (
@@ -51,7 +52,7 @@ const ActivityViewControls: React.FC<ActivityViewControlsProps> = ({
               disabled={isRefreshing}
               onClick={() => onTimeFilterChange?.(filter.value)}
               style={{
-                minWidth: '9rem',
+                minWidth: '7.5rem',
                 display: 'inline-flex',
                 justifyContent: 'center',
                 padding: '0.45rem 1rem',
@@ -96,7 +97,7 @@ const ActivityViewControls: React.FC<ActivityViewControlsProps> = ({
 
       {activityCount && (
         <span
-          className="whitespace-nowrap text-sm font-semibold"
+          className="text-sm font-semibold"
           style={{ fontSize: '0.875rem', color: '#1e293b' }}
         >
           {activityCount}

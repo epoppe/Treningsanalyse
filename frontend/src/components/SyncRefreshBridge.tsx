@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAppDispatch } from "@/store/hooks";
 import { useSyncListener } from "@/hooks/useSyncListener";
 import { todayKeys } from "@/hooks/useTodayDashboard";
+import { garminCoverageKeys } from "@/hooks/useGarminCoverage";
 import {
   comparableSessionsKeys,
   historicalSupportKeys,
@@ -69,6 +70,7 @@ export function SyncRefreshBridge() {
       queryClient.invalidateQueries({ queryKey: ["recommendation-history"] });
       queryClient.invalidateQueries({ queryKey: historicalSupportKeys.all });
       queryClient.invalidateQueries({ queryKey: comparableSessionsKeys.all });
+      queryClient.invalidateQueries({ queryKey: garminCoverageKeys.all, refetchType: "none" });
     },
     [dispatch, pushToast, queryClient, setLastWhatChanged, setPostSyncSummary],
   );

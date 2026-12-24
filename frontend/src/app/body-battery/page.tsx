@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../utils/api';
 import BodyBatteryChart from '../../components/BodyBatteryChart';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { format, subDays, subMonths } from 'date-fns';
 import {
   MetricAlert,
@@ -102,6 +103,10 @@ const BodyBatteryPage: React.FC = () => {
       title="Body Battery"
       subtitle="Energireserve gjennom dagen (skala 0–100)"
     >
+      <p className="text-sm text-slate-600">
+        Body Battery
+        <InfoTooltip metric="body_battery" />
+      </p>
       <MetricFilterCard>
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-wrap gap-2">

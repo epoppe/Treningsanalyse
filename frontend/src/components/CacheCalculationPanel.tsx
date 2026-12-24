@@ -196,36 +196,36 @@ export default function CacheCalculationPanel() {
         <StatsContainer>
           <StatRow>
             <StatLabel>Totalt aktiviteter:</StatLabel>
-            <StatValue>{stats.total_activities}</StatValue>
+            <StatValue>{stats.total_activities ?? '—'}</StatValue>
           </StatRow>
           <StatRow>
             <StatLabel>TSS (Training Stress):</StatLabel>
             <StatValue>
-              {stats.cached_values.tss?.count || 0} ({stats.cached_values.tss?.percentage || 0}%)
+              {stats.cached_values.tss?.count ?? '—'} ({stats.cached_values.tss?.percentage ?? '—'}%)
             </StatValue>
           </StatRow>
           <StatRow>
             <StatLabel>Power (Løpekraft):</StatLabel>
             <StatValue>
-              {stats.cached_values.power?.count || 0} ({stats.cached_values.power?.percentage || 0}%)
+              {stats.cached_values.power?.count ?? '—'} ({stats.cached_values.power?.percentage ?? '—'}%)
             </StatValue>
           </StatRow>
           <StatRow>
             <StatLabel>Løpsøkonomi:</StatLabel>
             <StatValue>
-              {stats.cached_values.running_economy?.count || 0} ({stats.cached_values.running_economy?.percentage || 0}%)
+              {stats.cached_values.running_economy?.count ?? '—'} ({stats.cached_values.running_economy?.percentage ?? '—'}%)
             </StatValue>
           </StatRow>
           <StatRow>
             <StatLabel>Negative Split:</StatLabel>
             <StatValue>
-              {stats.cached_values.negative_split?.count || 0} ({stats.cached_values.negative_split?.percentage || 0}%)
+              {stats.cached_values.negative_split?.count ?? '—'} ({stats.cached_values.negative_split?.percentage ?? '—'}%)
             </StatValue>
           </StatRow>
           <StatRow>
             <StatLabel>Decoupling:</StatLabel>
             <StatValue>
-              {stats.cached_values.decoupling?.count || 0} ({stats.cached_values.decoupling?.percentage || 0}%)
+              {stats.cached_values.decoupling?.count ?? '—'} ({stats.cached_values.decoupling?.percentage ?? '—'}%)
             </StatValue>
           </StatRow>
         </StatsContainer>

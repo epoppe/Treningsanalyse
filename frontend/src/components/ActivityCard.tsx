@@ -2,6 +2,7 @@
 
 import { memo } from 'react';
 import { useRouter } from 'next/navigation';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { Activity } from '../types';
 
 // Utility functions
@@ -76,14 +77,14 @@ const formatHrv = (hrv?: number | null) => {
   return `${Math.round(hrv)}`;
 };
 
-const formatAerobicEffect = (aerobicEffect?: number) => {
-  if (!aerobicEffect || aerobicEffect <= 0) return '0';
-  return aerobicEffect.toFixed(1);
+const formatAerobicEffect = (aerobicEffect?: number | null) => {
+  if (aerobicEffect == null || Number.isNaN(aerobicEffect)) return '—';
+  return aerobicEffect.toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 };
 
-const formatAnaerobicEffect = (anaerobicEffect?: number) => {
-  if (!anaerobicEffect || anaerobicEffect <= 0) return '0';
-  return anaerobicEffect.toFixed(1);
+const formatAnaerobicEffect = (anaerobicEffect?: number | null) => {
+  if (anaerobicEffect == null || Number.isNaN(anaerobicEffect)) return '—';
+  return anaerobicEffect.toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 };
 
 const formatTSS = (tss?: number | null) => {
@@ -272,6 +273,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
     {
       key: 'running_economy',
       label: 'Løps-\nøkonomi',
+      tooltip: 'running_economy',
       value: formatRunningEconomy(calculateRunningEconomy(activity.averageSpeed, activity.averageHR, activity.activityType), activity.activityType)
     },
     {
@@ -283,18 +285,21 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
     {
       key: 'decoupling',
       label: 'Decoupling',
+      tooltip: 'hr_drift',
       value: formatDecoupling(activity.decouplingPercent),
       rawValue: activity.decouplingPercent
     },
     {
       key: 'aerobic_effect',
       label: 'Aerob effekt',
+      tooltip: 'aerobic_training_effect',
       value: formatAerobicEffect(activity.totalTrainingEffect),
       rawValue: activity.totalTrainingEffect
     },
     {
       key: 'anaerobic_effect',
       label: 'Anaerob effekt',
+      tooltip: 'anaerobic_training_effect',
       value: formatAnaerobicEffect(activity.totalAnaerobicTrainingEffect),
       rawValue: activity.totalAnaerobicTrainingEffect
     },
@@ -307,24 +312,28 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
     {
       key: 'tss',
       label: 'TSS',
+      tooltip: 'tss',
       value: formatTSS(activity.trainingStressScore),
       rawValue: activity.trainingStressScore ?? null
     },
     {
       key: 'hrv',
       label: 'HRV',
+      tooltip: 'hrv',
       value: isLoadingHrv ? 'Laster...' : formatHrv(hrvValue),
       rawValue: hrvValue
     },
     {
       key: 'lactateThresholdSpeed',
       label: 'Lactate Threshold',
+      tooltip: 'lactate_threshold',
       value: formatLactateThreshold(activity.lactateThresholdSpeed),
       rawValue: activity.lactateThresholdSpeed
     },
     {
       key: 'vo2_max',
       label: 'VO2 Max',
+      tooltip: 'vo2max',
       value: formatVO2Max(
         activity.vO2MaxValue,
         activity.vO2MaxPreciseValue,
@@ -365,7 +374,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
           style={{
             display: 'grid',
             gap: '8px',
-            gridTemplateColumns: 'repeat(14, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(4.75rem, 1fr))',
             paddingBottom: '0.25rem',
           }}
         >
@@ -396,6 +405,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ activity, hrvValue, isLoadi
                 }}
               >
                 {stat.label}
+                {'tooltip' in stat && stat.tooltip ? <InfoTooltip metric={stat.tooltip} /> : null}
               </div>
               <div
                 className="text-xs font-semibold"

@@ -80,7 +80,7 @@ function payload(overrides: Partial<ThresholdTimePayload> = {}): ThresholdTimePa
 describe("ThreeZoneIntensityDistribution", () => {
   it("shows zones, bounds, duration and estimated LT1", () => {
     render(<ThreeZoneIntensityDistribution distribution={distribution()} />);
-    expect(screen.getByRole("heading", { name: "Intensitetsfordeling" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Intensitetsfordeling/ })).toBeInTheDocument();
     expect(screen.getByText("≤144 bpm")).toBeInTheDocument();
     expect(screen.getByText("145–170 bpm")).toBeInTheDocument();
     expect(screen.getByText(">170 bpm")).toBeInTheDocument();
@@ -167,7 +167,7 @@ describe("ThresholdTimeSection intensity integration", () => {
       json: async () => payload(),
     });
     const { rerender } = render(<ThresholdTimeSection activityId="42" />);
-    expect(await screen.findByRole("heading", { name: "Intensitetsfordeling" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Intensitetsfordeling/ })).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledTimes(1);
 
     global.fetch = jest.fn().mockResolvedValue({
@@ -178,7 +178,7 @@ describe("ThresholdTimeSection intensity integration", () => {
     rerender(<ThresholdTimeSection activityId="43" />);
     expect(await screen.findByText("Historisk terskelpuls: 170 bpm")).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.queryByRole("heading", { name: "Intensitetsfordeling" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /Intensitetsfordeling/ })).not.toBeInTheDocument();
     });
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });

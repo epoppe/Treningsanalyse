@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import type {
   IndividualLoadRangeGroup,
   IndividualLoadRangeHalfSummary,
@@ -163,6 +164,7 @@ export default function LoadDoseResponse({ doseResponse, validBlockCount, indivi
                   <p className="font-medium">{GROUP_LABELS[group.group_id] || group.group_id}</p>
                   <p>
                     Kvartiler: {formatSignedPercent(group.q1_speed_change_pct)} til {formatSignedPercent(group.q3_speed_change_pct)}.
+                    <InfoTooltip metric="iqr" />
                     {" "}
                     Min–maks: {formatRange(group.min_speed_change_pct, group.max_speed_change_pct)}.
                   </p>

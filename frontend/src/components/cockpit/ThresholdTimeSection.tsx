@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ThreeZoneIntensityDistribution } from "@/components/cockpit/ThreeZoneIntensityDistribution";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { fetchThresholdTime } from "@/dashboard/thresholdTimeApi";
 import type { ThresholdTimePayload, ThresholdTimeQuality } from "@/types/thresholdTime";
 
@@ -71,6 +72,7 @@ export function ThresholdTimeSection({ activityId }: { activityId: string }) {
     >
       <h3 id="threshold-time-heading" className="text-sm font-semibold text-slate-900">
         Tid nær terskelpuls
+        <InfoTooltip metric="threshold_time" />
       </h3>
       {!payload && !error ? <p className="mt-2 text-sm text-slate-600">Laster tid nær terskelpuls…</p> : null}
       {error ? <p className="mt-2 text-sm text-red-700">{error}</p> : null}

@@ -15,6 +15,7 @@ import {
   MetricPageLayout,
   MetricPrimaryButton,
 } from '@/components/layout/MetricPageLayout';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 
 function readinessTone(score: number): string {
   if (score >= 60) return 'text-emerald-700';
@@ -93,6 +94,7 @@ export default function DagligReadinessPage() {
           <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
               Status
+              <InfoTooltip metric="training_readiness" />
             </p>
             <p className={`mt-2 text-3xl font-semibold tabular-nums ${readinessTone(readinessData.total_score)}`}>
               {Math.round(readinessData.total_score)}

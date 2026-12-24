@@ -1,6 +1,7 @@
 "use client";
 
 import { formatNbNumber, formatSignedPercent } from "@/components/analysis/trainingResponseScatterUtils";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import Lt1Sensitivity from "@/components/analysis/Lt1Sensitivity";
 import type { IntensityPatternGroup, IntensityPatternResponse, Lt1SensitivityResponse } from "@/types/analysis";
 
@@ -73,7 +74,9 @@ export default function IntensityPatternComparison({
           <p className="mt-2 text-xs text-slate-700">{comparisonText(response)}</p>
           <p className="mt-1 text-xs text-slate-600">
             Polarisert mønster: {response.primary_comparison.polarized_block_count} perioder.
+            <InfoTooltip metric="polarized_pattern" />
             Pyramidalt mønster: {response.primary_comparison.pyramidal_block_count} perioder.
+            <InfoTooltip metric="pyramidal_pattern" />
             Sammenligning krever minst {response.primary_comparison.minimum_valid_blocks} gyldige perioder
             og minst {response.primary_comparison.minimum_blocks_per_pattern} perioder i hver av de to mønstrene.
           </p>
@@ -87,7 +90,7 @@ export default function IntensityPatternComparison({
                   <tr className="border-b border-slate-200 text-slate-500">
                     <th className="py-1 pr-2 font-medium">Intensitetsfordeling</th>
                     <th className="py-1 pr-2 font-medium">Antall perioder</th>
-                    <th className="py-1 pr-2 font-medium">Median fartsendring</th>
+                    <th className="py-1 pr-2 font-medium">Median fartsendring <InfoTooltip metric="median" /></th>
                     <th className="py-1 font-medium">Ukentlig løpstid</th>
                   </tr>
                 </thead>

@@ -1,6 +1,7 @@
 "use client";
 
 import type { DurationCurvePayload, IntensityDistributionPayload } from "@/types/analysis";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
   CHART_MARGIN,
   chartColor,
@@ -66,7 +67,10 @@ export function IntensityDistributionPanel({
   const { keys, rows } = data ? mergeZoneSeries(data) : { keys: [], rows: [] };
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h2 className="text-sm font-semibold text-slate-900">Intensitetsfordeling</h2>
+      <h2 className="text-sm font-semibold text-slate-900">
+        Intensitetsfordeling
+        <InfoTooltip metric="intensity_distribution" />
+      </h2>
       <p className="mt-0.5 text-[11px] text-slate-500">
         Andel tid i sone 1/2/3 — nyttig for å se om fordelingen endret seg før formendring
       </p>
@@ -116,7 +120,7 @@ export function IntensityDistributionPanel({
 
 export function DurationCurvePanel({ data }: { data?: DurationCurvePayload }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="max-w-full min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="text-sm font-semibold text-slate-900">Varighetskurve</h2>
       <p className="mt-0.5 text-[11px] text-slate-500">
         Nåværende vs forrige år vs beste i perioden
@@ -124,7 +128,7 @@ export function DurationCurvePanel({ data }: { data?: DurationCurvePayload }) {
       {!data?.curves?.length ? (
         <p className="mt-3 text-xs text-slate-500">Ingen duration-curve historikk.</p>
       ) : (
-        <div className="mt-2 overflow-x-auto">
+        <div className="mt-2 max-w-full overflow-x-auto">
           <table className="w-full min-w-[420px] text-left text-xs">
             <thead>
               <tr className="text-[10px] uppercase tracking-wide text-slate-500">
