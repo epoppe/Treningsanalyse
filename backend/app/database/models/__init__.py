@@ -9,6 +9,17 @@ from .activity import (
     ActivityRouteMatch,
 )
 from .route import RouteGroup, RouteIndexJob, RouteMatchOverride, RouteMembership
+from .records import (
+    RecordDefinition,
+    RecordCandidate,
+    RecordHistory,
+    RecordAchievement,
+    RecordOverride,
+    RecordProcessingState,
+    RecordMilestone,
+    RecordAthleteProfile,
+    RecordIndexJob,
+)
 from .segment import (
     Segment,
     SegmentActivityState,
@@ -107,4 +118,13 @@ __all__ = [
     'CoachingModelRegistryEntry',
     'ShadowRecommendation',
     'ValidationRun',
+    'RecordDefinition',
+    'RecordCandidate',
+    'RecordHistory',
+    'RecordAchievement',
+    'RecordOverride',
+    'RecordProcessingState',
+    'RecordMilestone',
+    'RecordAthleteProfile',
+    'RecordIndexJob',
 ]

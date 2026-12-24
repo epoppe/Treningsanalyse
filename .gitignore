@@ -200,6 +200,7 @@ test_*.py
 !backend/tests/test_grade_hr_model.py
 !backend/tests/test_combined_hr_adjustment.py
 !backend/tests/test_performance_adjustments.py
+!backend/tests/test_personal_records.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py
@@ -280,6 +281,10 @@ test_*.py
 !docs/PERFORMANCE_ADJUSTMENTS.md
 !docs/TEMPERATURE_MODEL.md
 !docs/ADJUSTMENT_VALIDATION.md
+!docs/PERSONAL_RECORDS.md
+!docs/RECORD_DEFINITIONS.md
+!docs/RECORD_QUALITY.md
+!docs/RECORD_VALIDATION.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

@@ -9,6 +9,7 @@ import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
 import dynamic from "next/dynamic";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
 import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
+import { ActivityAchievements } from "@/components/records/ActivityAchievements";
 
 const RouteMatchesCard = dynamic(
   () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
@@ -124,6 +125,9 @@ const ActivityDetailPage = () => {
           Spill av løpetur
         </Link>
         <ActivityAdjustmentNote activityId={String(id)} />
+        <div className="mt-3">
+          <ActivityAchievements activityId={String(id)} />
+        </div>
       </header>
 
       <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">

@@ -342,6 +342,10 @@ function SammenhengerPanel() {
           Formutvikling
         </Link>
         {" · "}
+        <Link href="/rekorder" className="underline">
+          Mine rekorder
+        </Link>
+        {" · "}
         <Link href="/sammenhenger" className="underline">
           /sammenhenger
         </Link>

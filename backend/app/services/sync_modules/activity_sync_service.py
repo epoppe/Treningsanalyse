@@ -665,6 +665,27 @@ class ActivitySyncService:
         summary["metrics_calculated"] = metrics
         summary.update(aggregate_confidence(summary, metrics))
 
+    def _run_record_batch(self, summary: dict, activity_ids: list[str]) -> None:
+        """Oppdater rekordarkivet etter FIT. Feil skal ikke rulle tilbake grunndata."""
+        from ..records.record_index_service import process_activity
+
+        unique_ids = list(dict.fromkeys(str(activity_id) for activity_id in activity_ids if activity_id))
+        processed = 0
+        failed = 0
+        for activity_id in unique_ids:
+            try:
+                process_activity(self.db, self.storage, activity_id, historical=False)
+                processed += 1
+            except Exception:
+                self.db.rollback()
+                failed += 1
+                logger.warning("Rekordanalyse feilet for aktivitet %s", activity_id, exc_info=True)
+        summary["record_archive"] = {
+            "processed": processed,
+            "failed": failed,
+            "total_activities": len(unique_ids),
+        }
+
     async def _run_steady_segment_batch(self, summary: dict, fresh_ids: list[str]) -> None:
         """Segmentfeil skal ikke endre metrikk-confidence eller stoppe synken."""
         from .steady_segment_sync import empty_segment_summary, run_steady_segment_batch
@@ -760,6 +781,7 @@ class ActivitySyncService:
         if skip_fit_download:
             summary["metrics_calculated"] = {"skipped": True, "total_activities": len(fresh)}
             summary.update(aggregate_confidence(confidence_payload(self.db)))
+            self._run_record_batch(summary, fresh)
             return summary
         if summary["success"] and candidates and "fit_data_result" not in summary:
             try:
@@ -773,6 +795,7 @@ class ActivitySyncService:
         if candidates:
             summary.setdefault("fit_data_result", {}).setdefault("remaining_count", len(candidates))
         await self._run_isolated_metric_batch(summary, merge_pending_metric_ids(self.db, fresh))
+        self._run_record_batch(summary, fresh)
         await self._run_steady_segment_batch(summary, fresh)
         if summary["success"] and summary.get("metrics_confidence") == "reduced":
             summary["status"] = "Fullført med ufullstendige metrikker"

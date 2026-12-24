@@ -299,6 +299,18 @@ class FitSyncService:
                 except Exception as exc:
                     logger.warning("Kunne ikke matche segmenter for aktivitet %s: %s", activity_id, exc)
                 try:
+                    from app.services.records.record_index_service import process_activity
+
+                    record_result = process_activity(
+                        self.sync_service.db,
+                        self.sync_service.storage,
+                        str(activity_id),
+                        historical=False,
+                    )
+                    logger.info("Rekordanalyse for aktivitet %s: %s", activity_id, record_result.get("status"))
+                except Exception as exc:
+                    logger.warning("Kunne ikke oppdatere rekordarkiv for aktivitet %s: %s", activity_id, exc)
+                try:
                     weather_changed = await self.sync_service.sync_activity_weather_for_activity(
                         str(activity_id),
                         force_refresh=True,

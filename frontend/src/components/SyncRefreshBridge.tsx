@@ -67,6 +67,7 @@ export function SyncRefreshBridge() {
       queryClient.invalidateQueries({ queryKey: ["analysis"] });
       queryClient.invalidateQueries({ queryKey: planKeys.all });
       queryClient.invalidateQueries({ queryKey: ["activities"] });
+      queryClient.invalidateQueries({ queryKey: ["records"] });
       queryClient.invalidateQueries({ queryKey: ["recommendation-history"] });
       queryClient.invalidateQueries({ queryKey: historicalSupportKeys.all });
       queryClient.invalidateQueries({ queryKey: comparableSessionsKeys.all });

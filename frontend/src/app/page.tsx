@@ -15,6 +15,7 @@ import { ConnectionStatus } from "@/components/cockpit/ConnectionStatus";
 import { useWhatChanged } from "@/hooks/useDashboard";
 import { useHighlights } from "@/hooks/useAnalysisWorkspace";
 import { useTodayDashboard } from "@/hooks/useTodayDashboard";
+import { RecentAchievements } from "@/components/records/RecentAchievements";
 
 export default function TodayCockpitPage() {
   const query = useTodayDashboard();
@@ -73,6 +74,7 @@ export default function TodayCockpitPage() {
       {data.data_quality_overview ? <DataQualityCard overview={data.data_quality_overview} /> : null}
 
       <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
+      <RecentAchievements />
 
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <NextWorkoutCard data={data} />
