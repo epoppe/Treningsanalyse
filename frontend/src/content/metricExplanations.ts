@@ -373,25 +373,25 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
   comparison_heart_rate: {
     id: "comparison_heart_rate",
     title: "Puls over tid",
-    text: "Viser hvordan pulsen utviklet seg gjennom de to øktene, målt fra hver aktivitets start.",
+    text: "Viser hvordan pulsen utviklet seg gjennom de valgte øktene, målt fra hver aktivitets start.",
     source: "garmin",
   },
   comparison_speed: {
     id: "comparison_speed",
     title: "Fart over tid",
-    text: "Viser registrert løpsfart ved samme forløpte tid i de to aktivitetene.",
+    text: "Viser registrert løpsfart ved samme forløpte tid i de valgte aktivitetene.",
     source: "garmin",
   },
   comparison_by_time: {
     id: "comparison_by_time",
     title: "Sammenligning etter tid",
-    text: "Begge øktene vises fra aktivitetens start. Du kan sammenligne puls og fart etter like lang forløpt tid.",
+    text: "De valgte øktene vises fra aktivitetens start. Du kan sammenligne puls og fart etter like lang forløpt tid.",
     source: "computed",
   },
   comparison_by_distance: {
     id: "comparison_by_distance",
     title: "Sammenligning etter distanse",
-    text: "Begge øktene vises etter registrert distanse. Du kan sammenligne puls og fart etter like mange tilbakelagte kilometer.",
+    text: "De valgte øktene vises etter registrert distanse. Du kan sammenligne puls og fart etter like mange tilbakelagte kilometer.",
     source: "garmin",
   },
   comparison_synced_marker: {

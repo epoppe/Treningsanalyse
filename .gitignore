@@ -86,6 +86,8 @@ Thumbs.db
 !frontend/src/lib/timelineSeries.test.ts
 !frontend/src/utils/activityComparison.test.ts
 !frontend/src/utils/activityComparisonDistance.test.ts
+!frontend/src/utils/activityComparisonSelection.test.ts
+!frontend/src/components/cockpit/ActivityComparisonPicker.test.tsx
 *.spec.js
 *.spec.ts
 
@@ -130,6 +132,7 @@ test_*.py
 !backend/tests/test_longitudinal_metric_integrity.py
 !backend/tests/test_metric_quality_report.py
 !backend/tests/test_activity_data_validation.py
+!backend/tests/test_activity_list_filters.py
 !backend/tests/test_metric_catalog_units.py
 !backend/tests/test_analysis_atomicity.py
 !backend/tests/test_garmin_auth.py

@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
-import { useComparisonAggregates, useComparisonDetails } from "@/hooks/useActivityComparison";
+import { useComparisonAggregates, useComparisonDetailsList } from "@/hooks/useActivityComparison";
 import type { Activity } from "@/types";
 import type { AsyncLoadState } from "@/utils/metricState";
 import {
-  CURRENT_COLOR,
   MISSING_VALUE,
-  PREVIOUS_COLOR,
   buildComparisonSeries,
   buildDistanceSeries,
+  comparisonStyle,
   difference,
   distanceLookupPoints,
   formatAxisValue,
@@ -19,6 +18,7 @@ import {
   prepareComparisonPoints,
   sameAxisRange,
   type ComparisonAxisMode,
+  type ComparisonSelection,
   type PreparedPoint,
   finiteNumber,
   formatDecimal,
@@ -45,13 +45,20 @@ const METHOD_NOTE =
   "Forskjeller i fart og puls kan påvirkes av blant annet terreng, temperatur, pauser og intensitet. Øktene sammenlignes her etter forløpt tid.";
 const DISTANCE_METHOD_NOTE =
   "Samme tilbakelagte distanse betyr ikke nødvendigvis samme geografiske posisjon. Ulike startpunkter, ruter og GPS-avvik kan påvirke sammenligningen.";
-const DISTANCE_UNAVAILABLE =
-  "Distansebasert sammenligning krever registrerte distansemålinger fra begge økter.";
+const MANUAL_NOTE =
+  "Manuelt valgte økter kan ha ulik rute, intensitet og treningsformål. Forskjellene bør tolkes i lys av dette.";
+const DISTANCE_FALLBACK =
+  "Distansebasert sammenligning krever registrerte distansemålinger fra referanseøkten og minst én synlig sammenligningsøkt.";
 
-function activityLabel(activity: Activity | null, fallbackId: string): string {
-  const name = activity?.activityName || `Aktivitet ${fallbackId}`;
-  const date = activity?.startTimeLocal ? formatDate(activity.startTimeLocal) : "ukjent dato";
-  return `${date} · ${name}`;
+interface ComparedActivity {
+  id: string;
+  role: string;
+  colorIndex: number;
+  source: "reference" | ComparisonSelection["source"];
+  activity: Activity | null;
+  details: FitRecord[];
+  detailsState: "loading" | "ready" | "missing" | "error";
+  retry?: () => void;
 }
 
 function formatDate(value: string): string {
@@ -60,118 +67,30 @@ function formatDate(value: string): string {
   return parsed.toLocaleDateString("nb-NO");
 }
 
+function shortDate(activity: Activity | null, fallbackId: string): string {
+  return activity?.startTimeLocal ? formatDate(activity.startTimeLocal) : fallbackId;
+}
+
+function activityLabel(item: ComparedActivity): string {
+  const name = item.activity?.activityName || `Aktivitet ${item.id}`;
+  const date = item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : "ukjent dato";
+  return `${date} · ${name}`;
+}
+
 function distanceKm(activity: Activity | null): number | null {
   const meters = finiteNumber(activity?.distance);
   return meters === null ? null : meters / 1000;
 }
 
-function paceSeconds(activity: Activity | null): number | null {
-  return finiteNumber(activity?.averagePace);
-}
-
-function speedKmh(activity: Activity | null): number | null {
-  return speedMpsToKmh(finiteNumber(activity?.averageSpeed));
-}
-
-interface TableRow {
-  label: string;
-  current: string;
-  previous: string;
-  delta: string;
-}
-
-function buildRows(current: Activity | null, previous: Activity | null): TableRow[] {
-  const currentDistance = distanceKm(current);
-  const previousDistance = distanceKm(previous);
-  const currentDuration = finiteNumber(current?.duration);
-  const previousDuration = finiteNumber(previous?.duration);
-  const currentSpeed = speedKmh(current);
-  const previousSpeed = speedKmh(previous);
-  const currentPace = paceSeconds(current);
-  const previousPace = paceSeconds(previous);
-  const currentHr = finiteNumber(current?.averageHR);
-  const previousHr = finiteNumber(previous?.averageHR);
-  const currentMaxHr = finiteNumber(current?.maxHR);
-  const previousMaxHr = finiteNumber(previous?.maxHR);
-  const currentAscent = finiteNumber(current?.totalAscent);
-  const previousAscent = finiteNumber(previous?.totalAscent);
-  const currentCadence = finiteNumber(current?.averageRunningCadenceInStepsPerMinute);
-  const previousCadence = finiteNumber(previous?.averageRunningCadenceInStepsPerMinute);
-  const currentAerobic = finiteNumber(current?.totalTrainingEffect);
-  const previousAerobic = finiteNumber(previous?.totalTrainingEffect);
-  const currentAnaerobic = finiteNumber(current?.totalAnaerobicTrainingEffect);
-  const previousAnaerobic = finiteNumber(previous?.totalAnaerobicTrainingEffect);
-  const currentTemp = finiteNumber(current?.temperature);
-  const previousTemp = finiteNumber(previous?.temperature);
-
-  return [
-    {
-      label: "Distanse",
-      current: formatDecimal(currentDistance, 2, " km"),
-      previous: formatDecimal(previousDistance, 2, " km"),
-      delta: formatSignedDecimal(difference(currentDistance, previousDistance), 2, " km"),
-    },
-    {
-      label: "Varighet",
-      current: formatDuration(currentDuration),
-      previous: formatDuration(previousDuration),
-      delta: formatSignedDuration(difference(currentDuration, previousDuration)),
-    },
-    {
-      label: "Gjennomsnittsfart",
-      current: formatDecimal(currentSpeed, 1, " km/t"),
-      previous: formatDecimal(previousSpeed, 1, " km/t"),
-      delta: formatSignedDecimal(difference(currentSpeed, previousSpeed), 1, " km/t"),
-    },
-    {
-      label: "Gjennomsnittstempo",
-      current: currentPace === null ? MISSING_VALUE : `${formatPaceSeconds(currentPace)} min/km`,
-      previous: previousPace === null ? MISSING_VALUE : `${formatPaceSeconds(previousPace)} min/km`,
-      delta: formatSignedPace(difference(currentPace, previousPace)),
-    },
-    {
-      label: "Gjennomsnittspuls",
-      current: currentHr === null ? MISSING_VALUE : `${Math.round(currentHr)} bpm`,
-      previous: previousHr === null ? MISSING_VALUE : `${Math.round(previousHr)} bpm`,
-      delta: formatSignedInteger(difference(currentHr, previousHr), " bpm"),
-    },
-    {
-      label: "Maksimal puls",
-      current: currentMaxHr === null ? MISSING_VALUE : `${Math.round(currentMaxHr)} bpm`,
-      previous: previousMaxHr === null ? MISSING_VALUE : `${Math.round(previousMaxHr)} bpm`,
-      delta: formatSignedInteger(difference(currentMaxHr, previousMaxHr), " bpm"),
-    },
-    {
-      label: "Høydemeter",
-      current: formatDecimal(currentAscent, 0, " m"),
-      previous: formatDecimal(previousAscent, 0, " m"),
-      delta: formatSignedDecimal(difference(currentAscent, previousAscent), 0, " m"),
-    },
-    {
-      label: "Gjennomsnittlig stegfrekvens",
-      current: currentCadence === null ? MISSING_VALUE : `${Math.round(currentCadence)} spm`,
-      previous: previousCadence === null ? MISSING_VALUE : `${Math.round(previousCadence)} spm`,
-      delta: formatSignedInteger(difference(currentCadence, previousCadence), " spm"),
-    },
-    {
-      label: "Aerob Training Effect",
-      current: formatDecimal(currentAerobic, 1),
-      previous: formatDecimal(previousAerobic, 1),
-      delta: formatSignedDecimal(difference(currentAerobic, previousAerobic), 1),
-    },
-    {
-      label: "Anaerob Training Effect",
-      current: formatDecimal(currentAnaerobic, 1),
-      previous: formatDecimal(previousAnaerobic, 1),
-      delta: formatSignedDecimal(difference(currentAnaerobic, previousAnaerobic), 1),
-    },
-    {
-      label: "Registrert temperatur",
-      current: formatDecimal(currentTemp, 1, " °C"),
-      previous: formatDecimal(previousTemp, 1, " °C"),
-      delta: formatSignedDecimal(difference(currentTemp, previousTemp), 1, " °C"),
-    },
-  ];
+function selectionSafe(items: ComparedActivity[], detailsTokens: Map<string, { details: FitRecord[]; token: number }>): string {
+  return items.map((item) => {
+    const previous = detailsTokens.get(item.id);
+    if (!previous || previous.details !== item.details) {
+      detailsTokens.set(item.id, { details: item.details, token: (previous?.token ?? 0) + 1 });
+    }
+    const token = detailsTokens.get(item.id)?.token ?? 0;
+    return `${item.id}:${item.detailsState}:${item.activity?.startTimeLocal ?? ""}:${token}`;
+  }).join("|");
 }
 
 function metricText(point: PreparedPoint | null, metric: "heart_rate" | "speed" | "pace" | "elapsed" | "distance"): string {
@@ -186,177 +105,183 @@ function metricText(point: PreparedPoint | null, metric: "heart_rate" | "speed" 
   return point.distanceM === null ? MISSING_VALUE : `${formatDecimal(point.distanceM / 1000, 2)} km`;
 }
 
-function MarkerReadout({
-  mode,
-  markerX,
-  currentLookup,
-  previousLookup,
-}: {
-  mode: ComparisonAxisMode;
-  markerX: number | null;
-  currentLookup: PreparedPoint[];
-  previousLookup: PreparedPoint[];
-}) {
-  const target = markerX === null ? null : mode === "distance" ? markerX * 1000 : markerX;
-  const current = target === null ? null : lookupKeyedPoint(currentLookup, mode, target);
-  const previous = target === null ? null : lookupKeyedPoint(previousLookup, mode, target);
-  const rows = mode === "distance"
-    ? [
-        ["Puls", metricText(current, "heart_rate"), metricText(previous, "heart_rate")],
-        ["Fart", metricText(current, "speed"), metricText(previous, "speed")],
-        ["Tempo", metricText(current, "pace"), metricText(previous, "pace")],
-        ["Forløpt tid", metricText(current, "elapsed"), metricText(previous, "elapsed")],
-      ]
-    : [
-        ["Registrert distanse", metricText(current, "distance"), metricText(previous, "distance")],
-        ["Puls", metricText(current, "heart_rate"), metricText(previous, "heart_rate")],
-        ["Fart", metricText(current, "speed"), metricText(previous, "speed")],
-        ["Tempo", metricText(current, "pace"), metricText(previous, "pace")],
-      ];
-
-  return (
-    <div className="rounded-lg border border-slate-200 px-3 py-2 text-sm" data-testid="comparison-marker-readout">
-      <p className="font-medium text-slate-900">
-        {mode === "distance" ? "Distanse" : "Forløpt tid"}: {markerX === null ? MISSING_VALUE : formatAxisValue(mode, markerX)}
-      </p>
-      <table className="mt-2 w-full text-left text-xs">
-        <thead>
-          <tr className="text-slate-500">
-            <th className="py-1 font-medium"> </th>
-            <th className="py-1 font-medium" style={{ color: CURRENT_COLOR }}>Aktuell</th>
-            <th className="py-1 font-medium" style={{ color: PREVIOUS_COLOR }}>Tidligere</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row[0]}>
-              <th className="py-1 pr-2 font-normal text-slate-700">{row[0]}</th>
-              <td className="py-1 pr-2 tabular-nums">{row[1]}</td>
-              <td className="py-1 tabular-nums">{row[2]}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+function metricValues(activity: Activity | null): Record<string, { text: string; number: number | null }> {
+  const distance = distanceKm(activity);
+  const duration = finiteNumber(activity?.duration);
+  const speed = speedMpsToKmh(finiteNumber(activity?.averageSpeed));
+  const pace = finiteNumber(activity?.averagePace);
+  const hr = finiteNumber(activity?.averageHR);
+  const maxHr = finiteNumber(activity?.maxHR);
+  const ascent = finiteNumber(activity?.totalAscent);
+  const cadence = finiteNumber(activity?.averageRunningCadenceInStepsPerMinute);
+  const aerobic = finiteNumber(activity?.totalTrainingEffect);
+  const anaerobic = finiteNumber(activity?.totalAnaerobicTrainingEffect);
+  const temperature = finiteNumber(activity?.temperature);
+  return {
+    Distanse: { text: formatDecimal(distance, 2, " km"), number: distance },
+    Varighet: { text: formatDuration(duration), number: duration },
+    Gjennomsnittsfart: { text: formatDecimal(speed, 1, " km/t"), number: speed },
+    Gjennomsnittstempo: {
+      text: pace === null ? MISSING_VALUE : `${formatPaceSeconds(pace)} min/km`,
+      number: pace,
+    },
+    Gjennomsnittspuls: { text: hr === null ? MISSING_VALUE : `${Math.round(hr)} bpm`, number: hr },
+    "Maksimal puls": { text: maxHr === null ? MISSING_VALUE : `${Math.round(maxHr)} bpm`, number: maxHr },
+    Høydemeter: { text: formatDecimal(ascent, 0, " m"), number: ascent },
+    "Gjennomsnittlig stegfrekvens": {
+      text: cadence === null ? MISSING_VALUE : `${Math.round(cadence)} spm`,
+      number: cadence,
+    },
+    "Aerob Training Effect": { text: formatDecimal(aerobic, 1), number: aerobic },
+    "Anaerob Training Effect": { text: formatDecimal(anaerobic, 1), number: anaerobic },
+    "Registrert temperatur": { text: formatDecimal(temperature, 1, " °C"), number: temperature },
+  };
 }
 
-function Identity({
-  role,
-  color,
-  marker,
-  activity,
-  fallbackId,
-}: {
-  role: string;
-  color: string;
-  marker: string;
-  activity: Activity | null;
-  fallbackId: string;
-}) {
-  return (
-    <div className="min-w-0 rounded-lg border border-slate-200 px-3 py-2">
-      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide" style={{ color }}>
-        <span aria-hidden="true">{marker}</span>
-        {role}
-      </p>
-      <p className="mt-1 truncate text-sm font-medium text-slate-900">
-        {activity?.activityName || `Aktivitet ${fallbackId}`}
-      </p>
-      <p className="text-xs text-slate-600">
-        {activity?.startTimeLocal ? formatDate(activity.startTimeLocal) : MISSING_VALUE}
-        {" · "}
-        {formatDecimal(distanceKm(activity), 2, " km")}
-        {" · "}
-        {formatDuration(finiteNumber(activity?.duration))}
-      </p>
-    </div>
-  );
+const METRIC_LABELS = [
+  "Distanse",
+  "Varighet",
+  "Gjennomsnittsfart",
+  "Gjennomsnittstempo",
+  "Gjennomsnittspuls",
+  "Maksimal puls",
+  "Høydemeter",
+  "Gjennomsnittlig stegfrekvens",
+  "Aerob Training Effect",
+  "Anaerob Training Effect",
+  "Registrert temperatur",
+];
+
+function deltaText(label: string, current: number | null, previous: number | null): string {
+  const delta = difference(current, previous);
+  if (label === "Distanse") return formatSignedDecimal(delta, 2, " km");
+  if (label === "Varighet") return formatSignedDuration(delta);
+  if (label === "Gjennomsnittsfart") return formatSignedDecimal(delta, 1, " km/t");
+  if (label === "Gjennomsnittstempo") return formatSignedPace(delta);
+  if (label === "Gjennomsnittspuls" || label === "Maksimal puls") return formatSignedInteger(delta, " bpm");
+  if (label === "Høydemeter") return formatSignedDecimal(delta, 0, " m");
+  if (label === "Gjennomsnittlig stegfrekvens") return formatSignedInteger(delta, " spm");
+  if (label === "Registrert temperatur") return formatSignedDecimal(delta, 1, " °C");
+  return formatSignedDecimal(delta, 1);
 }
 
 export function ActivityComparison({
   currentActivityId,
-  comparisonActivityId,
+  comparisons,
   currentDetails,
   currentDetailsState,
+  onRemove,
   onClose,
 }: {
   currentActivityId: string;
-  comparisonActivityId: string;
+  comparisons: ComparisonSelection[];
   currentDetails: FitRecord[];
   currentDetailsState: AsyncLoadState;
+  onRemove: (activityId: string) => void;
   onClose: () => void;
 }) {
-  const aggregates = useComparisonAggregates(currentActivityId, comparisonActivityId);
-  const previousDetails = useComparisonDetails(comparisonActivityId);
-
-  const current = aggregates.data?.current ?? null;
-  const previous = aggregates.data?.previous ?? null;
-  const rows = useMemo(() => buildRows(current, previous), [current, previous]);
-
+  const comparisonIds = comparisons.map((item) => item.activityId);
+  const aggregates = useComparisonAggregates(currentActivityId, comparisonIds);
+  const detailQueries = useComparisonDetailsList(comparisonIds);
   const [axisMode, setAxisMode] = useState<ComparisonAxisMode>("time");
   const [markerX, setMarkerX] = useState<number | null>(null);
   const [markerPinned, setMarkerPinned] = useState(false);
   const [xRange, setXRange] = useState<[number, number] | null>(null);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const markerFrame = useRef<number | null>(null);
   const pendingMarker = useRef<number | null>(null);
   const markerPinnedRef = useRef(false);
   const xRangeRef = useRef<[number, number] | null>(null);
+  const preparedCache = useRef(new Map<string, { start: unknown; details: FitRecord[]; points: PreparedPoint[] }>());
+  const detailsTokens = useRef(new Map<string, { details: FitRecord[]; token: number }>());
   markerPinnedRef.current = markerPinned;
   xRangeRef.current = xRange;
 
-  const currentPoints = useMemo(
-    () => prepareComparisonPoints(currentDetails, current?.startTimeLocal),
-    [currentDetails, current?.startTimeLocal],
-  );
-  const previousPoints = useMemo(
-    () => prepareComparisonPoints(previousDetails.data ?? [], previous?.startTimeLocal),
-    [previousDetails.data, previous?.startTimeLocal],
-  );
+  const compared: ComparedActivity[] = [
+    {
+      id: currentActivityId,
+      role: "Aktuell økt",
+      colorIndex: 0,
+      source: "reference",
+      activity: aggregates.data?.[currentActivityId] ?? null,
+      details: currentDetails,
+      detailsState: currentDetailsState === "loading" ? "loading" : currentDetails.length > 0 ? "ready" : currentDetailsState === "error" ? "error" : "missing",
+    },
+    ...comparisons.map((selection, index) => {
+      const query = detailQueries[index];
+      const detailsState = query?.isLoading ? "loading" : query?.isError ? "error" : query?.data ? "ready" : query?.isSuccess ? "missing" : "loading";
+      return {
+        id: selection.activityId,
+        role: "Tidligere økt",
+        colorIndex: selection.colorIndex,
+        source: selection.source,
+        activity: aggregates.data?.[selection.activityId] ?? null,
+        details: query?.data ?? [],
+        detailsState,
+        retry: () => {
+          void query?.refetch();
+        },
+      } satisfies ComparedActivity;
+    }),
+  ];
 
-  const currentPulseTime = useMemo(
-    () => buildComparisonSeries(currentDetails, current?.startTimeLocal, "heart_rate"),
-    [currentDetails, current?.startTimeLocal],
-  );
-  const previousPulseTime = useMemo(
-    () => buildComparisonSeries(previousDetails.data ?? [], previous?.startTimeLocal, "heart_rate"),
-    [previousDetails.data, previous?.startTimeLocal],
-  );
-  const currentSpeedTime = useMemo(
-    () => buildComparisonSeries(currentDetails, current?.startTimeLocal, "speed", { convertSpeedToKmh: true }),
-    [currentDetails, current?.startTimeLocal],
-  );
-  const previousSpeedTime = useMemo(
-    () => buildComparisonSeries(previousDetails.data ?? [], previous?.startTimeLocal, "speed", { convertSpeedToKmh: true }),
-    [previousDetails.data, previous?.startTimeLocal],
-  );
-  const currentPulseDistance = useMemo(() => buildDistanceSeries(currentPoints, "heart_rate"), [currentPoints]);
-  const previousPulseDistance = useMemo(() => buildDistanceSeries(previousPoints, "heart_rate"), [previousPoints]);
-  const currentSpeedDistance = useMemo(() => buildDistanceSeries(currentPoints, "speed"), [currentPoints]);
-  const previousSpeedDistance = useMemo(() => buildDistanceSeries(previousPoints, "speed"), [previousPoints]);
-  const currentDistanceLookup = useMemo(() => distanceLookupPoints(currentPoints), [currentPoints]);
-  const previousDistanceLookup = useMemo(() => distanceLookupPoints(previousPoints), [previousPoints]);
+  const prepared = compared.map((item) => {
+    const cached = preparedCache.current.get(item.id);
+    if (cached && cached.start === item.activity?.startTimeLocal && cached.details === item.details) {
+      return cached.points;
+    }
+    const points = prepareComparisonPoints(item.details, item.activity?.startTimeLocal);
+    preparedCache.current.set(item.id, { start: item.activity?.startTimeLocal, details: item.details, points });
+    return points;
+  });
 
-  const distanceAvailable = currentPulseDistance.usable || currentSpeedDistance.usable
-    ? (previousPulseDistance.usable || previousSpeedDistance.usable)
-    : false;
-  const activeMode: ComparisonAxisMode = axisMode === "distance" && distanceAvailable ? "distance" : "time";
-  const currentLookup = activeMode === "distance" ? currentDistanceLookup : currentPoints;
-  const previousLookup = activeMode === "distance" ? previousDistanceLookup : previousPoints;
+  const seriesKey = selectionSafe(compared, detailsTokens.current);
+  const timeSeries = useMemo(() => compared.map((item) => ({
+    pulse: buildComparisonSeries(item.details, item.activity?.startTimeLocal, "heart_rate"),
+    speed: buildComparisonSeries(item.details, item.activity?.startTimeLocal, "speed", { convertSpeedToKmh: true }),
+  // seriesKey changes when loaded details or activity start times change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [seriesKey]);
+  const distanceSeries = useMemo(() => prepared.map((points) => ({
+    pulse: buildDistanceSeries(points, "heart_rate"),
+    speed: buildDistanceSeries(points, "speed"),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [seriesKey]);
+  const distanceUsable = distanceSeries.map((item) => item.pulse.usable || item.speed.usable);
+  const visibleIndexes = compared
+    .map((item, index) => (hiddenIds.includes(item.id) ? -1 : index))
+    .filter((index) => index >= 0);
+  const visibleDistanceCount = visibleIndexes.filter((index) => distanceUsable[index]).length;
+  const distanceAvailable = Boolean(distanceUsable[0] && visibleIndexes.some((index) => index > 0 && distanceUsable[index]));
+  const activeMode: ComparisonAxisMode = axisMode === "distance" && distanceAvailable && visibleDistanceCount >= 2 ? "distance" : "time";
 
-  const currentPulse = activeMode === "distance" ? currentPulseDistance : currentPulseTime;
-  const previousPulse = activeMode === "distance" ? previousPulseDistance : previousPulseTime;
-  const currentSpeed = activeMode === "distance" ? currentSpeedDistance : currentSpeedTime;
-  const previousSpeed = activeMode === "distance" ? previousSpeedDistance : previousSpeedTime;
-
-  const currentName = activityLabel(current, currentActivityId);
-  const previousName = activityLabel(previous, comparisonActivityId);
+  const chartKey = `${seriesKey}|${hiddenIds.join(",")}|${activeMode}`;
+  const pulseCharts = useMemo(() => compared.map((item, index) => ({
+    id: item.id,
+    name: activityLabel(item),
+    color: comparisonStyle(item.colorIndex).color,
+    dash: comparisonStyle(item.colorIndex).dash,
+    series: hiddenIds.includes(item.id) || (activeMode === "distance" && !distanceUsable[index])
+      ? null
+      : activeMode === "distance" ? distanceSeries[index].pulse.series : timeSeries[index].pulse.series,
+  // chartKey changes only when series, visibility, or axis changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [chartKey]);
+  const speedCharts = useMemo(() => compared.map((item, index) => ({
+    id: item.id,
+    name: activityLabel(item),
+    color: comparisonStyle(item.colorIndex).color,
+    dash: comparisonStyle(item.colorIndex).dash,
+    series: hiddenIds.includes(item.id) || (activeMode === "distance" && !distanceUsable[index])
+      ? null
+      : activeMode === "distance" ? distanceSeries[index].speed.series : timeSeries[index].speed.series,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [chartKey]);
   const axisEnd = sharedAxisEnd([
-    currentPulse.series,
-    previousPulse.series,
-    currentSpeed.series,
-    previousSpeed.series,
+    ...pulseCharts.map((item) => item.series),
+    ...speedCharts.map((item) => item.series),
   ]);
+  const selectionKey = comparisonIds.join(",");
 
   const scheduleMarker = useCallback((value: number | null, pinned: boolean) => {
     if (value === null) {
@@ -382,9 +307,10 @@ export function ActivityComparison({
   }, []);
 
   const updateRange = useCallback((range: [number, number] | null) => {
-    if (sameAxisRange(xRangeRef.current, range)) return;
-    xRangeRef.current = range;
-    setXRange(range);
+    const next = range ? [range[0], range[1]] as [number, number] : null;
+    if (sameAxisRange(xRangeRef.current, next)) return;
+    xRangeRef.current = next;
+    setXRange(next);
   }, []);
 
   useEffect(() => {
@@ -392,49 +318,35 @@ export function ActivityComparison({
     setMarkerX(null);
     setMarkerPinned(false);
     updateRange(null);
-  }, [comparisonActivityId, activeMode, updateRange]);
+  }, [selectionKey, activeMode, updateRange]);
 
+  const detailsLoading = currentDetailsState === "loading" || detailQueries.some((query) => query.isLoading);
   useEffect(() => {
-    if (axisMode === "distance" && !distanceAvailable && previousDetails.isSuccess) {
+    if (axisMode === "distance" && !detailsLoading && !(distanceAvailable && visibleDistanceCount >= 2)) {
       setAxisMode("time");
     }
-  }, [axisMode, distanceAvailable, previousDetails.isSuccess]);
+  }, [axisMode, detailsLoading, distanceAvailable, visibleDistanceCount]);
 
-  const messages: string[] = [];
-  if (currentDetailsState === "missing" || currentDetailsState === "error" || currentDetails.length === 0) {
-    messages.push("FIT-data mangler for den aktuelle økten. Tabellen viser lagrede aktivitetsverdier når de finnes.");
-  }
-  if (previousDetails.isSuccess && previousDetails.data === null) {
-    messages.push("FIT-data mangler for den tidligere økten. Tabellen viser lagrede aktivitetsverdier når de finnes.");
-  }
-  if (previousDetails.isError) {
-    messages.push("Kunne ikke hente FIT-data for den tidligere økten.");
-  }
-  if (aggregates.isSuccess && (currentPulseTime.missingStart || previousPulseTime.missingStart)) {
-    messages.push("Aktivitetsstart mangler, så tidsseriene kan ikke plasseres på forløpt tid.");
-  }
-  if (currentDetails.length > 0 && currentPulseTime.missingValues) {
-    messages.push("Puls mangler for den aktuelle økten.");
-  }
-  if (previousDetails.data && previousPulseTime.missingValues) {
-    messages.push("Puls mangler for den tidligere økten.");
-  }
-  if (currentDetails.length > 0 && currentSpeedTime.missingValues) {
-    messages.push("Fart mangler for den aktuelle økten.");
-  }
-  if (previousDetails.data && previousSpeedTime.missingValues) {
-    messages.push("Fart mangler for den tidligere økten.");
-  }
-  if (currentPulseTime.missingTimestamps || previousPulseTime.missingTimestamps || currentSpeedTime.missingTimestamps || previousSpeedTime.missingTimestamps) {
-    messages.push("Noen målinger mangler gyldig tidsstempel og er utelatt.");
-  }
-  if (currentPulseDistance.truncated || previousPulseDistance.truncated || currentSpeedDistance.truncated || previousSpeedDistance.truncated) {
-    messages.push("En distanseserie har et større brudd. Målinger etter bruddet er utelatt fra distansesammenligningen.");
-  }
+  const lookupSets = prepared.map((points, index) => (
+    activeMode === "distance" ? distanceLookupPoints(points) : points
+  ));
+  const markerTarget = markerX === null ? null : activeMode === "distance" ? markerX * 1000 : markerX;
+  const twoActivities = compared.length === 2;
+  const metricRows = METRIC_LABELS.map((label) => ({
+    label,
+    values: compared.map((item) => metricValues(item.activity)[label]),
+  }));
 
-  const showPulse = Boolean(currentPulse.series || previousPulse.series);
-  const showSpeed = Boolean(currentSpeed.series || previousSpeed.series);
-  const loadingCharts = currentDetailsState === "loading" || previousDetails.isLoading || aggregates.isLoading;
+  const omittedDistance = compared.filter((item, index) => activeMode === "distance" && !hiddenIds.includes(item.id) && !distanceUsable[index]);
+  const truncatedDistance = compared.filter((item, index) => (
+    activeMode === "distance"
+    && !hiddenIds.includes(item.id)
+    && distanceUsable[index]
+    && (distanceSeries[index].pulse.truncated || distanceSeries[index].speed.truncated)
+  ));
+  const showPulse = pulseCharts.some((item) => item.series);
+  const showSpeed = speedCharts.some((item) => item.series);
+  const loadingCharts = compared.some((item) => item.detailsState === "loading") || aggregates.isLoading;
 
   return (
     <section className="mt-4 space-y-4 border-t border-slate-100 pt-4" aria-labelledby="activity-comparison-heading">
@@ -447,42 +359,109 @@ export function ActivityComparison({
           className="min-h-11 rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-800"
           onClick={onClose}
         >
-          Avslutt sammenligning
+          Fjern alle sammenligninger
         </button>
       </div>
 
-      {aggregates.isLoading ? (
-        <p className="text-sm text-slate-600" role="status">Laster sammenligning…</p>
-      ) : null}
+      {aggregates.isLoading ? <p className="text-sm text-slate-600" role="status">Laster sammenligning…</p> : null}
       {aggregates.isError ? (
         <p className="text-sm text-rose-800" role="alert">Kunne ikke hente aktivitetsverdiene for sammenligningen.</p>
       ) : null}
 
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Identity role="Aktuell økt" color={CURRENT_COLOR} marker="━" activity={current} fallbackId={currentActivityId} />
-        <Identity role="Tidligere økt" color={PREVIOUS_COLOR} marker="┅" activity={previous} fallbackId={comparisonActivityId} />
-      </div>
+      <ul className="space-y-2">
+        {compared.map((item) => {
+          const style = comparisonStyle(item.colorIndex);
+          return (
+            <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: style.color }}>
+                  <span aria-hidden="true">{style.marker}</span> {item.role}
+                </p>
+                <p className="truncate text-sm font-medium text-slate-900" title={item.activity?.activityName || item.id}>
+                  <span>{item.activity?.activityName || `Aktivitet ${item.id}`}</span>
+                  {" · "}
+                  {item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : MISSING_VALUE}
+                  {" · "}
+                  {formatDecimal(distanceKm(item.activity), 2, " km")}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex min-h-11 items-center gap-2 text-sm text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={!hiddenIds.includes(item.id)}
+                    onChange={() => setHiddenIds((current) => (
+                      current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]
+                    ))}
+                  />
+                  Vis i graf
+                </label>
+                {item.source !== "reference" ? (
+                  <button
+                    type="button"
+                    className="min-h-11 min-w-11 rounded-md border border-slate-300 px-3 text-sm"
+                    aria-label={`Fjern ${item.activity?.activityName || item.id}`}
+                    onClick={() => onRemove(item.id)}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+              {item.detailsState === "error" ? (
+                <p className="w-full text-sm text-rose-800" role="alert">
+                  Kunne ikke hente FIT-data for {item.activity?.activityName || item.id}.
+                  <button type="button" className="ml-2 underline" onClick={item.retry}>Prøv igjen</button>
+                </p>
+              ) : null}
+              {item.detailsState === "missing" ? (
+                <p className="w-full text-sm text-amber-800">
+                  FIT-data mangler for {item.activity?.activityName || `aktivitet ${item.id}`}. Tabellen viser lagrede aktivitetsverdier når de finnes.
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+
+      {hiddenIds.length > 0 ? (
+        <button type="button" className="min-h-11 rounded-md border border-slate-300 px-3 text-sm" onClick={() => setHiddenIds([])}>
+          Vis alle aktiviteter
+        </button>
+      ) : null}
 
       <div className="overflow-x-auto">
         <table className="min-w-[36rem] w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-xs text-slate-600">
-              <th className="py-2 pr-3 font-medium">Måleparameter</th>
-              <th className="py-2 pr-3 font-medium" style={{ color: CURRENT_COLOR }}>Aktuell økt</th>
-              <th className="py-2 pr-3 font-medium" style={{ color: PREVIOUS_COLOR }}>Tidligere økt</th>
-              <th className="py-2 font-medium">
-                Forskjell
-                <InfoTooltip metric="comparison_difference" />
-              </th>
+              <th className="sticky left-0 z-10 whitespace-nowrap bg-white py-2 pr-3 font-medium">Måleparameter</th>
+              {compared.map((item) => (
+                <th
+                  key={item.id}
+                  className="whitespace-nowrap py-2 pr-3 font-medium"
+                  style={{ color: comparisonStyle(item.colorIndex).color }}
+                  title={item.activity?.activityName || item.id}
+                >
+                  {twoActivities ? (item.source === "reference" ? "Aktuell økt" : "Tidligere økt") : shortDate(item.activity, item.id)}
+                </th>
+              ))}
+              {twoActivities ? (
+                <th className="whitespace-nowrap py-2 font-medium">
+                  Forskjell
+                  <InfoTooltip metric="comparison_difference" />
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {metricRows.map((row) => (
               <tr key={row.label} className="border-b border-slate-100">
-                <th className="py-2 pr-3 font-normal text-slate-700">{row.label}</th>
-                <td className="py-2 pr-3 tabular-nums">{row.current}</td>
-                <td className="py-2 pr-3 tabular-nums">{row.previous}</td>
-                <td className="py-2 tabular-nums">{row.delta}</td>
+                <th className="sticky left-0 z-10 whitespace-nowrap bg-white py-2 pr-3 font-normal text-slate-700">{row.label}</th>
+                {row.values.map((value, index) => (
+                  <td key={compared[index].id} className="whitespace-nowrap py-2 pr-3 tabular-nums">{value.text}</td>
+                ))}
+                {twoActivities ? (
+                  <td className="whitespace-nowrap py-2 tabular-nums">{deltaText(row.label, row.values[0].number, row.values[1].number)}</td>
+                ) : null}
               </tr>
             ))}
           </tbody>
@@ -490,6 +469,7 @@ export function ActivityComparison({
       </div>
 
       <p className="text-xs text-slate-600">{activeMode === "distance" ? DISTANCE_METHOD_NOTE : METHOD_NOTE}</p>
+      {comparisons.some((item) => item.source === "manual") ? <p className="text-xs text-slate-600">{MANUAL_NOTE}</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-slate-800">Sammenlign etter</span>
@@ -522,27 +502,61 @@ export function ActivityComparison({
           Nullstill zoom
         </button>
       </div>
-      {!distanceAvailable && previousDetails.isSuccess && currentDetailsState !== "loading" ? (
-        <p className="text-sm text-slate-600">{DISTANCE_UNAVAILABLE}</p>
+      {!distanceAvailable && compared.every((item) => item.detailsState !== "loading") ? (
+        <p className="text-sm text-slate-600">{DISTANCE_FALLBACK}</p>
       ) : null}
-      <MarkerReadout
-        mode={activeMode}
-        markerX={markerX}
-        currentLookup={currentLookup}
-        previousLookup={previousLookup}
-      />
+      {omittedDistance.map((item) => (
+        <p key={item.id} className="text-sm text-slate-600">
+          Økten {item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : item.id} mangler tilstrekkelige distansemålinger og vises bare i tidsmodus.
+        </p>
+      ))}
+      {truncatedDistance.map((item) => (
+        <p key={`truncated-${item.id}`} className="text-sm text-slate-600">
+          Økten {item.activity?.startTimeLocal ? formatDate(item.activity.startTimeLocal) : item.id} har et større brudd i distanseserien. Målinger etter bruddet er utelatt fra distansesammenligningen.
+        </p>
+      ))}
 
-      {messages.length > 0 ? (
-        <ul className="space-y-1 text-sm text-amber-800">
-          {messages.map((message) => (
-            <li key={message}>{message}</li>
-          ))}
-        </ul>
-      ) : null}
+      <div className="overflow-x-auto rounded-lg border border-slate-200 px-3 py-2 text-sm" data-testid="comparison-marker-readout">
+        <p className="font-medium text-slate-900">
+          {activeMode === "distance" ? "Distanse" : "Forløpt tid"}: {markerX === null ? MISSING_VALUE : formatAxisValue(activeMode, markerX)}
+        </p>
+        <table className="mt-2 w-full text-left text-xs">
+          <thead>
+            <tr className="text-slate-500">
+              <th className="sticky left-0 bg-white py-1 font-medium"> </th>
+              {compared.map((item) => (
+                hiddenIds.includes(item.id) ? null : (
+                  <th key={item.id} className="py-1 pr-2 font-medium" style={{ color: comparisonStyle(item.colorIndex).color }}>
+                    {shortDate(item.activity, item.id)}
+                  </th>
+                )
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(activeMode === "distance"
+              ? [["Puls", "heart_rate"], ["Fart", "speed"], ["Tempo", "pace"], ["Forløpt tid", "elapsed"]]
+              : [["Registrert distanse", "distance"], ["Puls", "heart_rate"], ["Fart", "speed"], ["Tempo", "pace"]]
+            ).map(([label, metric]) => (
+              <tr key={label}>
+                <th className="sticky left-0 bg-white py-1 pr-2 font-normal text-slate-700">{label}</th>
+                {compared.map((item, index) => (
+                  hiddenIds.includes(item.id) ? null : (
+                    <td key={item.id} className="py-1 pr-2 tabular-nums">
+                      {metricText(
+                        markerTarget === null ? null : lookupKeyedPoint(lookupSets[index], activeMode, markerTarget),
+                        metric as "heart_rate" | "speed" | "pace" | "elapsed" | "distance",
+                      )}
+                    </td>
+                  )
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
-      {loadingCharts ? (
-        <p className="text-sm text-slate-600" role="status">Laster tidsserier…</p>
-      ) : null}
+      {loadingCharts ? <p className="text-sm text-slate-600" role="status">Laster tidsserier…</p> : null}
 
       {showPulse ? (
         <div>
@@ -554,14 +568,11 @@ export function ActivityComparison({
             title="Puls over tid"
             yAxisTitle="Puls (bpm)"
             axisMode={activeMode}
-            currentName={currentName}
-            previousName={previousName}
-            current={currentPulse.series}
-            previous={previousPulse.series}
+            series={pulseCharts}
             axisEnd={axisEnd}
             xRange={xRange}
             markerX={markerX}
-            revision={`${comparisonActivityId}-${activeMode}`}
+            revision={`${selectionKey}-${activeMode}`}
             onMarker={scheduleMarker}
             onRange={updateRange}
           />
@@ -578,14 +589,11 @@ export function ActivityComparison({
             title="Fart over tid"
             yAxisTitle="Fart (km/t)"
             axisMode={activeMode}
-            currentName={currentName}
-            previousName={previousName}
-            current={currentSpeed.series}
-            previous={previousSpeed.series}
+            series={speedCharts}
             axisEnd={axisEnd}
             xRange={xRange}
             markerX={markerX}
-            revision={`${comparisonActivityId}-${activeMode}`}
+            revision={`${selectionKey}-${activeMode}`}
             onMarker={scheduleMarker}
             onRange={updateRange}
           />
