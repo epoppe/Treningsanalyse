@@ -291,6 +291,7 @@ export interface PreparedPoint {
   distanceM: number | null;
   heartRate: number | null;
   speedKmh: number | null;
+  altitudeM: number | null;
 }
 
 export interface DistanceSeriesResult {
@@ -317,6 +318,7 @@ export function prepareComparisonPoints(
       distanceM: distance !== null && distance >= 0 ? distance : null,
       heartRate: finiteNumber(record.heart_rate),
       speedKmh: speedMpsToKmh(finiteNumber(record.speed)),
+      altitudeM: finiteNumber(record.altitude),
     });
   }
   points.sort((left, right) => left.elapsed - right.elapsed);

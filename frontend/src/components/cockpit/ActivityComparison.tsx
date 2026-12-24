@@ -41,6 +41,14 @@ const ActivityComparisonChart = dynamic(
   },
 );
 
+const ComparisonDeltaView = dynamic(
+  () => import("./comparison/ComparisonDeltaView").then((module) => module.ComparisonDeltaView),
+  {
+    ssr: false,
+    loading: () => <p className="text-sm text-slate-600" role="status">Laster differanser…</p>,
+  },
+);
+
 const METHOD_NOTE =
   "Forskjeller i fart og puls kan påvirkes av blant annet terreng, temperatur, pauser og intensitet. Øktene sammenlignes her etter forløpt tid.";
 const DISTANCE_METHOD_NOTE =
@@ -188,6 +196,8 @@ export function ActivityComparison({
   const [markerPinned, setMarkerPinned] = useState(false);
   const [xRange, setXRange] = useState<[number, number] | null>(null);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [referenceId, setReferenceId] = useState(currentActivityId);
+  const [valueMode, setValueMode] = useState<"absolute" | "delta">("absolute");
   const markerFrame = useRef<number | null>(null);
   const pendingMarker = useRef<number | null>(null);
   const markerPinnedRef = useRef(false);
@@ -320,6 +330,11 @@ export function ActivityComparison({
     updateRange(null);
   }, [selectionKey, activeMode, updateRange]);
 
+  useEffect(() => {
+    const ids = [currentActivityId, ...comparisonIds];
+    if (!ids.includes(referenceId)) setReferenceId(currentActivityId);
+  }, [comparisonIds, currentActivityId, referenceId]);
+
   const detailsLoading = currentDetailsState === "loading" || detailQueries.some((query) => query.isLoading);
   useEffect(() => {
     if (axisMode === "distance" && !detailsLoading && !(distanceAvailable && visibleDistanceCount >= 2)) {
@@ -376,6 +391,7 @@ export function ActivityComparison({
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: style.color }}>
                   <span aria-hidden="true">{style.marker}</span> {item.role}
+                  {item.id === referenceId ? " · Referanse" : ""}
                 </p>
                 <p className="truncate text-sm font-medium text-slate-900" title={item.activity?.activityName || item.id}>
                   <span>{item.activity?.activityName || `Aktivitet ${item.id}`}</span>
@@ -396,6 +412,15 @@ export function ActivityComparison({
                   />
                   Vis i graf
                 </label>
+                {item.id !== referenceId ? (
+                  <button
+                    type="button"
+                    className="min-h-11 rounded-md border border-slate-300 px-3 text-sm"
+                    onClick={() => setReferenceId(item.id)}
+                  >
+                    Bruk som referanse
+                  </button>
+                ) : null}
                 {item.source !== "reference" ? (
                   <button
                     type="button"
@@ -471,6 +496,47 @@ export function ActivityComparison({
       <p className="text-xs text-slate-600">{activeMode === "distance" ? DISTANCE_METHOD_NOTE : METHOD_NOTE}</p>
       {comparisons.some((item) => item.source === "manual") ? <p className="text-xs text-slate-600">{MANUAL_NOTE}</p> : null}
 
+      <div className="inline-flex rounded-md border border-slate-300" role="group" aria-label="Verdivisning">
+        <button
+          type="button"
+          className={`min-h-11 px-3 text-sm ${valueMode === "absolute" ? "bg-slate-900 text-white" : "bg-white text-slate-800"}`}
+          aria-pressed={valueMode === "absolute"}
+          onClick={() => setValueMode("absolute")}
+        >
+          Absolutte verdier
+        </button>
+        <button
+          type="button"
+          className={`min-h-11 px-3 text-sm ${valueMode === "delta" ? "bg-slate-900 text-white" : "bg-white text-slate-800"}`}
+          aria-pressed={valueMode === "delta"}
+          onClick={() => setValueMode("delta")}
+        >
+          Differanser
+        </button>
+      </div>
+
+      {valueMode === "delta" ? (
+        <ComparisonDeltaView
+          activities={compared.map((item, index) => ({
+            id: item.id,
+            label: activityLabel(item),
+            points: prepared[index],
+            distanceM: finiteNumber(item.activity?.distance),
+            temperatureC: finiteNumber(item.activity?.temperature),
+            ascentM: finiteNumber(item.activity?.totalAscent),
+            activityType: item.activity?.activityType?.typeKey ?? null,
+            date: item.activity?.startTimeLocal ?? null,
+            decouplingPercent: finiteNumber(item.activity?.decouplingPercent),
+          }))}
+          referenceId={referenceId}
+          colorById={Object.fromEntries(compared.map((item) => [item.id, item.colorIndex]))}
+          hiddenIds={hiddenIds}
+          onReferenceChange={setReferenceId}
+        />
+      ) : null}
+
+      {valueMode === "absolute" ? (
+      <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-slate-800">Sammenlign etter</span>
         <div className="inline-flex rounded-md border border-slate-300" role="group" aria-label="Sammenlign etter">
@@ -598,6 +664,8 @@ export function ActivityComparison({
             onRange={updateRange}
           />
         </div>
+      ) : null}
+      </>
       ) : null}
     </section>
   );
