@@ -8,6 +8,7 @@ from .activity import (
     ActivityRouteFingerprint,
     ActivityRouteMatch,
 )
+from .route import RouteGroup, RouteIndexJob, RouteMatchOverride, RouteMembership
 from .sleep import Sleep, SleepStage, HRV, RestingHeartRate, Weight
 from .body_battery import BodyBattery
 from .stress import Stress
@@ -46,6 +47,10 @@ __all__ = [
     'GarminPerformanceMetric',
     'ActivityRouteFingerprint',
     'ActivityRouteMatch',
+    'RouteGroup',
+    'RouteMembership',
+    'RouteMatchOverride',
+    'RouteIndexJob',
     'Sleep',
     'SleepStage',
     'HRV',

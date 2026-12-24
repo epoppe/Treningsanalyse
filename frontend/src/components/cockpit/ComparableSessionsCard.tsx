@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { ComparableSessionsPayload } from "@/types/dashboard";
@@ -130,15 +130,27 @@ export function ComparableSessionsSection({
   activityId,
   currentDetails = [],
   currentDetailsState = "missing",
+  requestedComparisonIds = [],
 }: {
   activityId: string;
   currentDetails?: FitRecord[];
   currentDetailsState?: AsyncLoadState;
+  requestedComparisonIds?: string[];
 }) {
   const query = useComparableSessions(activityId);
   const [comparisons, setComparisons] = useState<ComparisonSelection[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const selectionFull = comparisons.length >= MAX_COMPARISON_ACTIVITIES - 1;
+
+  useEffect(() => {
+    if (requestedComparisonIds.length === 0) return;
+    setComparisons((current) =>
+      requestedComparisonIds.reduce(
+        (next, nextId) => addComparisonSelection(next, nextId, activityId, "manual"),
+        current,
+      ),
+    );
+  }, [activityId, requestedComparisonIds]);
 
   const addActivity = (nextId: string, source: ComparisonSelection["source"]) => {
     setComparisons((current) => addComparisonSelection(current, nextId, activityId, source));

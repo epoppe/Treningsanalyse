@@ -33,6 +33,7 @@ Kanoniske, vedlikeholdte skript ligger her. Engangs-/debug-skript på
 | `generate_current_metrics_md.py` | MCP_CURRENT_METRICS |
 | `generate_mcp_fresh_export.py` | MCP-eksport |
 | `inspect_data_coverage.py` | Dekning |
+| `route_validation_report.py` | Lokal rapport for GPS-rutegjenkjenning |
 | `validate_steady_running_segments.py` | Skrivebeskyttet kontroll av stabile løpssegmenter |
 | `rebuild_steady_running_segments.py` | Historisk oppbygging av stabile løpssegmenter |
 | `portable_data_bundle.py` | Portabel datapakke |

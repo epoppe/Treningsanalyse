@@ -451,7 +451,43 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
   comparison_quality: {
     id: "comparison_quality",
     title: "Datakvalitet",
-    text: "Kortet viser felles distanse, dekning, temperatur, høydemeter og pauser når verdiene finnes. Manglende temperatur eller høyde tolkes ikke som null forskjell. Rutelikhet er ikke verifisert.",
+    text: "Kortet viser felles distanse, dekning, temperatur, høydemeter og pauser når verdiene finnes. Manglende temperatur eller høyde tolkes ikke som null forskjell. Rutelikhet vises bare når GPS-sporene er sammenlignet.",
+    source: "computed",
+  },
+  route_similarity: {
+    id: "route_similarity",
+    title: "Rutelikhet",
+    text: "Viser hvor godt GPS-sporene samsvarer geografisk. Beregningen tar hensyn til avstand mellom sporene, geografisk dekning og rekkefølgen på passeringene. En høy score er geometrisk likhet, ikke en sannsynlighet for at rutene er identiske.",
+    source: "computed",
+  },
+  route_gps_quality: {
+    id: "route_gps_quality",
+    title: "GPS-kvalitet",
+    text: "Beskriver hvor komplett og pålitelig GPS-sporet er. Lange avbrudd og urealistiske posisjonshopp reduserer kvaliteten.",
+    source: "computed",
+  },
+  route_comparability: {
+    id: "route_comparability",
+    title: "Sammenlignbarhet",
+    text: "Viser om aktivitetene er tilstrekkelig like til at prestasjonene kan sammenlignes direkte. Motsatt retning og usikre treff inngår ikke i vanlig rangering.",
+    source: "computed",
+  },
+  route_placement: {
+    id: "route_placement",
+    title: "Plassering",
+    text: "Din plassering blant godkjente gjennomføringer av denne ruten med tilsvarende distanse og retning.",
+    source: "computed",
+  },
+  route_coverage: {
+    id: "route_coverage",
+    title: "Geografisk dekning",
+    text: "Andelen av ruten som følger samme geografiske løpstrasé innenfor angitt toleranse.",
+    source: "computed",
+  },
+  route_median_distance: {
+    id: "route_median_distance",
+    title: "Median GPS-avstand",
+    text: "Median geografisk avstand mellom de to GPS-sporene. Lavere verdi betyr bedre geografisk samsvar.",
     source: "computed",
   },
   comparison_segments: {
