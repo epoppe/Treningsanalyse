@@ -16,6 +16,13 @@ const RouteMatchesCard = dynamic(
     loading: () => <p className="text-sm text-slate-600" role="status">Laster løperute…</p>,
   },
 );
+const ActivitySegmentsCard = dynamic(
+  () => import("@/components/segments/ActivitySegmentsCard").then((module) => module.ActivitySegmentsCard),
+  {
+    ssr: false,
+    loading: () => <p className="text-sm text-slate-600" role="status">Laster segmenter…</p>,
+  },
+);
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
 import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection";
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
@@ -49,6 +56,7 @@ const ActivityDetailPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [routeComparisonIds, setRouteComparisonIds] = useState<string[]>([]);
+  const [segmentHighlight, setSegmentHighlight] = useState<{ start: string; end: string } | null>(null);
 
   useEffect(() => {
     if (!id || Number.isNaN(id)) return;
@@ -126,6 +134,10 @@ const ActivityDetailPage = () => {
         <ActivityAnalytics activityId={id} />
       </InterpretationBlock>
 
+      <InterpretationBlock eyebrow="Segmenter" title="Segmenter på denne løpeturen">
+        <ActivitySegmentsCard activityId={String(id)} onHover={setSegmentHighlight} />
+      </InterpretationBlock>
+
       <InterpretationBlock eyebrow="Samme løperute" title="Samme løperute">
         <RouteMatchesCard
           activityId={String(id)}
@@ -186,7 +198,7 @@ const ActivityDetailPage = () => {
           Tekniske grafer
           <InfoTooltip metric="fit_data" />
         </h2>
-        <ActivityDetailsCharts detailsState={detailsState} detailsData={detailsData} />
+        <ActivityDetailsCharts detailsState={detailsState} detailsData={detailsData} highlight={segmentHighlight} />
       </section>
     </main>
   );

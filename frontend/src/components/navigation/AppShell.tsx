@@ -21,7 +21,7 @@ const PRIMARY_NAV = [
     href: "/analyse",
     label: "Analyse",
     icon: BarChart3,
-    match: (path: string) => path.startsWith("/analyse"),
+    match: (path: string) => path.startsWith("/analyse") || path.startsWith("/segmenter"),
   },
   {
     href: "/aktiviteter",
@@ -44,6 +44,7 @@ const MORE_NAV = [
   { href: "/daglig-readiness", label: "Daglig readiness (legacy)" },
   { href: "/analytics", label: "Løpeanalyse (legacy)" },
   { href: "/ukesanalyse", label: "Løpsøkonomi (legacy)" },
+  { href: "/segmenter", label: "Mine segmenter" },
   { href: "/sammenhenger", label: "Sammenhenger (avansert)" },
   { href: "/training-status", label: "Treningstatus (legacy)" },
 ] as const;

@@ -289,6 +289,16 @@ class FitSyncService:
                 except Exception as exc:
                     logger.warning("Kunne ikke beregne ruteanalyse for aktivitet %s: %s", activity_id, exc)
                 try:
+                    from app.services.segments.segment_index_service import SegmentIndexService
+
+                    segment_result = SegmentIndexService(self.sync_service.storage).match_activity(
+                        str(activity_id),
+                        self.sync_service.db,
+                    )
+                    logger.info("Segmentmatching for aktivitet %s: %s", activity_id, segment_result)
+                except Exception as exc:
+                    logger.warning("Kunne ikke matche segmenter for aktivitet %s: %s", activity_id, exc)
+                try:
                     weather_changed = await self.sync_service.sync_activity_weather_for_activity(
                         str(activity_id),
                         force_refresh=True,

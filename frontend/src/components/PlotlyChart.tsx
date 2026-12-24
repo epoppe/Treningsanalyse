@@ -16,6 +16,7 @@ interface PlotlyChartProps {
   xAxisTitle?: string;
   traceMode?: "lines+markers" | "markers" | "lines";
   textKey?: string;
+  highlight?: { start: string; end: string } | null;
 }
 
 const PlotlyChart = ({
@@ -27,6 +28,7 @@ const PlotlyChart = ({
   xAxisTitle = "Dato",
   traceMode = "lines+markers",
   textKey,
+  highlight,
 }: PlotlyChartProps) => {
   if (!data || data.length === 0) {
     return (
@@ -46,7 +48,24 @@ const PlotlyChart = ({
     yAxisTitle,
   });
 
-  const layout = buildPlotlyLayout({ title, xAxisTitle, yAxisTitle });
+  const layout = {
+    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle }),
+    shapes: highlight
+      ? [
+          {
+            type: "rect",
+            xref: "x",
+            yref: "paper",
+            x0: highlight.start,
+            x1: highlight.end,
+            y0: 0,
+            y1: 1,
+            fillcolor: "rgba(15, 118, 110, 0.12)",
+            line: { width: 0 },
+          },
+        ]
+      : [],
+  };
 
   return (
     <Plot

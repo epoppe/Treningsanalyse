@@ -9,6 +9,16 @@ from .activity import (
     ActivityRouteMatch,
 )
 from .route import RouteGroup, RouteIndexJob, RouteMatchOverride, RouteMembership
+from .segment import (
+    Segment,
+    SegmentActivityState,
+    SegmentDiscoveryJob,
+    SegmentEffort,
+    SegmentGeometry,
+    SegmentOverride,
+    SegmentRelation,
+    SegmentTrackCell,
+)
 from .sleep import Sleep, SleepStage, HRV, RestingHeartRate, Weight
 from .body_battery import BodyBattery
 from .stress import Stress
@@ -51,6 +61,14 @@ __all__ = [
     'RouteMembership',
     'RouteMatchOverride',
     'RouteIndexJob',
+    'Segment',
+    'SegmentGeometry',
+    'SegmentEffort',
+    'SegmentRelation',
+    'SegmentOverride',
+    'SegmentTrackCell',
+    'SegmentActivityState',
+    'SegmentDiscoveryJob',
     'Sleep',
     'SleepStage',
     'HRV',
