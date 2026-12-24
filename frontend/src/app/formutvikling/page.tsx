@@ -95,6 +95,12 @@ export default function FormutviklingPage() {
           </p>
           <h1 className="text-xl font-semibold text-slate-900">Formutvikling</h1>
           <p className="text-sm text-slate-600">Historisk prestasjon på sammenlignbare ruter og segmenter.</p>
+          <p className="text-sm text-slate-600">Observert utvikling vises. Temperaturjustert, terrengjustert og fullt justert utvikling krever en validert modell.</p>
+          <div className="mt-2 flex flex-wrap gap-2 text-sm">
+            {["Observert", "Temperaturjustert", "Terrengjustert", "Fullt justert"].map((label) => (
+              <span key={label} className={`rounded px-2 py-1 ${label === "Observert" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>{label}</span>
+            ))}
+          </div>
         </div>
         <button type="button" className="rounded border border-slate-300 px-3 py-1.5 text-sm" onClick={() => setFilters({ ...DEFAULT_FILTERS, asOf: quality.data?.latestObservationDate || "" })}>
           Nullstill filtre

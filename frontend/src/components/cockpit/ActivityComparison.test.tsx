@@ -7,6 +7,10 @@ jest.mock("@/hooks/useDashboard", () => ({
   useComparableSessions: jest.fn(),
 }));
 
+jest.mock("@/components/adjustments/ComparisonAdjustmentCard", () => ({
+  ComparisonAdjustmentCard: () => <div>Justeringskort</div>,
+}));
+
 jest.mock("@/components/cockpit/ActivityComparisonChart", () => ({
   ActivityComparisonChart: ({
     title,

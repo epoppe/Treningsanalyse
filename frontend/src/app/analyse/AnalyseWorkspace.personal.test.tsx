@@ -32,6 +32,9 @@ jest.mock("@/components/analysis/AnalysisShell", () => ({
   AnalysisTabs: () => null,
 }));
 
+jest.mock("@/components/adjustments/EnvironmentAdjustments", () => ({
+  EnvironmentAdjustments: () => <div>Temperatur og terreng</div>,
+}));
 jest.mock("@/components/analysis/PersonalBaselines", () => ({
   __esModule: true,
   default: () => <div>Personlige normalverdier</div>,

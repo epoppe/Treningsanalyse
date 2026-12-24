@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { ComparisonAdjustmentCard } from "@/components/adjustments/ComparisonAdjustmentCard";
 import { useComparisonAggregates, useComparisonDetailsList } from "@/hooks/useActivityComparison";
 import type { Activity } from "@/types";
 import type { AsyncLoadState } from "@/utils/metricState";
@@ -520,6 +521,7 @@ export function ActivityComparison({
           Spill av løpetur
         </a>
       </div>
+      <ComparisonAdjustmentCard activityIds={compared.map((item) => item.id)} />
 
       {valueMode === "delta" ? (
         <ComparisonDeltaView

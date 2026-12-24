@@ -79,6 +79,7 @@ export default function SegmentDetailPage() {
               <th className="py-2 pr-3">Kadens</th>
               <th className="py-2 pr-3">Effekt</th>
               <th className="py-2 pr-3">Temperatur</th>
+              <th className="py-2 pr-3">Justert puls</th>
               <th className="py-2 pr-3">Distanse før <InfoTooltip metric="segment_distance_before" /></th>
               <th className="py-2 pr-3">Passering</th>
               <th className="py-2">Kvalitet</th>
@@ -99,6 +100,7 @@ export default function SegmentDetailPage() {
                 <td className="py-2 pr-3">{effort.cadence == null ? "–" : Math.round(effort.cadence)}</td>
                 <td className="py-2 pr-3">{effort.power == null ? "–" : `${Math.round(effort.power)} W`}</td>
                 <td className="py-2 pr-3">{effort.temperature == null ? "–" : `${Math.round(effort.temperature)} °C`}</td>
+                <td className="py-2 pr-3">Ikke validert</td>
                 <td className="py-2 pr-3">{formatDistance(effort.distanceBeforeM)}</td>
                 <td className="py-2 pr-3">{effort.passageNumber}</td>
                 <td className="py-2">

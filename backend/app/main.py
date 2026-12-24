@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from .services.garmin_client import GarminClient
 from .storage import DataStorage
 from .config import settings
-from .routers import activities, analysis, analytics, garmin_data, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history
+from .routers import activities, analysis, analytics, garmin_data, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history, performance_adjustments
 from .database.session import engine as db_engine, SessionLocal
 from .database.migrations import get_schema_version, run_migrations
 from .dependencies import get_db, get_garmin_client, get_data_storage
@@ -116,6 +116,7 @@ app.include_router(route_analysis.router, prefix="/api/analysis", tags=["route-a
 app.include_router(routes.router, prefix="/api", tags=["routes"])
 app.include_router(segments.router, prefix="/api", tags=["segments"])
 app.include_router(performance_history.router, prefix="/api/analysis", tags=["performance-history"])
+app.include_router(performance_adjustments.router, prefix="/api", tags=["adjustments"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
 app.include_router(factor_relationships.router, prefix="/api/analysis", tags=["factor-relationships"])
 app.include_router(health.router, prefix="/api/health", tags=["health"])

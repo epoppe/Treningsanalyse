@@ -150,6 +150,7 @@ export function RouteMatchesCard({
           Spill av løpetur
         </a>
       </div>
+      <p className="text-xs text-slate-600">Rangering bruker observerte tider. Temperaturjustert rangering vises bare når modellen er validert, og erstatter ikke personlige rekorder.</p>
       {showAll ? (
         <>
           <RouteSelector filters={filters} onChange={setFilters} />

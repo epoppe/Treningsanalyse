@@ -8,6 +8,7 @@ import ActivityAnalytics from "@/components/ActivityAnalytics";
 import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
 import dynamic from "next/dynamic";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
+import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
 
 const RouteMatchesCard = dynamic(
   () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
@@ -122,6 +123,7 @@ const ActivityDetailPage = () => {
         <Link href={`/avspilling/${id}`} className="mt-2 inline-flex rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white">
           Spill av løpetur
         </Link>
+        <ActivityAdjustmentNote activityId={String(id)} />
       </header>
 
       <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">

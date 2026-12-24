@@ -32,6 +32,7 @@ import AdviceHistory from "@/components/analysis/AdviceHistory";
 import GoalHistory from "@/components/analysis/GoalHistory";
 import PersonalBaselines from "@/components/analysis/PersonalBaselines";
 import SegmentHrHistory from "@/components/analysis/SegmentHrHistory";
+import { EnvironmentAdjustments } from "@/components/adjustments/EnvironmentAdjustments";
 import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
 import SegmentSpeedAtHr from "@/components/analysis/SegmentSpeedAtHr";
 import SessionClassificationQuality from "@/components/analysis/SessionClassificationQuality";
@@ -433,6 +434,7 @@ export default function AnalyseWorkspace() {
       {state.tab === "personlig" ? (
         <div className="space-y-3">
           <PersonalBaselines />
+          <EnvironmentAdjustments />
           <SegmentHrTrend />
           <SegmentHrHistory />
           <SegmentSpeedAtHr />

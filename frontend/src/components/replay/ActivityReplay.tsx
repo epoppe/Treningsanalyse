@@ -356,6 +356,7 @@ export function ActivityReplay({
         <span className="rounded bg-slate-900 px-2 py-0.5 text-xs text-white">{mode === "time" ? "Felles tid" : mode === "distance" ? "Felles distanse" : "Enkel aktivitet"}</span>
         {segment ? <span className="text-sm text-slate-600">{segment.name}</span> : null}
         <button type="button" className="rounded border px-2 py-1 text-sm" onClick={() => void shellRef.current?.requestFullscreen?.()}>Fullskjerm</button>
+        <span className="text-xs text-slate-600">Standardiserte forhold er avslått til ekvivalent tempo er validert. Faktiske tider beholdes.</span>
       </div>
 
       <div className="flex flex-wrap gap-2 text-sm">
