@@ -513,6 +513,12 @@ export function ActivityComparison({
         >
           Differanser
         </button>
+        <a
+          className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-800"
+          href={`/avspilling/${referenceId}?with=${compared.map((item) => item.id).filter((id) => id !== referenceId).join(",")}`}
+        >
+          Spill av løpetur
+        </a>
       </div>
 
       {valueMode === "delta" ? (

@@ -313,6 +313,7 @@ export function ComparisonDeltaView({
 
       <div className="rounded-lg border border-slate-200 px-3 py-2 text-sm" data-testid="comparison-delta-readout">
         <p className="font-medium text-slate-900">Distanse: {markerX === null ? MISSING_VALUE : `${formatDecimal(markerX, 2)} km`}</p>
+        <a className="mt-2 inline-block text-sm underline" href={`/avspilling/${referenceId}?with=${activities.map((item) => item.id).filter((id) => id !== referenceId).join(",")}`}>Spill av løpetur</a>
         <ul className="mt-2 space-y-1">
           {visiblePairs.map((pair) => {
             const sample = markerX === null ? null : nearestSample(pair, markerX * 1000);

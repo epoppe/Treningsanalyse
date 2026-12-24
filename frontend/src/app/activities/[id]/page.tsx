@@ -119,6 +119,9 @@ const ActivityDetailPage = () => {
         <p className="mt-1 text-sm text-slate-600">
           Tolkning først — tekniske grafer til slutt.
         </p>
+        <Link href={`/avspilling/${id}`} className="mt-2 inline-flex rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white">
+          Spill av løpetur
+        </Link>
       </header>
 
       <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">

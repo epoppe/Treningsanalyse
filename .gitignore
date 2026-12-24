@@ -89,6 +89,7 @@ Thumbs.db
 !frontend/src/utils/activityComparisonSelection.test.ts
 !frontend/src/utils/activityComparisonDeltas.test.ts
 !frontend/src/components/performance/performanceFormat.test.ts
+!frontend/src/utils/replay/replayEngine.test.ts
 !frontend/src/components/cockpit/ActivityComparisonPicker.test.tsx
 !frontend/src/components/cockpit/ActivityComparisonDeltas.test.tsx
 *.spec.js
@@ -274,6 +275,7 @@ test_*.py
 !docs/ROUTE_MATCHING.md
 !docs/SEGMENT_DISCOVERY.md
 !docs/PERFORMANCE_HISTORY.md
+!docs/ACTIVITY_REPLAY.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

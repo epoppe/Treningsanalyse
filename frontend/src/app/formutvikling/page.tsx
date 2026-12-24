@@ -368,7 +368,7 @@ function ObservationPanel({ data, quality, loading, error, showQuality }: { data
               <td>{row.segmentName || "–"}</td>
               <td>{formatNumber(typeof row.averageHr === "number" ? row.averageHr : null)}</td>
               <td>{formatPaceFromSpeed(typeof row.speedKmh === "number" ? row.speedKmh : null)}</td>
-              <td>{row.included ? "Inkludert" : Array.isArray(row.exclusionReasons) ? row.exclusionReasons.join(", ") : "Ekskludert"} {row.activityId ? <Link className="underline" href={`/activities/${row.activityId}`}>Åpne</Link> : null}</td>
+              <td>{row.included ? "Inkludert" : Array.isArray(row.exclusionReasons) ? row.exclusionReasons.join(", ") : "Ekskludert"} {row.activityId ? <><Link className="underline" href={`/activities/${row.activityId}`}>Åpne</Link>{" "}<Link className="underline" href={`/avspilling/${row.activityId}`}>Spill av</Link></> : null}</td>
             </tr>
           ))}
         </tbody>

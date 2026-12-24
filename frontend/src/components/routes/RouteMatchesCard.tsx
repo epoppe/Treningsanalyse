@@ -146,6 +146,9 @@ export function RouteMatchesCard({
         >
           Vis alle gjennomføringer
         </button>
+        <a className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-800" href={`/avspilling/${activityId}${selectedIds.length ? `?with=${selectedIds.join(",")}` : ""}`}>
+          Spill av løpetur
+        </a>
       </div>
       {showAll ? (
         <>

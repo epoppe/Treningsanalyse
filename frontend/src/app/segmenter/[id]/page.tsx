@@ -88,7 +88,11 @@ export default function SegmentDetailPage() {
             {(efforts.data?.efforts || []).map((effort) => (
               <tr key={effort.effortId} className="border-b border-slate-100">
                 <td className="py-2 pr-3">{effort.startTimestamp ? effort.startTimestamp.slice(0, 10) : "–"}</td>
-                <td className="py-2 pr-3">{effort.activityId}</td>
+                <td className="py-2 pr-3">
+                  {effort.activityId}
+                  {" "}
+                  <a className="underline" href={`/avspilling/${effort.activityId}?start=${effort.distanceBeforeM ?? 0}&end=${(effort.distanceBeforeM ?? 0) + Number(data.distanceM || 0)}&segment=${encodeURIComponent(String(data.name))}`}>Spill av</a>
+                </td>
                 <td className="py-2 pr-3">{formatDuration(effort.elapsedSeconds)}</td>
                 <td className="py-2 pr-3">{formatPace(effort.pace)}</td>
                 <td className="py-2 pr-3">{effort.averageHr == null ? "–" : Math.round(effort.averageHr)}</td>
