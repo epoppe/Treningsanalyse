@@ -8,7 +8,9 @@ export interface Activity {
     parentTypeKey?: string;
   };
   averageHR?: number;
+  maxHR?: number | null;
   averagePace?: number;
+  totalAscent?: number | null;
   averageRunningCadenceInStepsPerMinute?: number;
   averageSpeed?: number;
   avgStrideLength?: number;
@@ -27,5 +29,6 @@ export interface Activity {
   trainingStressScore?: number;  // Training Stress Score (TSS) - beregnet for alle aktiviteter
   averagePowerWatts?: number;  // Gjennomsnittlig power i watt
   lactateThresholdSpeed?: number;  // Lactate threshold speed in m/s
+  temperature?: number | null;
   details?: { [key: string]: any };
 } 

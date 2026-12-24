@@ -33,8 +33,10 @@ class ActivityResponse(BaseModel):
     duration: Optional[float]
     calories: Optional[float]
     averageHR: Optional[float]
+    maxHR: Optional[float] = Field(None, description="Maximum heart rate in bpm")
     averageSpeed: Optional[float]
     averagePace: Optional[float]
+    totalAscent: Optional[float] = Field(None, description="Total ascent in meters")
     averageRunningCadenceInStepsPerMinute: Optional[float]
     vO2MaxValue: Optional[float]
     vO2MaxPreciseValue: Optional[float] = Field(None, description="Detailed VO2 max with decimals (ml/kg/min)")
@@ -266,9 +268,11 @@ def get_activities(
                     "duration": act.duration,
                     "calories": act.calories,
                     "averageHR": act.average_heart_rate,
+                    "maxHR": act.max_heart_rate,
                     "averageSpeed": act.average_speed,
                     "averagePace": act.average_pace,
                     "averageRunningCadenceInStepsPerMinute": act.average_running_cadence,
+                    "totalAscent": act.total_ascent,
                     "vO2MaxValue": act.vo2_max,
                     "vO2MaxPreciseValue": resolve_vo2_max_precise(act, vo2_precise_lookup),
                     "activityType": act_type_data,

@@ -117,7 +117,11 @@ const ActivityDetailPage = () => {
       </InterpretationBlock>
 
       <InterpretationBlock eyebrow="How did it compare?" title="Comparable sessions">
-        <ComparableSessionsSection activityId={String(id)} />
+        <ComparableSessionsSection
+          activityId={String(id)}
+          currentDetails={detailsData}
+          currentDetailsState={detailsState}
+        />
       </InterpretationBlock>
 
       <InterpretationBlock eyebrow="What did it cost?" title="Recovery cost">

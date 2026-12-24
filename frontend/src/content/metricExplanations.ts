@@ -364,6 +364,30 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Garmin begrenset forespørslene midlertidig. Prøv igjen senere.",
     source: "garmin",
   },
+  comparable_sessions: {
+    id: "comparable_sessions",
+    title: "Sammenlignbare økter",
+    text: "Tidligere aktiviteter som ligner denne økten ut fra tilgjengelige opplysninger om blant annet aktivitetstype, distanse, varighet og gjennomføring.",
+    source: "computed",
+  },
+  comparison_heart_rate: {
+    id: "comparison_heart_rate",
+    title: "Puls over tid",
+    text: "Viser hvordan pulsen utviklet seg gjennom de to øktene, målt fra hver aktivitets start.",
+    source: "garmin",
+  },
+  comparison_speed: {
+    id: "comparison_speed",
+    title: "Fart over tid",
+    text: "Viser registrert løpsfart ved samme forløpte tid i de to aktivitetene.",
+    source: "garmin",
+  },
+  comparison_difference: {
+    id: "comparison_difference",
+    title: "Forskjell",
+    text: "Verdien for den aktuelle økten minus verdien for den tidligere økten.",
+    source: "computed",
+  },
   status_temporary_error: {
     id: "status_temporary_error",
     title: "Midlertidig feil",
