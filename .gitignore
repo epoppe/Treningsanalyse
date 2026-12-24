@@ -110,6 +110,7 @@ test_*.py
 !backend/tests/test_route_statistics.py
 !backend/tests/test_route_index.py
 !backend/tests/test_segment_discovery.py
+!backend/tests/test_performance_history.py
 !backend/tests/test_garmin_performance_metrics.py
 !backend/tests/test_coaching_analysis.py
 !backend/tests/test_desktop_sync_readiness.py
@@ -271,6 +272,7 @@ test_*.py
 !docs/ACTIVITY_COMPARISON.md
 !docs/ROUTE_MATCHING.md
 !docs/SEGMENT_DISCOVERY.md
+!docs/PERFORMANCE_HISTORY.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/
