@@ -36,6 +36,7 @@ import { EnvironmentAdjustments } from "@/components/adjustments/EnvironmentAdju
 import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
 import SegmentSpeedAtHr from "@/components/analysis/SegmentSpeedAtHr";
 import SessionClassificationQuality from "@/components/analysis/SessionClassificationQuality";
+import { DataQualityWorkspace } from "@/components/quality/DataQualityWorkspace";
 import TrainingResponseOverview from "@/components/analysis/TrainingResponseOverview";
 import {
   AnalysisEmpty,
@@ -427,14 +428,25 @@ export default function AnalyseWorkspace() {
         </p>
       </header>
 
-      {state.tab === "coaching" || state.tab === "personlig" ? null : <AnalysisFiltersBar />}
-      {state.tab === "coaching" || state.tab === "personlig" ? null : <SavedAnalysisViews />}
+      {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <AnalysisFiltersBar />}
+      {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <SavedAnalysisViews />}
       <AnalysisTabs />
+      {state.tab === "datakvalitet" ? null : (
+        <p className="text-sm text-slate-600">
+          Begrensninger i datagrunnlaget vises i de analysene som allerede beregner pulsdekning,
+          og samlet under{" "}
+          <a className="underline" href="/analyse?tab=datakvalitet">
+            Datakvalitet
+          </a>
+          . Vanlig navigasjon starter ingen historisk kvalitetsgjennomgang.
+        </p>
+      )}
 
       {state.tab === "utvikling" ? <UtviklingPanel /> : null}
       {state.tab === "sammenhenger" ? <SammenhengerPanel /> : null}
       {state.tab === "historikk" ? <HistorikkPanel /> : null}
       {state.tab === "coaching" ? <CoachingEvidencePanel /> : null}
+      {state.tab === "datakvalitet" ? <DataQualityWorkspace /> : null}
       {state.tab === "personlig" ? (
         <div className="space-y-3">
           <PersonalBaselines />

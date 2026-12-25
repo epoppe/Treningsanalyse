@@ -736,6 +736,48 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Andelen av den analyserte aktiviteten hvor modellen kan beregne en gyldig justering.",
     source: "computed",
   },
+  data_coverage: {
+    id: "data_coverage",
+    title: "Datadekning",
+    text: "Andelen relevante aktiviteter eller dager der den aktuelle datatypen er tilgjengelig.",
+    source: "computed",
+  },
+  data_validity: {
+    id: "data_validity",
+    title: "Gyldighet",
+    text: "Andelen tilgjengelige observasjoner som består de definerte kvalitetskontrollene.",
+    source: "computed",
+  },
+  observed_hr_coverage: {
+    id: "observed_hr_coverage",
+    title: "Observert pulsdekning",
+    text: "Andelen av analyseperioden som støttes av registrerte pulsmålinger etter dokumentert dekningsregel.",
+    source: "computed",
+  },
+  interpolated_hr_coverage: {
+    id: "interpolated_hr_coverage",
+    title: "Interpolert dekning",
+    text: "Andelen av analyseperioden som er fylt ut ved godkjent beregning mellom målepunkter.",
+    source: "computed",
+  },
+  possible_cadence_lock: {
+    id: "possible_cadence_lock",
+    title: "Mulig kadenslåsing",
+    text: "Pulsen følger løpskadensen uvanlig tett over tid. Dette kan skyldes målefeil, men sammenfallet alene er ikke tilstrekkelig til å fastslå sensorfeil.",
+    source: "computed",
+  },
+  source_limitation: {
+    id: "source_limitation",
+    title: "Kildebegrensning",
+    text: "Datatypen er ikke tilgjengelig fra den aktuelle enheten eller datakilden i denne perioden.",
+    source: "computed",
+  },
+  analysis_readiness: {
+    id: "analysis_readiness",
+    title: "Analysegrunnlag",
+    text: "Viser om tilgjengelige data oppfyller kravene for å gjennomføre den aktuelle analysen.",
+    source: "computed",
+  },
   status_temporary_error: {
     id: "status_temporary_error",
     title: "Midlertidig feil",

@@ -654,6 +654,24 @@ export const syncApi = {
   getGarminCoverage: () =>
     apiCall('get', '/sync/garmin-coverage', { timeout: 60000 }),
 
+  getDataQualityOverview: () =>
+    apiCall('get', '/data-quality/overview', { timeout: 60000 }),
+
+  getDataQualityMatrix: (params?: Record<string, string>) =>
+    apiCall('get', '/data-quality/matrix', { params, timeout: 60000 }),
+
+  getDataQualityHealth: () =>
+    apiCall('get', '/data-quality/health', { timeout: 60000 }),
+
+  getDataQualityReadiness: () =>
+    apiCall('get', '/data-quality/readiness', { timeout: 60000 }),
+
+  getDataQualityDeviations: (params?: Record<string, string | number>) =>
+    apiCall('get', '/data-quality/deviations', { params, timeout: 60000 }),
+
+  getDataQualityActivity: (activityId: string) =>
+    apiCall('get', `/data-quality/activities/${activityId}`, { timeout: 60000 }),
+
   estimateGarminHistoryBackfill: (payload: Record<string, unknown>) =>
     apiCall('post', '/sync/garmin-coverage/estimate', { body: payload, timeout: SYNC_TRIGGER_TIMEOUT_MS }),
 

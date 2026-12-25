@@ -21,10 +21,11 @@ const TABS: Array<{ id: AnalysisTab; label: string }> = [
   { id: "historikk", label: "Historikk" },
   { id: "coaching", label: "Coaching" },
   { id: "personlig", label: "Personlig" },
+  { id: "datakvalitet", label: "Datakvalitet" },
 ];
 
 function parseTab(v: string | null): AnalysisTab {
-  if (v === "sammenhenger" || v === "historikk" || v === "utvikling" || v === "coaching" || v === "personlig") return v;
+  if (v === "sammenhenger" || v === "historikk" || v === "utvikling" || v === "coaching" || v === "personlig" || v === "datakvalitet") return v;
   return "utvikling";
 }
 

@@ -95,6 +95,7 @@ Thumbs.db
 !frontend/src/utils/comparisonReplayConsistency.test.ts
 !frontend/src/utils/mathematicalProperties.test.ts
 !frontend/src/components/adjustments/ComparisonAdjustmentCard.test.tsx
+!frontend/src/components/quality/DataQualityWorkspace.test.tsx
 *.spec.js
 *.spec.ts
 
@@ -242,6 +243,7 @@ test_*.py
 !backend/tests/test_detailed_stress_sync.py
 !backend/tests/test_garmin_extended_db_6a.py
 !backend/tests/test_garmin_coverage_report.py
+!backend/tests/test_data_quality.py
 !docs/COACHING_EVIDENCE_DASHBOARD.md
 !backend/tests/test_runtime_hardening.py
 !backend/tests/test_sqlite_desktop.py
@@ -308,6 +310,9 @@ test_*.py
 !docs/7B_INTEGRATION_AUDIT.md
 !docs/7B_PERFORMANCE_REPORT.md
 !docs/MATHEMATICAL_VALIDATION.md
+!docs/TRAINING_DATA_QUALITY.md
+!docs/HISTORICAL_VALIDATION.md
+!docs/SENSOR_QUALITY.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

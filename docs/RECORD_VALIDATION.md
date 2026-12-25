@@ -2,17 +2,17 @@
 
 Valideringen bruker den lokale databasen `backend/data/treningsanalyse.db`. Originale aktivitetsdata er ikke overskrevet.
 
-Kjørbar rapport uten ny full historikkgjennomgang:
+Kjørbar rapport uten ny full historikkgjennomgang. Standard og `--report-only` er skrivebeskyttet og bruker effektiv kvalitetsstatus etter manuelle beslutninger:
 
 ```bash
 cd backend
 PYTHONPATH=. .venv/bin/python scripts/validate_personal_records.py --report-only
 ```
 
-Full historisk analyse:
+Historisk rekalkulering krever eksplisitt valg:
 
 ```bash
-PYTHONPATH=. .venv/bin/python scripts/validate_personal_records.py
+PYTHONPATH=. .venv/bin/python scripts/validate_personal_records.py --rebuild
 ```
 
 ## Historisk arkiv 24. desember 2026

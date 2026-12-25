@@ -10,6 +10,7 @@ import dynamic from "next/dynamic";
 import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
 import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
 import { ActivityAchievements } from "@/components/records/ActivityAchievements";
+import { ActivityQualityPanel } from "@/components/quality/ActivityQualityPanel";
 
 const RouteMatchesCard = dynamic(
   () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
@@ -146,6 +147,8 @@ const ActivityDetailPage = () => {
       <InterpretationBlock eyebrow="Segmenter" title="Segmenter på denne løpeturen">
         <ActivitySegmentsCard activityId={String(id)} onHover={setSegmentHighlight} />
       </InterpretationBlock>
+
+      <ActivityQualityPanel activityId={String(id)} />
 
       <InterpretationBlock eyebrow="Samme løperute" title="Samme løperute">
         <RouteMatchesCard

@@ -99,6 +99,10 @@ def _period_bounds(period: str, date_from: Optional[date], date_to: Optional[dat
     return None, None
 
 
+def override_map(db: Session) -> dict[str, str]:
+    return _override_map(db)
+
+
 def _override_map(db: Session) -> dict[str, str]:
     cached = db.info.get("record_overrides")
     if cached is not None:
@@ -120,6 +124,13 @@ def invalidate_query_cache(db: Session) -> None:
     db.info.pop("record_overrides", None)
     db.info.pop("record_definitions", None)
     invalidate_response_cache()
+    from ..data_quality.quality_index_service import invalidate_quality_cache
+
+    invalidate_quality_cache()
+
+
+def effective_quality_status(candidate: RecordCandidate, overrides: dict[str, str]) -> str:
+    return _status_with_overrides(candidate, overrides)
 
 
 def _status_with_overrides(candidate: RecordCandidate, overrides: dict[str, str]) -> str:

@@ -316,6 +316,9 @@ class SyncMetricsService:
                         str(activity_id),
                         cache_types=cache_types,
                     )
+                    from ...data_quality.quality_index_service import invalidate_quality_cache
+
+                    invalidate_quality_cache()
                     results["cache_invalidated"] = sorted(cache_types)
                 except Exception as cache_exc:
                     logger.debug(
