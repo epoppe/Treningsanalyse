@@ -15,9 +15,11 @@ from ...database.models.activity import Activity
 from ..combined_hr_adjustment_service import REFERENCE_GRADE_PCT, qualify_grade_model
 from ..grade_hr_model_service import MODEL_VERSION as GRADE_MODEL_VERSION
 from ..grade_hr_model_service import grade_hr_model
-from ..temperature_hr_adjustment_service import REFERENCE_TEMPERATURE_C, qualify_model
+from ..segment_hr_trend_service import load_segment_observations
+from ..temperature_hr_adjustment_service import REFERENCE_TEMPERATURE_C, qualify_model, validate_temperature_model
 from ..temperature_hr_model_service import MODEL_VERSION as TEMPERATURE_MODEL_VERSION
-from ..temperature_hr_model_service import temperature_hr_model
+from ..temperature_hr_model_service import _eligible, model_bounds, temperature_hr_model
+from ..temperature_quality import SOURCE_EXTERNAL_WEATHER
 from ..temperature_quality import assess_temperature
 from ..weather.weather_alignment_service import align_temperature
 from ..weather.weather_quality_service import weather_diagnostics
@@ -52,6 +54,15 @@ def _status_from_existing(qualified: bool, pair_count: int, day_count: int, mini
     return "DIAGNOSTIC_ONLY"
 
 
+def _activation_status(status: str, coefficient: Optional[float], low: Optional[float], high: Optional[float]) -> str:
+    """VALIDATED blir ACTIVE først når koeffisient og gyldighetsområde finnes."""
+    if status != "VALIDATED":
+        return status
+    if coefficient is None or low is None or high is None:
+        return "VALIDATED"
+    return "ACTIVE"
+
+
 def build_snapshot(db: Session, day: Optional[date] = None) -> dict[str, Any]:
     reference_day = day or date.today()
     temperature = temperature_hr_model(db, reference_day, 24)
@@ -60,16 +71,28 @@ def build_snapshot(db: Session, day: Optional[date] = None) -> dict[str, Any]:
     temp_speed = _best_speed(temperature) or {}
     grade_speed = _best_speed(grade) or {}
     qualification = qualify_model(temp_speed) if temp_speed else {"qualified": False, "reasons": ["INSUFFICIENT_PAIRS"], "status": "INSUFFICIENT_PAIRS"}
+    temp_validation = {"status": "VALIDATION_INSUFFICIENT_DATA"}
+    if qualification.get("qualified") and temp_speed.get("target_speed_kmh") is not None:
+        bounds = model_bounds(reference_day, 24)
+        loaded = load_segment_observations(db, reference_day, bounds["start"], bounds["end"])
+        rows = [
+            row
+            for row in loaded.get("observations") or []
+            if row.get("target_speed_kmh") == temp_speed.get("target_speed_kmh") and _eligible(row, SOURCE_EXTERNAL_WEATHER)
+        ]
+        temp_validation = validate_temperature_model(rows)
     grade_qualification = qualify_grade_model(grade_speed, {"validation_status": grade_speed.get("validation_status") or "VALIDATION_INSUFFICIENT_DATA"})
+    temp_validated = bool(qualification.get("qualified")) and temp_validation.get("status") == "VALIDATION_PASSED"
+    grade_validated = bool(grade_qualification.get("qualified")) and grade_speed.get("validation_status") == "VALIDATION_PASSED"
     temp_status = _status_from_existing(
-        bool(qualification.get("qualified")),
+        temp_validated,
         int(temp_speed.get("matched_pair_count") or 0),
         int(coverage["activity_days"]),
         MIN_TEMPERATURE_DAYS,
     )
     grade_pairs = int(grade_speed.get("matched_pair_count") or grade_speed.get("activity_count") or 0)
     grade_status = _status_from_existing(
-        bool(grade_qualification.get("qualified")),
+        grade_validated,
         grade_pairs,
         int(coverage["activity_days"]),
         MIN_GRADE_DAYS,
@@ -79,7 +102,29 @@ def build_snapshot(db: Session, day: Optional[date] = None) -> dict[str, Any]:
         grade_status = "INSUFFICIENT_DATA"
     if coverage["with_documented_weather_source"] == 0 and temp_status == "VALIDATED":
         temp_status = "DIAGNOSTIC_ONLY"
-    combined_status = "INSUFFICIENT_DATA" if temp_status != "VALIDATED" or grade_status != "VALIDATED" else "DIAGNOSTIC_ONLY"
+    temp_status = _activation_status(
+        temp_status,
+        temp_speed.get("coefficient_bpm_per_c"),
+        temp_speed.get("observed_temperature_min"),
+        temp_speed.get("observed_temperature_max"),
+    )
+    grade_status = _activation_status(
+        grade_status,
+        grade_speed.get("coefficient_bpm_per_pct")
+        or grade_speed.get("coefficient_bpm_per_grade_pct")
+        or grade_speed.get("grade_coefficient"),
+        grade_speed.get("observed_grade_min"),
+        grade_speed.get("observed_grade_max"),
+    )
+    if temp_status != "ACTIVE" or grade_status != "ACTIVE":
+        if temp_status == "INSUFFICIENT_DATA" and grade_status == "INSUFFICIENT_DATA":
+            combined_status = "INSUFFICIENT_DATA"
+        elif temp_status in {"VALIDATED", "ACTIVE"} and grade_status in {"VALIDATED", "ACTIVE"}:
+            combined_status = "VALIDATED"
+        else:
+            combined_status = "DIAGNOSTIC_ONLY"
+    else:
+        combined_status = "ACTIVE"
     snapshot = {
         "model_version": f"{TEMPERATURE_MODEL_VERSION}+{GRADE_MODEL_VERSION}",
         "reference_temperature_c": REFERENCE_TEMPERATURE_C,
@@ -92,12 +137,14 @@ def build_snapshot(db: Session, day: Optional[date] = None) -> dict[str, Any]:
             "usable_activities": temperature.get("activities_with_usable_segments"),
             "best_speed": temp_speed,
             "qualification": qualification,
+            "validation": temp_validation,
         },
         "grade_model": {
             "version": grade.get("model_version"),
             "usable_activities": grade.get("available_activity_count"),
             "best_speed": grade_speed,
             "qualification": grade_qualification,
+            "validation_status": grade_speed.get("validation_status"),
         },
         "coverage": coverage,
         "weather": weather_diagnostics(db),
@@ -130,6 +177,7 @@ def overview(db: Session) -> dict[str, Any]:
         "mechanical_gap": snapshot["mechanical_gap"],
         "warnings": _warnings(snapshot),
         "cached": cached is not None,
+        "updated_for": snapshot.get("updated_for"),
         "confidence": snapshot.get("confidence"),
         "temperature_profile": _profile(snapshot, "temperature"),
         "grade_profile": _profile(snapshot, "grade"),
@@ -141,8 +189,8 @@ def _profile(snapshot: dict[str, Any], kind: str) -> dict[str, Any]:
     status = snapshot["temperature_status"] if kind == "temperature" else snapshot["grade_status"]
     return {
         "model_status": status,
-        "curve_available": status in {"VALIDATED", "ACTIVE"},
-        "message": None if status in {"VALIDATED", "ACTIVE"} else "For få sammenlignbare observasjoner til å beregne et pålitelig estimat.",
+        "curve_available": status == "ACTIVE",
+        "message": None if status == "ACTIVE" else "For få sammenlignbare observasjoner til å beregne et pålitelig estimat.",
         "coverage": snapshot["coverage"],
     }
 
@@ -159,55 +207,129 @@ def _warnings(snapshot: dict[str, Any]) -> list[str]:
     paired = coverage.get("paired_activity_and_fit_temperature") or {}
     if paired.get("median_abs_difference_c", 0) >= 3:
         warnings.append("Aktivitetstemperatur og FIT-temperatur avviker systematisk og blandes ikke.")
+    if snapshot["temperature_status"] != "ACTIVE":
+        warnings.append("Temperaturjustering er ikke aktiv. Observerte verdier vises uendret.")
+    if snapshot["grade_status"] != "ACTIVE":
+        warnings.append("Terrengjustering er ikke aktiv. Observerte verdier vises uendret.")
     if snapshot["combined_status"] != "ACTIVE":
         warnings.append("Kombinert justering er ikke aktiv. Observerte verdier vises uendret.")
     return warnings
 
 
-def activity_adjustment(db: Session, activity_id: str, reference_temperature_c: float = REFERENCE_TEMPERATURE_C) -> dict[str, Any]:
+def _usable(status: str) -> bool:
+    return status == "ACTIVE"
+
+
+def activity_adjustment(
+    db: Session,
+    activity_id: str,
+    reference_temperature_c: float = REFERENCE_TEMPERATURE_C,
+    adjustment_type: str = "combined",
+    snapshot: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     activity = db.query(Activity).filter(Activity.activity_id == str(activity_id)).first()
     if activity is None:
         return {"error": "Aktiviteten finnes ikke."}
     assessed = assess_temperature(
         activity_temperature=activity.temperature,
         weather_condition=activity.weather_condition,
-        weather_source=activity.weather_source,
+        weather_source=getattr(activity, "weather_source", None),
     )
-    snapshot = get_cached_overview() or build_snapshot(db)
-    reasons = []
-    if activity.temperature is None and assessed.get("temperature_c") is None:
-        reasons.append("MISSING_TEMPERATURE")
+    snapshot = snapshot or get_cached_overview() or build_snapshot(db)
+    reasons: list[str] = []
+    temperature_c = activity.temperature if activity.temperature is not None else assessed.get("temperature_c")
     source = assessed.get("activity_temperature_source") or assessed.get("temperature_source")
-    if source != "EXTERNAL_WEATHER":
-        reasons.append("UNDOCUMENTED_TEMPERATURE_SOURCE")
-    if snapshot["temperature_status"] != "VALIDATED":
-        reasons.append("TEMPERATURE_MODEL_NOT_VALIDATED")
-    if snapshot["grade_status"] != "VALIDATED":
-        reasons.append("GRADE_MODEL_NOT_VALIDATED")
-    if activity.average_heart_rate is None:
-        reasons.append("MISSING_HEART_RATE")
-    if activity.total_ascent is None:
-        reasons.append("MISSING_ELEVATION")
+    grade_pct = None
+    if activity.distance and activity.total_ascent is not None and activity.distance > 0:
+        grade_pct = 100.0 * float(activity.total_ascent) / float(activity.distance)
     observed_hr = activity.average_heart_rate
+    if observed_hr is None:
+        reasons.append("MISSING_HEART_RATE")
+
+    temp_speed = (snapshot.get("temperature_model") or {}).get("best_speed") or {}
+    grade_speed = (snapshot.get("grade_model") or {}).get("best_speed") or {}
+    temp_coef = temp_speed.get("coefficient_bpm_per_c")
+    grade_coef = (
+        grade_speed.get("coefficient_bpm_per_pct")
+        or grade_speed.get("coefficient_bpm_per_grade_pct")
+        or grade_speed.get("grade_coefficient")
+    )
+    wanted = adjustment_type if adjustment_type in {"temperature", "grade", "combined"} else "combined"
+    use_temp = wanted in {"temperature", "combined"}
+    use_grade = wanted in {"grade", "combined"}
+
+    if use_temp:
+        if temperature_c is None:
+            reasons.append("MISSING_TEMPERATURE")
+        if source != "EXTERNAL_WEATHER":
+            reasons.append("UNDOCUMENTED_TEMPERATURE_SOURCE")
+        if not _usable(snapshot.get("temperature_status") or ""):
+            reasons.append("TEMPERATURE_MODEL_NOT_ACTIVE")
+        if temp_coef is None:
+            reasons.append("MISSING_TEMPERATURE_COEFFICIENT")
+        low = temp_speed.get("observed_temperature_min")
+        high = temp_speed.get("observed_temperature_max")
+        if temperature_c is not None and low is not None and high is not None and not (low <= temperature_c <= high):
+            reasons.append("TEMPERATURE_OUTSIDE_VALID_DOMAIN")
+        if low is not None and high is not None and not (low <= reference_temperature_c <= high):
+            reasons.append("REFERENCE_OUTSIDE_VALID_DOMAIN")
+    if use_grade:
+        if grade_pct is None:
+            reasons.append("MISSING_ELEVATION")
+        if not _usable(snapshot.get("grade_status") or ""):
+            reasons.append("GRADE_MODEL_NOT_ACTIVE")
+        if grade_coef is None:
+            reasons.append("MISSING_GRADE_COEFFICIENT")
+        glow = grade_speed.get("observed_grade_min")
+        ghigh = grade_speed.get("observed_grade_max")
+        if grade_pct is not None and glow is not None and ghigh is not None and not (glow <= grade_pct <= ghigh):
+            reasons.append("GRADE_OUTSIDE_VALID_DOMAIN")
+
+    adjusted = None
+    amount = None
+    applied = "none"
+    coverage = 0.0
+    if observed_hr is not None and not reasons:
+        temp_effect = 0.0
+        grade_effect = 0.0
+        if use_temp:
+            temp_effect = temperature_effect_bpm(float(temp_coef), float(temperature_c), reference_temperature_c)
+        if use_grade:
+            grade_effect = grade_effect_bpm(float(grade_coef), float(grade_pct), REFERENCE_GRADE_PCT)
+        amount = temp_effect + grade_effect
+        adjusted = adjusted_heart_rate(float(observed_hr), amount)
+        applied = wanted
+        coverage = 1.0
+        reasons = []
+
+    status_for_type = {
+        "temperature": snapshot.get("temperature_status"),
+        "grade": snapshot.get("grade_status"),
+        "combined": snapshot.get("combined_status"),
+    }[wanted]
     return {
         "activity_id": activity.activity_id,
         "observed_value": observed_hr,
-        "adjusted_value": None,
-        "adjustment_amount": None,
-        "adjustment_type": "none",
+        "adjusted_value": adjusted,
+        "adjustment_amount": amount,
+        "adjustment_type": applied,
+        "requested_adjustment_type": wanted,
         "reference_temperature_c": reference_temperature_c,
         "reference_grade_pct": REFERENCE_GRADE_PCT,
         "model_version": snapshot["model_version"],
-        "model_status": snapshot["combined_status"],
-        "confidence": "INSUFFICIENT",
-        "coverage": 0.0,
-        "valid_domain": None,
+        "model_status": status_for_type,
+        "temperature_status": snapshot.get("temperature_status"),
+        "grade_status": snapshot.get("grade_status"),
+        "combined_status": snapshot.get("combined_status"),
+        "confidence": "MODERATE" if adjusted is not None else "INSUFFICIENT",
+        "coverage": coverage,
+        "valid_domain": None if adjusted is None else {"temperature_c": temperature_c, "grade_pct": grade_pct},
         "warnings": _warnings(snapshot),
         "exclusion_reasons": reasons,
         "temperature": {
             **assessed,
             **align_temperature(activity.temperature),
-            "temperature_value": activity.temperature if activity.temperature is not None else assessed.get("temperature_c"),
+            "temperature_value": temperature_c,
             "observation_timestamp": activity.start_time.isoformat() if activity.start_time else None,
             "distance_to_weather_station": None,
             "weather_resolution": "activity_level" if activity.temperature is not None else "missing",
@@ -216,6 +338,40 @@ def activity_adjustment(db: Session, activity_id: str, reference_temperature_c: 
         "adjusted_pace_s_per_km": None,
         "observed_unchanged": True,
         "personal_records_unchanged": True,
+    }
+
+
+def batch_activity_adjustments(
+    db: Session,
+    activity_ids: list[str],
+    *,
+    adjustment_type: str = "combined",
+    reference_temperature_c: float = REFERENCE_TEMPERATURE_C,
+) -> dict[str, Any]:
+    snapshot = get_cached_overview() or build_snapshot(db)
+    results = []
+    for activity_id in activity_ids:
+        payload = activity_adjustment(
+            db,
+            str(activity_id),
+            reference_temperature_c,
+            adjustment_type=adjustment_type,
+            snapshot=snapshot,
+        )
+        if payload.get("error"):
+            results.append({
+                "activity_id": str(activity_id),
+                "error": payload["error"],
+                "adjusted_value": None,
+                "exclusion_reasons": ["NOT_FOUND"],
+            })
+        else:
+            results.append(payload)
+    return {
+        "adjustment_type": adjustment_type,
+        "reference_temperature_c": reference_temperature_c,
+        "model_version": snapshot.get("model_version"),
+        "results": results,
     }
 
 

@@ -13,7 +13,8 @@ Backend-jobben kaller `backend/scripts/ci_backend.sh`. Samme script er `npm run 
 | Lint | Ruff | `E9`, `F63`, `F7`, `F82`, `F811` — se `backend/ruff.toml` |
 | Types | MyPy | `app/database`, `app/config.py`, `outcome_maturity`, `sample_sufficiency_policy`, `canonical_observation_contract`, `health_data_missing_helpers` — se `backend/mypy.ini` |
 | Migrasjon | Alembic | Single-head assert + `alembic upgrade head` mot `/tmp/ci-migrate.db` |
-| Tester | pytest | Hele `backend/tests` |
+| Tester | pytest | Hele `backend/tests`, inkludert differanse- og property-tester for rekordmatematikk |
+
 | Smoke | `scripts/ci_smoke_api.sh` | `/`, `/openapi.json`, `/health` med schema-versjon |
 | Import | `from app.main import app` | Startup/import smoke |
 
@@ -76,6 +77,10 @@ npm run coaching:ops -- health
 # Frontend
 npm run ci:frontend
 ```
+
+## Matematisk validering
+
+Nivå A ligger i den ordinære pytest- og Jest-kjøringen. Utvidet nivå B kjøres manuelt med `backend/scripts/validate_mathematical_accuracy.py` og inngår ikke i merge-gaten. Se `docs/MATHEMATICAL_VALIDATION.md`.
 
 ## Utvidelser (senere)
 

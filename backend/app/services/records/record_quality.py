@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .record_math import RecordSeries
+from ..hr_integration import HR_MIN_OBSERVED_SAMPLE_RATIO
 
 SHORT_GPS_MAX_M = 800
 UNREALISTIC_SPEED_MPS = 8.5
@@ -53,16 +54,41 @@ def assess_candidate(
         status = "REJECTED"
     if effort.get("pause_seconds", 0) > 20:
         flags.append("PAUSE_DETECTED")
+    if definition.get("category") == "durability" and effort.get("continuous_load") is False:
+        flags.append("NON_CONTINUOUS_PRIOR_LOAD")
+        if status == "AUTO_ACCEPTED":
+            status = "REVIEW_REQUIRED"
+    if definition.get("category") == "durability" and effort.get("pause_seconds", 0) > 20:
+        flags.append("PAUSE_DETECTED")
+        if status == "AUTO_ACCEPTED":
+            status = "REVIEW_REQUIRED"
     grade = effort.get("average_grade")
     if grade is not None and grade < -4:
         flags.append("EXCESSIVE_DOWNHILL")
     hr = effort.get("average_hr")
     if definition.get("category") in {"heart_rate_cap", "lowest_hr"}:
-        if hr is None or effort.get("hr_coverage", 0) < 0.9:
+        effective = effort.get("effective_time_coverage", effort.get("hr_coverage", 0))
+        if hr is None or effective < 0.9:
             flags.append("LOW_HR_COVERAGE")
             status = "INSUFFICIENT_DATA" if status != "REJECTED" else status
-        elif hr < HR_MIN or (effort.get("maximum_hr") or 0) > HR_MAX:
-            flags.append("SENSOR_ANOMALY")
+        else:
+            observed_ratio = effort.get("observed_sample_ratio")
+            longest_gap = effort.get("longest_missing_gap_s")
+            max_gap = None if series is None else series.hr_max_gap_s
+            if observed_ratio is not None and observed_ratio < HR_MIN_OBSERVED_SAMPLE_RATIO:
+                flags.append("HR_OBSERVED_COVERAGE_LOW")
+                if status == "AUTO_ACCEPTED":
+                    status = "REVIEW_REQUIRED"
+            if longest_gap is not None and max_gap is not None and longest_gap > max_gap + 1e-9:
+                flags.append("HR_LONG_SENSOR_GAP")
+                if status == "AUTO_ACCEPTED":
+                    status = "REVIEW_REQUIRED"
+            if effort.get("interpolated_time_coverage", 0) > 0:
+                flags.append("HR_INTERPOLATED")
+            if hr < HR_MIN or (effort.get("maximum_hr") or 0) > HR_MAX or (effort.get("minimum_hr") is not None and effort.get("minimum_hr") < HR_MIN):
+                flags.append("SENSOR_ANOMALY")
+                if status != "REJECTED":
+                    status = "REVIEW_REQUIRED"
     if definition.get("category") == "lowest_hr" and hr is not None and hr < 90:
         flags.append("SENSOR_ANOMALY")
 
@@ -87,6 +113,9 @@ def assess_candidate(
         "DISTANCE_MISMATCH",
         "UNREALISTIC_SPEED",
         "SENSOR_ANOMALY",
+        "HR_OBSERVED_COVERAGE_LOW",
+        "HR_LONG_SENSOR_GAP",
+        "NON_CONTINUOUS_PRIOR_LOAD",
         "EXCESSIVE_DOWNHILL",
         "UNCERTAIN_TIMING",
         "NON_MONOTONIC_DISTANCE",

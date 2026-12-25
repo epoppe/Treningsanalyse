@@ -17,7 +17,7 @@ import {
 } from "@/types/replay";
 import type { FitRecord } from "@/utils/activityComparison";
 import { detectEvents } from "@/utils/replay/replayEvents";
-import { distanceLead, formatDistanceLead, formatTimeLead, paceLastMeters, requiredPace, timeLead } from "@/utils/replay/replayGap";
+import { distanceLead, formatDistanceLead, formatReferenceTimeLead, formatTimeLead, paceLastMeters, requiredPace, timeLead } from "@/utils/replay/replayGap";
 import { distanceAtTime, pointAtDistance, pointAtTime, timeAtDistance } from "@/utils/replay/replayInterpolation";
 import { expectedPlaybackSeconds } from "@/utils/replay/replayEngine";
 import { placeOnRoute, recordedParticipant, routeFromPoints, samplesForBasis, sliceSamples, virtualParticipant } from "@/utils/replay/replayParticipants";
@@ -349,7 +349,7 @@ export function ActivityReplay({
   const followTarget = follow === "reference" ? reference : follow === "leader" ? leader : follow === "selected" ? selected : null;
 
   return (
-    <div ref={shellRef} tabIndex={0} className="space-y-3 outline-none" aria-label="Avspilling av løpetur">
+    <div ref={shellRef} tabIndex={0} className="min-w-0 space-y-3 outline-none" aria-label="Avspilling av løpetur">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-semibold text-slate-900">Spill av løpetur</h1>
         <InfoTooltip metric="replay_shared_time" />
@@ -375,14 +375,16 @@ export function ActivityReplay({
         </button>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.8fr)]">
-        <ReplayMap
-          participants={participants}
-          engine={engine}
-          follow={follow}
-          followId={followTarget?.id ?? null}
-        />
-        <section className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.8fr)]">
+        <div className="min-w-0">
+          <ReplayMap
+            participants={participants}
+            engine={engine}
+            follow={follow}
+            followId={followTarget?.id ?? null}
+          />
+        </div>
+        <section className="min-w-0 rounded-lg border border-slate-200 bg-white p-3 text-sm">
           <h2 className="font-medium">Resultatliste</h2>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full whitespace-nowrap text-left text-xs">
@@ -408,7 +410,7 @@ export function ActivityReplay({
                       <td>{row.point ? `${Math.round(row.point.distanceMeters)} m` : "—"}</td>
                       <td>{formatClock(mode === "distance" ? row.passage : row.finished ? row.participant.durationSeconds : snapshot.time)}</td>
                       <td>{index === 0 ? "Leder" : `${Math.round(behind)} m bak`}</td>
-                      <td>{row.participant.isReference ? "—" : formatTimeLead(row.timeLead)}</td>
+                      <td>{row.participant.isReference ? "—" : formatReferenceTimeLead(row.timeLead)}</td>
                       <td>{formatPace(row.recentPace)}</td>
                       <td>{row.point?.heartRate == null ? "—" : Math.round(row.point.heartRate)}</td>
                     </tr>
@@ -421,7 +423,7 @@ export function ActivityReplay({
             Distanseforskjell <InfoTooltip metric="replay_distance_gap" /> {formatDistanceLead(standings.find((row) => !row.participant.isReference)?.distanceLead ?? null)}
           </p>
           <p className="text-xs text-slate-600">
-            Tidsforskjell ved felles distanse <InfoTooltip metric="replay_time_gap" /> {formatTimeLead(standings.find((row) => !row.participant.isReference)?.timeLead ?? null)}
+            Tidsforskjell ved felles distanse <InfoTooltip metric="replay_time_gap" /> {formatReferenceTimeLead(standings.find((row) => !row.participant.isReference)?.timeLead ?? null)}
           </p>
           <p className="text-xs text-slate-600">Måltallene gjelder {mode === "distance" ? "samme punkt i løypa" : "samme avspillingstid"}.</p>
           {comparableDistance ? null : <p className="text-xs text-amber-800">Deltakerne har ulik totaldistanse. Sammenligningen gjelder bare felles passert distanse.</p>}
@@ -489,7 +491,7 @@ export function ActivityReplay({
         <p>Høyde: {selectedNow?.elevation == null ? "—" : `${Math.round(selectedNow.elevation)} m`}</p>
         <p>GPS: {selectedNow?.gpsKnown ? "Kjent posisjon" : "Usikker posisjon"}</p>
         <p>Distanseforskjell: {formatDistanceLead(rows.find((row) => row.participant.id === selected?.id)?.distanceLead ?? null)}</p>
-        <p>Tidsforskjell: {formatTimeLead(rows.find((row) => row.participant.id === selected?.id)?.timeLead ?? null)}</p>
+        <p>Tidsforskjell: {selected?.isReference ? "Referanse" : formatReferenceTimeLead(rows.find((row) => row.participant.id === selected?.id)?.timeLead ?? null)}</p>
       </section>
 
       <div className="flex flex-wrap gap-2 text-xs">
@@ -751,7 +753,7 @@ const ReplayMap = memo(function ReplayMap({
   const start = projected[0]?.coords[0];
   const end = projected[0]?.coords[projected[0].coords.length - 1];
   return (
-    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className="h-72 w-full rounded-lg border border-slate-200 bg-slate-50" role="img" aria-label="Avspillingskart">
+    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className="h-72 w-full max-w-full rounded-lg border border-slate-200 bg-slate-50" role="img" aria-label="Avspillingskart">
       {paths.map((path) => (
         <g key={path.id}>
           <path d={path.d} fill="none" stroke={path.color} strokeWidth={path.reference ? 3 : 2} opacity={0.45} />

@@ -10,15 +10,14 @@ from sqlalchemy.orm import Session
 
 from ...database.models.activity import Activity
 from ...database.models.route import RouteGroup, RouteMembership
-from .config import DEFAULT_CONFIG
+from ..ranking_qualification import compatible_time_basis, ranking_time, route_rank_eligible
 
 
 def _ranking_time(activity: Activity) -> tuple[Optional[float], str]:
-    if activity.elapsed_duration and activity.elapsed_duration > 0:
-        return float(activity.elapsed_duration), "elapsed"
-    if activity.duration and activity.duration > 0:
-        return float(activity.duration), "duration"
-    return None, "missing"
+    value, basis = ranking_time(activity)
+    if basis == "duration_fallback":
+        return value, "duration"
+    return value, basis
 
 
 def route_statistics(
@@ -45,18 +44,29 @@ def route_statistics(
         activity = activities.get(membership.activity_id)
         if activity is None:
             continue
-        if not membership.secure and membership.membership_source != "manual":
+        qualification = route_rank_eligible(
+            activity,
+            membership,
+            typical,
+            include_reverse=include_reverse,
+        )
+        if not qualification["eligible"]:
             continue
-        if membership.direction == "REVERSE_DIRECTION" and not include_reverse:
+        ranking_value, basis = _ranking_time(activity)
+        if ranking_value is None:
             continue
-        if typical and activity.distance:
-            ratio = abs(activity.distance - typical) / typical
-            if ratio > DEFAULT_CONFIG.ranking_distance_ratio and membership.membership_source != "manual":
-                continue
-        ranking_time, basis = _ranking_time(activity)
-        if ranking_time is None:
-            continue
-        eligible.append((activity, membership, ranking_time, basis))
+        eligible.append((activity, membership, ranking_value, basis))
+
+    bases = {("duration_fallback" if item[3] == "duration" else item[3]) for item in eligible}
+    basis_label = compatible_time_basis(bases)
+    excluded_incompatible = 0
+    if basis_label == "mixed":
+        kept = [item for item in eligible if item[3] == "elapsed"]
+        excluded_incompatible = len(eligible) - len(kept)
+        eligible = kept
+        basis_label = "elapsed" if eligible else "mixed"
+    elif basis_label == "duration_fallback":
+        basis_label = "duration"
 
     eligible.sort(key=lambda item: item[0].start_time or datetime.min)
     times = [item[2] for item in eligible]
@@ -104,14 +114,14 @@ def route_statistics(
                 if current_time is not None:
                     delta_previous = current_time - previous[2]
 
-    bases = {item[3] for item in eligible}
     return {
         "status": "ok",
         "routeId": route_id,
         "routeName": group.user_name or group.auto_name,
         "activityCount": len(memberships),
         "rankedCount": len(eligible),
-        "timeBasis": "elapsed" if bases == {"elapsed"} else "duration" if bases == {"duration"} else "mixed",
+        "timeBasis": basis_label,
+        "excludedIncompatibleTimeBasis": excluded_incompatible,
         "firstActivityAt": group.first_activity_at.isoformat() if group.first_activity_at else None,
         "lastActivityAt": group.last_activity_at.isoformat() if group.last_activity_at else None,
         "bestTimeS": None if best is None else best[2],

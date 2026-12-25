@@ -68,6 +68,12 @@ export function SyncRefreshBridge() {
       queryClient.invalidateQueries({ queryKey: planKeys.all });
       queryClient.invalidateQueries({ queryKey: ["activities"] });
       queryClient.invalidateQueries({ queryKey: ["records"] });
+      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
+      queryClient.invalidateQueries({ queryKey: ["route-statistics"] });
+      queryClient.invalidateQueries({ queryKey: ["route-matches"] });
+      queryClient.invalidateQueries({ queryKey: ["segment-library"] });
+      queryClient.invalidateQueries({ queryKey: ["activity-segments"] });
+      queryClient.invalidateQueries({ queryKey: ["performance-history"] });
       queryClient.invalidateQueries({ queryKey: ["recommendation-history"] });
       queryClient.invalidateQueries({ queryKey: historicalSupportKeys.all });
       queryClient.invalidateQueries({ queryKey: comparableSessionsKeys.all });

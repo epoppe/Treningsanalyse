@@ -92,6 +92,9 @@ Thumbs.db
 !frontend/src/utils/replay/replayEngine.test.ts
 !frontend/src/components/cockpit/ActivityComparisonPicker.test.tsx
 !frontend/src/components/cockpit/ActivityComparisonDeltas.test.tsx
+!frontend/src/utils/comparisonReplayConsistency.test.ts
+!frontend/src/utils/mathematicalProperties.test.ts
+!frontend/src/components/adjustments/ComparisonAdjustmentCard.test.tsx
 *.spec.js
 *.spec.ts
 
@@ -201,6 +204,23 @@ test_*.py
 !backend/tests/test_combined_hr_adjustment.py
 !backend/tests/test_performance_adjustments.py
 !backend/tests/test_personal_records.py
+!backend/tests/test_record_source_invalidation.py
+!backend/tests/test_record_hr_integration.py
+!backend/tests/test_record_math_corrections.py
+!backend/tests/test_mathematical_differential.py
+!backend/tests/property/test_distance_properties.py
+!backend/tests/property/test_duration_properties.py
+!backend/tests/property/test_hr_properties.py
+!backend/tests/property/test_durability_properties.py
+!backend/tests/property/test_record_properties.py
+!backend/tests/property/test_adjustment_properties.py
+!backend/tests/test_record_transaction_safety.py
+!backend/tests/test_record_route_consistency.py
+!backend/tests/test_record_achievement_lifecycle.py
+!backend/tests/test_record_job_status.py
+!backend/tests/test_adjustment_activation.py
+!backend/tests/test_performance_durability.py
+!backend/tests/test_training_analytics_pipeline.py
 !backend/tests/test_weather_sync_service.py
 !backend/tests/test_no_asyncio_run_in_domain.py
 !backend/tests/test_sync_batch_commits.py
@@ -285,6 +305,9 @@ test_*.py
 !docs/RECORD_DEFINITIONS.md
 !docs/RECORD_QUALITY.md
 !docs/RECORD_VALIDATION.md
+!docs/7B_INTEGRATION_AUDIT.md
+!docs/7B_PERFORMANCE_REPORT.md
+!docs/MATHEMATICAL_VALIDATION.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

@@ -601,7 +601,7 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
   replay_time_gap: {
     id: "replay_time_gap",
     title: "Tidsforskjell",
-    text: "Forskjellen i passeringstid ved samme distanse langs den sammenlignbare løypa.",
+    text: "Forskjellen i passeringstid ved samme distanse langs den sammenlignbare løypa. Positiv verdi betyr at referansen er foran.",
     source: "computed",
   },
   replay_shared_time: {

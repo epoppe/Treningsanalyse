@@ -6,6 +6,7 @@ import {
   SMALL_DISTANCE_REGRESSION_METERS,
   type PreparedPoint,
 } from "./activityComparison";
+import { comparisonTimeGain } from "./comparisonTime";
 
 export const HR_TOLERANCE_BPM = 2;
 export const PACE_TOLERANCE_SECONDS = 3;
@@ -456,7 +457,7 @@ export function buildPairDeltas(
 
     const referenceTime = point.elapsed;
     const comparisonTime = timeAt(point.distanceM);
-    const timeGain = referenceTime === null || comparisonTime === null ? null : referenceTime - comparisonTime;
+    const timeGain = comparisonTimeGain(referenceTime, comparisonTime);
     const referenceHr = referenceMetrics.heartRate[referenceIndex] ?? null;
     const comparisonHr = metricAtDistance(comparison, comparisonMetrics.heartRate, point.distanceM, lookup);
     const referencePace = referenceMetrics.pace[referenceIndex] ?? null;

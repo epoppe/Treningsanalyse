@@ -23,6 +23,7 @@ from ...database.models.records import (
 from ...utils.activity_filters import is_running_activity
 from ..activity_time import activity_local_date
 from .record_definitions import DEFAULT_FAVORITE_DISTANCES_M, distance_label
+from . import ALGORITHM_VERSION
 from .record_index_service import ACCEPTED, ensure_definitions, job_status
 
 AGE_GROUPS = [(40, 44), (45, 49), (50, 54), (55, 59), (60, 64), (65, 69)]
@@ -30,6 +31,15 @@ APPROVE_ACTIONS = {"approve", "document_test"}
 REJECT_ACTIONS = {"reject", "exclude"}
 _RESPONSE_CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL_S = 30.0
+
+
+def _data_version(db: Session) -> str:
+    latest = db.query(RecordProcessingState.updated_at).order_by(RecordProcessingState.updated_at.desc()).first()
+    stamp = "" if latest is None or latest[0] is None else latest[0].isoformat()
+    override = db.query(RecordOverride.created_at).order_by(RecordOverride.created_at.desc()).first()
+    override_stamp = "" if override is None or override[0] is None else override[0].isoformat()
+    override_count = db.query(RecordOverride).filter(RecordOverride.active.is_(True)).count()
+    return f"{ALGORITHM_VERSION}:{db.query(RecordProcessingState).count()}:{stamp}:{override_count}:{override_stamp}"
 
 
 def _cache_get(key: str) -> Any:
@@ -198,7 +208,7 @@ def _serialize_candidate(db: Session, row: RecordCandidate, definition: Optional
 def overview(db: Session, *, period: str = "ALL_TIME", as_of: Optional[date] = None) -> dict[str, Any]:
     ensure_definitions(db)
     as_of = as_of or date.today()
-    cache_key = f"overview:{period}:{as_of.isoformat()}"
+    cache_key = f"overview:{period}:{as_of.isoformat()}:{_data_version(db)}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -276,7 +286,7 @@ def distance_table(
 ) -> dict[str, Any]:
     ensure_definitions(db)
     as_of = as_of or date.today()
-    cache_key = f"distances:{period}:{date_from}:{date_to}:{as_of.isoformat()}:{quality_status}"
+    cache_key = f"distances:{period}:{date_from}:{date_to}:{as_of.isoformat()}:{quality_status}:{_data_version(db)}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached

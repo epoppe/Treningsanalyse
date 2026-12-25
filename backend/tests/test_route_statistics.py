@@ -18,9 +18,9 @@ from tests.route_gps_fixtures import frame, northbound
 class RouteStatisticsTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
-        engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
-        Base.metadata.create_all(engine)
-        self.db = sessionmaker(bind=engine, autoflush=False)()
+        self.engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
         self.storage = DataStorage(str(Path(self.tmpdir.name) / "data"))
         running = ActivityType(type_key="running", type_name="Loping")
         treadmill = ActivityType(type_key="treadmill_running", type_name="Molle")
@@ -32,6 +32,7 @@ class RouteStatisticsTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self.tmpdir.cleanup()
 
     def add_run(self, activity_id, *, distance, duration, day, reverse=False, treadmill=False, points=True):
@@ -76,6 +77,22 @@ class RouteStatisticsTests(unittest.TestCase):
         self.assertEqual(stats["timeBasis"], "elapsed")
         self.assertIsNone(stats["previousActivityId"] and None)
         self.assertEqual(stats["previousActivityId"], "1")
+
+    def test_mixed_time_basis_ranks_elapsed_only(self):
+        self.add_run(21, distance=5000, duration=1500, day=0)
+        self.add_run(22, distance=5000, duration=1600, day=1)
+        for activity_id in ("21", "22"):
+            self.service.index_activity(activity_id, self.db)
+        slower = self.db.query(Activity).filter_by(activity_id="22").one()
+        slower.elapsed_duration = None
+        slower.duration = 1200
+        self.db.commit()
+        route_id = self.db.query(RouteMembership).filter_by(activity_id="21").one().route_id
+        stats = route_statistics(self.db, route_id)
+        self.assertEqual(stats["timeBasis"], "elapsed")
+        self.assertEqual(stats["bestActivityId"], "21")
+        self.assertEqual(stats["rankedCount"], 1)
+        self.assertEqual(stats["excludedIncompatibleTimeBasis"], 1)
 
     def test_missing_gps_and_treadmill(self):
         self.add_run(10, distance=5000, duration=1500, day=0, points=False)

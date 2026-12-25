@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 from ..database.session import SessionLocal, get_db
 from ..services.adjustments.adjustment_registry import begin_job, finish_job, job_status, rollback
 from ..services.adjustments.adjustment_observation_service import coverage_report
-from ..services.adjustments.adjustment_service import activity_adjustment, build_snapshot, overview, simulate, validation
+from ..services.adjustments.adjustment_service import (
+    activity_adjustment,
+    batch_activity_adjustments,
+    build_snapshot,
+    overview,
+    simulate,
+    validation,
+)
 
 router = APIRouter(tags=["adjustments"])
 
@@ -81,13 +88,34 @@ def get_simulate(
     return simulate(db, speed_kmh, temperature_c, grade_pct, reference_temperature_c)
 
 
+@router.get("/analysis/adjustments/activities")
+def get_activity_adjustment_batch(
+    activity_ids: str = Query(..., description="Kommaseparerte aktivitets-ID-er"),
+    adjustment_type: str = Query("combined"),
+    reference_temperature_c: float = Query(10),
+    db: Session = Depends(get_db),
+) -> dict:
+    ids = [item.strip() for item in activity_ids.split(",") if item.strip()]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Minst én aktivitets-ID må oppgis.")
+    if len(ids) > 25:
+        raise HTTPException(status_code=400, detail="Maks 25 aktiviteter kan justeres i samme forespørsel.")
+    return batch_activity_adjustments(
+        db,
+        ids,
+        adjustment_type=adjustment_type,
+        reference_temperature_c=reference_temperature_c,
+    )
+
+
 @router.get("/activities/{activity_id}/adjustments")
 def get_activity_adjustments(
     activity_id: str,
     reference_temperature_c: float = Query(10),
+    adjustment_type: str = Query("combined"),
     db: Session = Depends(get_db),
 ) -> dict:
-    payload = activity_adjustment(db, activity_id, reference_temperature_c)
+    payload = activity_adjustment(db, activity_id, reference_temperature_c, adjustment_type=adjustment_type)
     if payload.get("error"):
         raise HTTPException(status_code=404, detail=payload["error"])
     return payload

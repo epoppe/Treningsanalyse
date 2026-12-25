@@ -32,9 +32,9 @@ def _shift(points, north_m=0.0, east_m=0.0):
 class SegmentDiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
-        engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
-        Base.metadata.create_all(engine)
-        self.db = sessionmaker(bind=engine, autoflush=False)()
+        self.engine = create_engine(f"sqlite:///{Path(self.tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
         self.storage = DataStorage(str(Path(self.tmpdir.name) / "data"))
         running = ActivityType(type_key="running", type_name="Loping")
         self.db.add(running)
@@ -44,6 +44,7 @@ class SegmentDiscoveryTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        self.engine.dispose()
         self.tmpdir.cleanup()
 
     def add_run(self, activity_id, points, day, distance, *, heart_rate=150, altitude=40.0, step_s=2, drop_hr=False):

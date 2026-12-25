@@ -7,6 +7,7 @@ import {
   type DistanceTrackPoint,
   type TrackMetrics,
 } from "./activityComparisonDeltas";
+import { comparisonTimeGain } from "./comparisonTime";
 
 export const SEGMENT_LENGTHS_METERS = [250, 500, 1000, 2000, 5000] as const;
 export const DEFAULT_SEGMENT_METERS = 1000;
@@ -84,7 +85,7 @@ export function buildSegments(
     const comparisonEnd = timeAtDistance(comparison, endM);
     const referenceTime = referenceStart === null || referenceEnd === null ? null : referenceEnd - referenceStart;
     const comparisonTime = comparisonStart === null || comparisonEnd === null ? null : comparisonEnd - comparisonStart;
-    const timeGain = referenceTime === null || comparisonTime === null ? null : referenceTime - comparisonTime;
+    const timeGain = comparisonTimeGain(referenceTime, comparisonTime);
     const referenceHr = segmentAverageHr(reference, referenceMetrics, cursor, endM);
     const comparisonHr = segmentAverageHr(comparison, comparisonMetrics, cursor, endM);
     const referencePace = lengthM > 0 && referenceTime !== null && referenceTime > 0

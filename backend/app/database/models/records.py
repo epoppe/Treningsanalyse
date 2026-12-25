@@ -109,6 +109,7 @@ class RecordAchievement(Base):
     dashboard_visible = Column(Boolean, nullable=False, default=False)
     badges = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=True)
+    detected_at = Column(DateTime, nullable=True)
 
 
 class RecordOverride(Base):
@@ -165,13 +166,19 @@ class RecordIndexJob(Base):
     __tablename__ = "record_index_jobs"
 
     job_id = Column(String(40), primary_key=True)
-    status = Column(String(20), nullable=False)
+    status = Column(String(32), nullable=False)
     processed = Column(Integer, nullable=False, default=0)
     remaining = Column(Integer, nullable=False, default=0)
+    skipped = Column(Integer, nullable=False, default=0)
     candidates = Column(Integer, nullable=False, default=0)
     accepted = Column(Integer, nullable=False, default=0)
     review = Column(Integer, nullable=False, default=0)
     failed = Column(Integer, nullable=False, default=0)
+    failed_activity_ids = Column(JSON, nullable=True)
+    error_categories = Column(JSON, nullable=True)
+    checkpoint_activity_id = Column(String(255), nullable=True)
+    algorithm_version = Column(String(30), nullable=True)
     started_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
     message = Column(Text, nullable=True)

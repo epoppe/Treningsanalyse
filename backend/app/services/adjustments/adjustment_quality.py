@@ -70,5 +70,5 @@ def quality_payload(status: str, activity_days: int, qualified: bool) -> dict[st
     return {
         "model_status": status,
         "confidence": confidence_label(activity_days, qualified),
-        "qualified_for_correction": qualified and status in {"VALIDATED", "ACTIVE"},
+        "qualified_for_correction": qualified and status == "ACTIVE",
     }

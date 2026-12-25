@@ -27,9 +27,10 @@ from ...database.models.segment import Segment, SegmentEffort
 from ...storage import DataStorage
 from ...utils.activity_filters import is_running_activity
 from ..activity_time import activity_local_date
+from ..ranking_qualification import ranking_time, route_rank_eligible, segment_record_status
 from . import ALGORITHM_VERSION, DEFINITION_VERSION
 from .record_definitions import DEFAULT_FAVORITE_DISTANCES_M, DEFAULT_MILESTONES, all_definitions
-from .record_engine import extract_activity_candidates
+from .record_engine import extract_activity_candidates, source_hash
 from .record_quality import milestone_reached
 
 ACCEPTED = {"AUTO_ACCEPTED", "VERIFIED"}
@@ -166,13 +167,33 @@ def process_activity(
     )
     if activity is None:
         return {"status": "missing", "activity_id": activity_id}
+    previous_definitions = {
+        row[0]
+        for row in db.query(RecordCandidate.record_definition_id)
+        .filter(RecordCandidate.activity_id == str(activity_id))
+        .all()
+    }
     if not is_running_activity(activity, include_treadmill=True):
+        if previous_definitions:
+            db.query(RecordCandidate).filter(RecordCandidate.activity_id == str(activity_id)).delete()
         state = db.get(RecordProcessingState, str(activity_id)) or RecordProcessingState(activity_id=str(activity_id))
         state.status = "SKIPPED_TYPE"
         state.algorithm_version = ALGORITHM_VERSION
+        state.candidate_count = 0
         state.updated_at = datetime.utcnow()
         db.merge(state)
+        db.flush()
+        if rebuild and previous_definitions:
+            rebuild_history(
+                db,
+                historical=True,
+                definition_ids=previous_definitions,
+                trigger_activity_id=None,
+                commit=False,
+            )
         db.commit()
+        from .record_query_service import invalidate_query_cache
+        invalidate_query_cache(db)
         return {"status": "SKIPPED_TYPE", "activity_id": activity_id}
 
     frame = None
@@ -181,14 +202,19 @@ def process_activity(
     except (TypeError, ValueError):
         frame = None
 
-    extracted = extract_activity_candidates(
+    activity_type = activity.activity_type.type_key if activity.activity_type else ""
+    series_hash = source_hash(
         frame,
-        activity_type=(activity.activity_type.type_key if activity.activity_type else ""),
-        activity_distance_m=activity.distance,
+        activity.distance,
+        activity_type=activity_type,
+        start_time=activity.start_time,
+        elapsed_duration=activity.elapsed_duration,
+        duration=activity.duration,
         temperature=activity.temperature,
     )
-    processing_hash = _processing_hash(db, str(activity_id), extracted["source_data_hash"])
+    processing_hash = _processing_hash(db, str(activity_id), series_hash)
     state = db.get(RecordProcessingState, str(activity_id))
+    algorithm_changed = bool(state and state.algorithm_version != ALGORITHM_VERSION)
     if (
         state
         and not force
@@ -198,12 +224,19 @@ def process_activity(
     ):
         return {"status": state.status, "activity_id": activity_id, "idempotent": True}
 
-    previous_definitions = {
-        row[0]
-        for row in db.query(RecordCandidate.record_definition_id)
-        .filter(RecordCandidate.activity_id == str(activity_id))
-        .all()
-    }
+    try:
+        extracted = extract_activity_candidates(
+            frame,
+            activity_type=activity_type,
+            activity_distance_m=activity.distance,
+            temperature=activity.temperature,
+            start_time=activity.start_time,
+            elapsed_duration=activity.elapsed_duration,
+            duration=activity.duration,
+        )
+    except Exception:
+        db.rollback()
+        raise
     db.query(RecordCandidate).filter(RecordCandidate.activity_id == str(activity_id)).delete()
     local_day = activity_local_date(activity)
     start = activity.start_time
@@ -262,22 +295,35 @@ def process_activity(
     state.error = None
     state.updated_at = datetime.utcnow()
     db.merge(state)
-    db.commit()
-    if rebuild:
-        touched = previous_definitions | {item["record_definition_id"] for item in extracted["candidates"]}
-        touched.update(
-            row[0]
-            for row in db.query(RecordCandidate.record_definition_id)
-            .filter(RecordCandidate.activity_id == str(activity_id))
-            .all()
-        )
-        if touched:
-            rebuild_history(
-                db,
-                historical=historical,
-                definition_ids=touched,
-                trigger_activity_id=None if historical else str(activity_id),
+    try:
+        db.flush()
+        if rebuild:
+            touched = previous_definitions | {item["record_definition_id"] for item in extracted["candidates"]}
+            touched.update(
+                row[0]
+                for row in db.query(RecordCandidate.record_definition_id)
+                .filter(RecordCandidate.activity_id == str(activity_id))
+                .all()
             )
+            if touched:
+                rebuild_history(
+                    db,
+                    historical=historical or algorithm_changed,
+                    definition_ids=touched,
+                    trigger_activity_id=None if historical or algorithm_changed else str(activity_id),
+                    commit=False,
+                )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        failed = db.get(RecordProcessingState, str(activity_id)) or RecordProcessingState(activity_id=str(activity_id))
+        failed.status = "FAILED"
+        failed.error = str(exc)
+        failed.algorithm_version = ALGORITHM_VERSION
+        failed.updated_at = datetime.utcnow()
+        db.merge(failed)
+        db.commit()
+        raise
     from .record_query_service import invalidate_query_cache
     invalidate_query_cache(db)
     return {
@@ -291,20 +337,46 @@ def process_activity(
 def _processing_hash(db: Session, activity_id: str, series_hash: str) -> str:
     digest = hashlib.sha256()
     digest.update(series_hash.encode())
+    digest.update(ALGORITHM_VERSION.encode())
+    digest.update(DEFINITION_VERSION.encode())
     efforts = (
-        db.query(SegmentEffort.effort_id, SegmentEffort.geometry_version, SegmentEffort.elapsed_seconds, SegmentEffort.rejected)
+        db.query(
+            SegmentEffort.effort_id,
+            SegmentEffort.segment_id,
+            SegmentEffort.geometry_version,
+            SegmentEffort.passage_number,
+            SegmentEffort.elapsed_seconds,
+            SegmentEffort.actual_distance_m,
+            SegmentEffort.approved,
+            SegmentEffort.rankable,
+            SegmentEffort.rejected,
+            SegmentEffort.quality,
+            SegmentEffort.quality_flags,
+            SegmentEffort.timing_quality,
+            SegmentEffort.source_data_hash,
+            Segment.direction,
+            Segment.geometry_version,
+        )
+        .outerjoin(Segment, Segment.segment_id == SegmentEffort.segment_id)
         .filter(SegmentEffort.activity_id == activity_id)
         .all()
     )
-    for effort_id, geometry_version, elapsed_seconds, rejected in sorted(efforts, key=lambda row: str(row[0])):
-        digest.update(f"{effort_id}:{geometry_version}:{elapsed_seconds}:{int(bool(rejected))}".encode())
-    membership = (
-        db.query(RouteMembership.route_id, RouteMembership.direction, RouteMembership.secure, RouteMembership.excluded)
+    for row in sorted(efforts, key=lambda item: str(item[0])):
+        digest.update("|".join("" if value is None else str(value) for value in row).encode())
+    memberships = (
+        db.query(
+            RouteMembership.route_id,
+            RouteMembership.direction,
+            RouteMembership.secure,
+            RouteMembership.excluded,
+            RouteMembership.membership_source,
+            RouteMembership.similarity,
+        )
         .filter(RouteMembership.activity_id == activity_id)
-        .first()
+        .all()
     )
-    if membership is not None:
-        digest.update(f"{membership.route_id}:{membership.direction}:{int(bool(membership.secure))}:{int(bool(membership.excluded))}".encode())
+    for membership in sorted(memberships, key=lambda item: str(item[0])):
+        digest.update("|".join("" if value is None else str(value) for value in membership).encode())
     return digest.hexdigest()
 
 
@@ -350,7 +422,11 @@ def _store_segment_and_route_candidates(db: Session, activity: Activity, local_d
             "hill" if segment and (segment.topography or "").upper() in {"UPHILL", "CLIMB"} else "segment",
             segment_id=effort.segment_id,
         )
-        status = "AUTO_ACCEPTED" if effort.approved or effort.rankable else "REVIEW_REQUIRED"
+        status = segment_record_status(
+            approved=bool(effort.approved),
+            rankable=bool(effort.rankable),
+            rejected=bool(effort.rejected),
+        )
         db.add(RecordCandidate(
             candidate_id=hashlib.sha1(f"{activity.activity_id}:{definition_id}:passage_{effort.passage_number}".encode()).hexdigest()[:16],
             record_definition_id=definition_id,
@@ -383,21 +459,35 @@ def _store_segment_and_route_candidates(db: Session, activity: Activity, local_d
         .filter(RouteMembership.activity_id == str(activity.activity_id), RouteMembership.excluded.is_(False))
         .first()
     )
-    if membership and activity.duration:
+    group = None
+    if membership:
+        from ...database.models.route import RouteGroup
+        group = db.get(RouteGroup, membership.route_id)
+    qualification = None if membership is None else route_rank_eligible(
+        activity,
+        membership,
+        None if group is None else group.typical_distance_m,
+        include_reverse=True,
+    )
+    if membership and qualification and qualification["time_s"] is not None:
         definition_id = f"route_{membership.route_id}_{membership.direction or 'ANY'}"
         _ensure_dynamic_definition(db, definition_id, f"Rute {membership.route_id}", "route", route_id=membership.route_id)
+        flags = list(qualification["reasons"])
+        status = "AUTO_ACCEPTED" if qualification["eligible"] and qualification["time_basis"] == "elapsed" else "REVIEW_REQUIRED"
+        if qualification["time_basis"] == "duration_fallback":
+            flags.append("TIME_BASIS_DURATION_FALLBACK")
         db.add(RecordCandidate(
             candidate_id=hashlib.sha1(f"{activity.activity_id}:{definition_id}:route".encode()).hexdigest()[:16],
             record_definition_id=definition_id,
             activity_id=str(activity.activity_id),
             effort_key="route",
             activity_date=local_day,
-            elapsed_seconds=activity.duration,
+            elapsed_seconds=qualification["time_s"],
             distance_m=activity.distance,
-            metric_value=activity.duration,
+            metric_value=qualification["time_s"],
             average_hr=activity.average_heart_rate,
-            quality_status="AUTO_ACCEPTED" if membership.secure else "REVIEW_REQUIRED",
-            quality_flags=[] if membership.secure else ["UNCERTAIN_ROUTE_MATCH"],
+            quality_status=status,
+            quality_flags=flags,
             source_type="ROUTE_MEMBERSHIP",
             algorithm_version=ALGORITHM_VERSION,
             definition_version=DEFINITION_VERSION,
@@ -434,6 +524,7 @@ def rebuild_history(
     historical: bool = False,
     definition_ids: Optional[set[str]] = None,
     trigger_activity_id: Optional[str] = None,
+    commit: bool = True,
 ) -> None:
     ensure_definitions(db)
     history_query = db.query(RecordHistory)
@@ -443,9 +534,19 @@ def rebuild_history(
         history_query = history_query.filter(RecordHistory.record_definition_id.in_(definition_ids))
         achievement_query = achievement_query.filter(RecordAchievement.record_definition_id.in_(definition_ids))
         candidate_query = candidate_query.filter(RecordCandidate.record_definition_id.in_(definition_ids))
+    previous_achievements = {
+        row.event_key: {
+            "historical": row.historical,
+            "dashboard_visible": row.dashboard_visible,
+            "created_at": row.created_at,
+            "detected_at": getattr(row, "detected_at", None),
+        }
+        for row in achievement_query.all()
+    }
     history_query.delete(synchronize_session=False)
     achievement_query.delete(synchronize_session=False)
     db.flush()
+    db.info["record_previous_achievements"] = previous_achievements
     definitions = {row.record_definition_id: row for row in db.query(RecordDefinition).all()}
     candidates = candidate_query.order_by(RecordCandidate.activity_date.asc(), RecordCandidate.activity_id.asc()).all()
     overrides = _override_lookup(db)
@@ -494,7 +595,9 @@ def rebuild_history(
             if gap is not None and gap <= 0.02:
                 _add_achievement(db, candidate, definition, "NEAR_RECORD", event_historical, None)
     _rebuild_milestones(db, historical=historical, definition_ids=definition_ids, trigger_activity_id=trigger_activity_id)
-    db.commit()
+    db.info.pop("record_previous_achievements", None)
+    if commit:
+        db.commit()
 
 
 def _add_achievement(db, candidate, definition, event, historical, improvement, suffix: str = "") -> None:
@@ -511,6 +614,17 @@ def _add_achievement(db, candidate, definition, event, historical, improvement, 
     detail = None
     if improvement is not None and definition.metric == "elapsed_seconds":
         detail = f"Forbedring {improvement:.1f} s"
+    previous = (db.info.get("record_previous_achievements") or {}).get(event_key)
+    if previous is not None:
+        event_historical = bool(previous["historical"])
+        dashboard_visible = bool(previous["dashboard_visible"])
+        created_at = previous["created_at"] or datetime.utcnow()
+        detected_at = previous.get("detected_at") or created_at
+    else:
+        event_historical = historical or event == "FIRST_QUALIFIED_RESULT"
+        dashboard_visible = (not event_historical) and event in {"NEW_ALL_TIME_RECORD", "NEW_YEAR_BEST", "NEW_MILESTONE"}
+        created_at = datetime.utcnow()
+        detected_at = created_at
     db.add(RecordAchievement(
         event_key=event_key,
         event_type=event,
@@ -521,10 +635,11 @@ def _add_achievement(db, candidate, definition, event, historical, improvement, 
         priority=EVENT_PRIORITY.get(event, 20),
         title=title,
         detail=detail,
-        historical=historical or event == "FIRST_QUALIFIED_RESULT",
-        dashboard_visible=(not historical) and event in {"NEW_ALL_TIME_RECORD", "NEW_YEAR_BEST", "NEW_MILESTONE"},
+        historical=event_historical,
+        dashboard_visible=dashboard_visible,
         badges=[event],
-        created_at=datetime.utcnow(),
+        created_at=created_at,
+        detected_at=detected_at,
     ))
 
 
@@ -586,28 +701,53 @@ def apply_override(db: Session, candidate_id: str, action: str, comment: Optiona
         ))
         if action == "document_test":
             candidate.quality_status = "VERIFIED"
+    db.flush()
+    rebuild_history(db, historical=True, definition_ids={candidate.record_definition_id}, commit=False)
     db.commit()
-    rebuild_history(db, historical=True, definition_ids={candidate.record_definition_id})
     from .record_query_service import invalidate_query_cache
     invalidate_query_cache(db)
     return {"ok": True, "candidate_id": candidate_id, "action": action}
 
 
-def start_rebuild(db: Session, storage: DataStorage) -> dict[str, Any]:
+def mark_interrupted_jobs(db: Session) -> int:
+    rows = db.query(RecordIndexJob).filter(RecordIndexJob.status.in_(["RUNNING", "PENDING"])).all()
+    for job in rows:
+        job.status = "INTERRUPTED"
+        job.message = "Jobben ble avbrutt før den ble ferdig."
+        job.updated_at = datetime.utcnow()
+        job.finished_at = datetime.utcnow()
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def start_rebuild(db: Session, storage: DataStorage, *, retry_failed: bool = False) -> dict[str, Any]:
     global _JOB_THREAD
     with _JOB_LOCK:
-        running = db.query(RecordIndexJob).filter(RecordIndexJob.status == "RUNNING").first()
-        if running:
+        if _JOB_THREAD is not None and _JOB_THREAD.is_alive():
             return job_status(db)
+        running = db.query(RecordIndexJob).filter(RecordIndexJob.status.in_(["RUNNING", "PENDING"])).first()
+        if running:
+            running.status = "INTERRUPTED"
+            running.message = "Tidligere jobb var ikke lenger aktiv og er merket avbrutt."
+            running.updated_at = datetime.utcnow()
+            db.commit()
+        previous = db.query(RecordIndexJob).order_by(RecordIndexJob.started_at.desc()).first()
+        retry_ids = []
+        if retry_failed and previous is not None:
+            retry_ids = list(previous.failed_activity_ids or [])
         job = RecordIndexJob(
             job_id=uuid.uuid4().hex[:12],
             status="RUNNING",
             processed=0,
             remaining=0,
+            skipped=0,
             candidates=0,
             accepted=0,
             review=0,
             failed=0,
+            failed_activity_ids=retry_ids or None,
+            algorithm_version=ALGORITHM_VERSION,
             started_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
             message="Historisk rekordanalyse startet",
@@ -639,25 +779,56 @@ def _run_rebuild(db: Session, storage: DataStorage, job_id: str) -> None:
     )
     running = [activity for activity in activities if is_running_activity(activity, include_treadmill=True)]
     job = db.get(RecordIndexJob, job_id)
+    retry_ids = set(job.failed_activity_ids or [])
+    if retry_ids:
+        running = [activity for activity in running if str(activity.activity_id) in retry_ids]
     job.remaining = len(running)
+    job.skipped = max(0, len(activities) - len([activity for activity in activities if is_running_activity(activity, include_treadmill=True)]))
     db.commit()
+    failed_ids: list[str] = []
+    error_categories: dict[str, int] = {}
     for activity in running:
+        if job.status == "CANCELLED":
+            break
         try:
             result = process_activity(db, storage, activity.activity_id, historical=True, force=True, rebuild=False)
             job.processed += 1
             job.candidates += int(result.get("candidates") or 0)
+            job.checkpoint_activity_id = str(activity.activity_id)
         except Exception as exc:  # noqa: BLE001
             db.rollback()
+            job = db.get(RecordIndexJob, job_id)
             job.failed += 1
+            failed_ids.append(str(activity.activity_id))
+            category = type(exc).__name__
+            error_categories[category] = error_categories.get(category, 0) + 1
             job.message = str(exc)
+        job.failed_activity_ids = failed_ids
+        job.error_categories = error_categories
         job.remaining = max(0, len(running) - job.processed - job.failed)
         job.updated_at = datetime.utcnow()
         db.commit()
-    rebuild_history(db, historical=True)
+    try:
+        rebuild_history(db, historical=True)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        job = db.get(RecordIndexJob, job_id)
+        job.status = "FAILED"
+        job.message = str(exc)
+        job.finished_at = datetime.utcnow()
+        job.updated_at = datetime.utcnow()
+        db.commit()
+        return
     from .record_query_service import invalidate_response_cache
     invalidate_response_cache()
-    job.status = "COMPLETE"
-    job.message = "Historisk analyse fullført uten dashboardvarsler"
+    job = db.get(RecordIndexJob, job_id)
+    if job.failed:
+        job.status = "COMPLETE_WITH_ERRORS"
+        job.message = "Historisk analyse fullført med feil på enkeltaktiviteter"
+    else:
+        job.status = "COMPLETE"
+        job.message = "Historisk analyse fullført uten dashboardvarsler"
+    job.finished_at = datetime.utcnow()
     job.updated_at = datetime.utcnow()
     db.commit()
 
@@ -681,7 +852,13 @@ def job_status(db: Session) -> dict[str, Any]:
         "accepted": job.accepted,
         "review": job.review,
         "failed": job.failed,
+        "skipped": getattr(job, "skipped", 0),
+        "failed_activity_ids": getattr(job, "failed_activity_ids", None) or [],
+        "error_categories": getattr(job, "error_categories", None) or {},
+        "checkpoint_activity_id": getattr(job, "checkpoint_activity_id", None),
+        "algorithm_version": getattr(job, "algorithm_version", None),
         "message": job.message,
         "started_at": None if job.started_at is None else job.started_at.isoformat(),
         "updated_at": None if job.updated_at is None else job.updated_at.isoformat(),
+        "finished_at": None if getattr(job, "finished_at", None) is None else job.finished_at.isoformat(),
     }

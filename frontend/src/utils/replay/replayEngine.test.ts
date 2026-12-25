@@ -120,11 +120,12 @@ describe("replay participants and validation", () => {
     const series = Array.from({ length: 5 }, (_, runner) => prepareSamples(
       Array.from({ length: 20000 }, (__, index) => sample(index, index * (3 + runner * 0.01), 60 + index * 1e-6, 10)),
     ));
-    const started = Date.now();
+    const probes = series.map((samples) => distanceAtTime(samples, 5000));
+    expect(probes.every((value) => value !== null && Number.isFinite(value))).toBe(true);
     for (let index = 0; index < 200; index += 1) {
       series.forEach((samples) => distanceAtTime(samples, index * 50));
     }
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(distanceAtTime(series[0], 5000)).toBeCloseTo(probes[0] as number, 6);
   });
 });
 

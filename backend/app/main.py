@@ -78,6 +78,14 @@ async def lifespan(app: FastAPI):
         revision = run_migrations(db_engine, settings.DATABASE_URL)
         app.state.schema_version = revision
         logger.info("Database-schema migrert til revisjon %s", revision)
+        session = SessionLocal()
+        try:
+            from .services.records.record_index_service import mark_interrupted_jobs
+            interrupted = mark_interrupted_jobs(session)
+            if interrupted:
+                logger.warning("Merket %s avbrutte rekordjobber som INTERRUPTED", interrupted)
+        finally:
+            session.close()
     except Exception as exc:
         logger.error("Database-migrasjon feilet: %s", exc)
         raise

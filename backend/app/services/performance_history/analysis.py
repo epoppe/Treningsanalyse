@@ -678,21 +678,40 @@ def _paired_durability(rows: list[dict[str, Any]], target_speed: float, config: 
         if row.get("segmentId") and _match_speed(row, target_speed, config):
             grouped[(row["activityId"], row["segmentId"])].append(row)
     deltas = []
-    for (_activity, _segment), members in grouped.items():
-        if len(members) < 2:
+    activity_deltas: dict[str, list[float]] = defaultdict(list)
+    for (activity_id, _segment), members in grouped.items():
+        qualified = []
+        for row in members:
+            before = row.get("durationBeforeS")
+            if before is None:
+                continue
+            if before < config.warmup_seconds:
+                continue
+            if row.get("averageHr") is None:
+                continue
+            if row.get("direction") and row.get("segmentDirection") and row.get("direction") != row.get("segmentDirection"):
+                continue
+            qualified.append(row)
+        if len(qualified) < 2:
             continue
-        ordered = sorted(members, key=lambda item: item.get("durationBeforeS") or 0)
+        ordered = sorted(qualified, key=lambda item: item["durationBeforeS"])
         early = ordered[0]
         late = ordered[-1]
-        if (early.get("durationBeforeS") or 0) < config.warmup_seconds:
+        if late["durationBeforeS"] - early["durationBeforeS"] < config.warmup_seconds:
             continue
-        if early.get("averageHr") is None or late.get("averageHr") is None:
+        early_speed = early.get("speedKmh")
+        late_speed = late.get("speedKmh")
+        if early_speed is not None and late_speed is not None and abs(float(late_speed) - float(early_speed)) > max(0.6, 0.08 * float(target_speed or 0)):
             continue
-        deltas.append(late["averageHr"] - early["averageHr"])
+        delta = late["averageHr"] - early["averageHr"]
+        deltas.append(delta)
+        activity_deltas[str(activity_id)].append(delta)
+    activity_medians = [float(median(values)) for values in activity_deltas.values()]
     return {
         "pairs": len(deltas),
-        "medianHrChangeBpm": median_or_none(deltas),
-        "note": "Sammenligning av tidlig og sen passering av samme segment i samme aktivitet.",
+        "activities": len(activity_deltas),
+        "medianHrChangeBpm": median_or_none(activity_medians or deltas),
+        "note": "Sammenligning av tidlig og sen kvalifisert passering av samme segment i samme aktivitet. Én aktivitet teller én gang i medianen.",
     }
 
 

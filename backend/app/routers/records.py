@@ -177,6 +177,11 @@ def records_index_rebuild(db: Session = Depends(get_db), storage: DataStorage = 
     return start_rebuild(db, storage)
 
 
+@router.post("/records/index/retry-failed")
+def records_index_retry_failed(db: Session = Depends(get_db), storage: DataStorage = Depends(get_data_storage)):
+    return start_rebuild(db, storage, retry_failed=True)
+
+
 @router.post("/records/activities/{activity_id}/process")
 def records_process_activity(
     activity_id: str,
