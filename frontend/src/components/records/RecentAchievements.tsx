@@ -5,7 +5,7 @@ import { useRecentAchievements } from "@/hooks/useRecords";
 
 export function RecentAchievements() {
   const query = useRecentAchievements();
-  const rows = query.data?.rows || [];
+  const rows = (query.data?.rows || []).slice(0, 4);
   if (!rows.length) return null;
   return (
     <section className="rounded-lg border border-slate-200 p-3">

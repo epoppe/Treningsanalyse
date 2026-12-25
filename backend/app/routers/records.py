@@ -77,30 +77,53 @@ def records_distances(
 
 
 @router.get("/records/durations")
-def records_durations(db: Session = Depends(get_db), period: str = "ALL_TIME"):
-    return query.category_table(db, "duration", period=period)
+def records_durations(
+    db: Session = Depends(get_db),
+    period: str = "ALL_TIME",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+):
+    return query.category_table(db, "duration", period=period, date_from=_parse_date(date_from), date_to=_parse_date(date_to))
 
 
 @router.get("/records/heart-rate")
-def records_heart_rate(db: Session = Depends(get_db), period: str = "ALL_TIME"):
-    caps = query.category_table(db, "heart_rate_cap", period=period)
-    low = query.category_table(db, "lowest_hr", period=period)
+def records_heart_rate(
+    db: Session = Depends(get_db),
+    period: str = "ALL_TIME",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+):
+    kwargs = {"period": period, "date_from": _parse_date(date_from), "date_to": _parse_date(date_to)}
+    caps = query.category_table(db, "heart_rate_cap", **kwargs)
+    low = query.category_table(db, "lowest_hr", **kwargs)
     return {"heart_rate_cap": caps, "lowest_hr": low}
 
 
 @router.get("/records/durability")
-def records_durability(db: Session = Depends(get_db), period: str = "ALL_TIME"):
-    durability = query.category_table(db, "durability", period=period)
-    closing = query.category_table(db, "closing", period=period)
+def records_durability(
+    db: Session = Depends(get_db),
+    period: str = "ALL_TIME",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+):
+    kwargs = {"period": period, "date_from": _parse_date(date_from), "date_to": _parse_date(date_to)}
+    durability = query.category_table(db, "durability", **kwargs)
+    closing = query.category_table(db, "closing", **kwargs)
     return {"durability": durability, "closing": closing}
 
 
 @router.get("/records/segments")
-def records_segments(db: Session = Depends(get_db), period: str = "ALL_TIME"):
+def records_segments(
+    db: Session = Depends(get_db),
+    period: str = "ALL_TIME",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+):
+    kwargs = {"period": period, "date_from": _parse_date(date_from), "date_to": _parse_date(date_to)}
     return {
-        "segments": query.category_table(db, "segment", period=period),
-        "routes": query.category_table(db, "route", period=period),
-        "hills": query.category_table(db, "hill", period=period),
+        "segments": query.category_table(db, "segment", **kwargs),
+        "routes": query.category_table(db, "route", **kwargs),
+        "hills": query.category_table(db, "hill", **kwargs),
     }
 
 
@@ -226,8 +249,19 @@ def records_ranking(
     db: Session = Depends(get_db),
     limit: int = Query(25, ge=1, le=100),
     ranking_mode: str = "BEST_PER_ACTIVITY",
+    period: str = "ALL_TIME",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ):
-    return query.ranking(db, record_id, limit=limit, mode=ranking_mode)
+    return query.ranking(
+        db,
+        record_id,
+        limit=limit,
+        mode=ranking_mode,
+        period=period,
+        date_from=_parse_date(date_from),
+        date_to=_parse_date(date_to),
+    )
 
 
 @router.get("/records/candidates/{candidate_id}")

@@ -9,6 +9,7 @@ export const dataQualityKeys = {
   health: ["data-quality", "health"] as const,
   readiness: ["data-quality", "readiness"] as const,
   deviations: (severity: string, action: string) => ["data-quality", "deviations", severity, action] as const,
+  activity: (activityId: string) => ["data-quality", "activity", activityId] as const,
 };
 
 const STALE_MS = 5 * 60 * 1000;
@@ -68,6 +69,17 @@ export function useDataQualityDeviations(enabled: boolean, severity: string, act
         ...(action ? { action } : {}),
       }),
     enabled,
+    staleTime: STALE_MS,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+}
+
+export function useDataQualityActivity(activityId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: dataQualityKeys.activity(activityId),
+    queryFn: () => api.getDataQualityActivity(activityId),
+    enabled: enabled && Boolean(activityId),
     staleTime: STALE_MS,
     refetchOnWindowFocus: false,
     retry: 1,

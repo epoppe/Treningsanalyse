@@ -96,6 +96,10 @@ Thumbs.db
 !frontend/src/utils/mathematicalProperties.test.ts
 !frontend/src/components/adjustments/ComparisonAdjustmentCard.test.tsx
 !frontend/src/components/quality/DataQualityWorkspace.test.tsx
+!frontend/src/frontendUx.test.tsx
+!frontend/src/content/navigation.test.ts
+!frontend/src/utils/displayFormat.test.ts
+!frontend/src/components/navigation/AppShell.test.tsx
 *.spec.js
 *.spec.ts
 
@@ -313,6 +317,9 @@ test_*.py
 !docs/TRAINING_DATA_QUALITY.md
 !docs/HISTORICAL_VALIDATION.md
 !docs/SENSOR_QUALITY.md
+!docs/FRONTEND_UX_AUDIT.md
+!docs/FRONTEND_NAVIGATION.md
+!docs/FRONTEND_PERFORMANCE.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

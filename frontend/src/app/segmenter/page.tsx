@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { parseEnum, useUrlState } from "@/hooks/useUrlState";
+import { LoadingState } from "@/components/ui/PagePrimitives";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SegmentMap } from "@/components/segments/SegmentMap";
 import { SegmentQualityBadge } from "@/components/segments/SegmentQualityBadge";
@@ -18,12 +20,13 @@ const FILTERS = [
   ["USER_DEFINED", "Brukerdefinerte"],
 ] as const;
 
-export default function SegmentLibraryPage() {
-  const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
+function SegmentLibraryInner() {
+  const { get, replaceParams } = useUrlState();
+  const filter = parseEnum(get("tab") || get("filter"), FILTERS.map(([id]) => id), "all");
   const [view, setView] = useState<"table" | "map">("table");
-  const [sort, setSort] = useState("recent");
-  const [query, setQuery] = useState("");
-  const [minQuality, setMinQuality] = useState("");
+  const sort = get("sort") === "frequent" ? "frequent" : "recent";
+  const query = get("q") || "";
+  const minQuality = get("quality") || "";
   const params = useMemo(() => {
     const search = new URLSearchParams({ limit: "50", offset: "0", sort });
     if (filter === "favorite") search.set("favorite", "true");
@@ -45,7 +48,7 @@ export default function SegmentLibraryPage() {
     <main className="mx-auto max-w-7xl space-y-4 p-4 md:p-10">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Analyse</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Mer</p>
           <h1 className="text-2xl font-semibold text-slate-900">Mine segmenter</h1>
           <p className="mt-1 text-sm text-slate-600">
             Geografiske delstrekninger som går igjen på tvers av løpeturer.
@@ -72,11 +75,11 @@ export default function SegmentLibraryPage() {
 
       <div className="flex flex-wrap gap-2">
         {FILTERS.map(([value, label]) => (
-          <button key={value} type="button" className={`rounded-md border px-3 py-1 text-sm ${filter === value ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300"}`} onClick={() => setFilter(value)}>
+          <button key={value} type="button" className={`rounded-md border px-3 py-1 text-sm ${filter === value ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300"}`} onClick={() => replaceParams({ filter: value === "all" ? null : value })}>
             {label}
           </button>
         ))}
-        <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-sm" onClick={() => setSort(sort === "frequent" ? "recent" : "frequent")}>
+        <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-sm" onClick={() => replaceParams({ sort: sort === "frequent" ? null : "frequent" })}>
           {sort === "frequent" ? "Sist gjennomført" : "Hyppigst gjennomført"}
         </button>
         <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-sm" onClick={() => setView(view === "table" ? "map" : "table")}>
@@ -84,11 +87,11 @@ export default function SegmentLibraryPage() {
         </button>
         <label className="text-sm">
           Navn
-          <input className="ml-2 rounded border border-slate-300 px-2 py-1" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input className="ml-2 rounded border border-slate-300 px-2 py-1" value={query} onChange={(event) => replaceParams({ q: event.target.value || null })} />
         </label>
         <label className="text-sm">
           Minimum datakvalitet
-          <select className="ml-2 rounded border border-slate-300 px-2 py-1" value={minQuality} onChange={(event) => setMinQuality(event.target.value)}>
+          <select className="ml-2 rounded border border-slate-300 px-2 py-1" value={minQuality} onChange={(event) => replaceParams({ quality: event.target.value || null })}>
             <option value="">Alle</option>
             <option value="HIGH">Høy</option>
             <option value="MEDIUM">Middels</option>
@@ -151,5 +154,13 @@ export default function SegmentLibraryPage() {
         </div>
       ) : null}
     </main>
+  );
+}
+
+export default function SegmentLibraryPage() {
+  return (
+    <Suspense fallback={<LoadingState label="Laster segmenter…" />}>
+      <SegmentLibraryInner />
+    </Suspense>
   );
 }

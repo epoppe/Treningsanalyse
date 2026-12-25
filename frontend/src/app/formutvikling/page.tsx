@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { parseEnum, useUrlState } from "@/hooks/useUrlState";
+import { LoadingState } from "@/components/ui/PagePrimitives";
 import {
   CartesianGrid,
   Line,
@@ -52,9 +54,20 @@ interface ResultBlock {
   segmentBalance?: { sharedSegments?: number };
 }
 
-export default function FormutviklingPage() {
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>("overview");
-  const [filters, setFilters] = useState<PerformanceFilters>(DEFAULT_FILTERS);
+function FormutviklingInner() {
+  const { get, replaceParams, pushParams } = useUrlState();
+  const tab = parseEnum(get("tab"), TABS.map(([id]) => id), "overview");
+  const [filters, setFilters] = useState<PerformanceFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    preset: get("period") || DEFAULT_FILTERS.preset,
+    targetHr: get("targetHr") || DEFAULT_FILTERS.targetHr,
+    targetSpeed: get("speed") || get("targetSpeed") || DEFAULT_FILTERS.targetSpeed,
+    dateFrom: get("dateFrom") || "",
+    dateTo: get("dateTo") || "",
+    segmentId: get("segmentId") || "",
+    routeId: get("routeId") || "",
+    distanceM: get("distance") || DEFAULT_FILTERS.distanceM,
+  }));
   const quality = usePerformanceEndpoint<{ latestObservationDate?: string | null; segmentObservations?: number; activityDays?: number; byYear?: Record<string, number>; exclusionCounts?: Record<string, number> }>("data-quality", filters);
   const overview = usePerformanceEndpoint<{
     summary?: string;
@@ -84,7 +97,19 @@ export default function FormutviklingPage() {
     [filters],
   );
 
-  const update = (patch: Partial<PerformanceFilters>) => setFilters((current) => ({ ...current, ...patch }));
+  const update = (patch: Partial<PerformanceFilters>) => {
+    setFilters((current) => ({ ...current, ...patch }));
+    replaceParams({
+      period: patch.preset ?? undefined,
+      targetHr: patch.targetHr ?? undefined,
+      speed: patch.targetSpeed ?? undefined,
+      dateFrom: patch.dateFrom ?? undefined,
+      dateTo: patch.dateTo ?? undefined,
+      segmentId: patch.segmentId ?? undefined,
+      routeId: patch.routeId ?? undefined,
+      distance: patch.distanceM ?? undefined,
+    });
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-3 py-4">
@@ -102,7 +127,7 @@ export default function FormutviklingPage() {
             ))}
           </div>
         </div>
-        <button type="button" className="rounded border border-slate-300 px-3 py-1.5 text-sm" onClick={() => setFilters({ ...DEFAULT_FILTERS, asOf: quality.data?.latestObservationDate || "" })}>
+        <button type="button" className="rounded border border-slate-300 px-3 py-1.5 text-sm" onClick={() => { setFilters({ ...DEFAULT_FILTERS, asOf: quality.data?.latestObservationDate || "" }); replaceParams({ tab: null, period: null, targetHr: null, speed: null, dateFrom: null, dateTo: null, segmentId: null, routeId: null, distance: null }); }}>
           Nullstill filtre
         </button>
       </div>
@@ -171,7 +196,7 @@ export default function FormutviklingPage() {
 
       <div className="flex flex-wrap gap-1" role="tablist">
         {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`rounded px-3 py-1.5 text-sm ${tab === id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setTab(id)}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`rounded px-3 py-1.5 text-sm ${tab === id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => pushParams({ tab: id === "overview" ? null : id })}>
             {label}
           </button>
         ))}
@@ -188,6 +213,14 @@ export default function FormutviklingPage() {
       {tab === "distances" ? <DistancePanel data={distances.data} loading={distances.isLoading} error={distances.isError} /> : null}
       {tab === "routes" || tab === "quality" ? <ObservationPanel data={observations.data} quality={quality.data} loading={observations.isLoading} error={observations.isError} showQuality={tab === "quality"} /> : null}
     </div>
+  );
+}
+
+export default function FormutviklingPage() {
+  return (
+    <Suspense fallback={<LoadingState label="Laster formutvikling…" />}>
+      <FormutviklingInner />
+    </Suspense>
   );
 }
 

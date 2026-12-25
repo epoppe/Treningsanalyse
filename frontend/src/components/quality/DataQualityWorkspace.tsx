@@ -1,16 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import GarminCoveragePanel from "@/components/GarminCoveragePanel";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
-import { api } from "@/utils/api";
+import { ErrorState, LoadingState } from "@/components/ui/PagePrimitives";
+import { useActivitySearch } from "@/hooks/useActivityQueries";
 import {
+  useDataQualityActivity,
   useDataQualityDeviations,
   useDataQualityHealth,
   useDataQualityMatrix,
   useDataQualityOverview,
   useDataQualityReadiness,
 } from "@/hooks/useDataQuality";
+import { formatDateNb, formatDistance, formatDuration } from "@/utils/displayFormat";
+import { reasonLabel, statusLabel } from "@/utils/statusLabels";
 
 const TABS = [
   { id: "oversikt", label: "Oversikt" },
@@ -49,7 +54,12 @@ export function DataQualityWorkspace() {
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
   const [selectedAnalysis, setSelectedAnalysis] = useState<string | null>(null);
   const [activityId, setActivityId] = useState("");
-  const [activityQuality, setActivityQuality] = useState<Record<string, unknown> | null>(null);
+  const [activityQuery, setActivityQuery] = useState("");
+  const [manualId, setManualId] = useState("");
+  const activitySearch = useActivitySearch(activityQuery, tab === "aktiviteter");
+  const selectedActivityId = activityId || (/^\d+$/.test(manualId) ? manualId : "");
+  const activityQualityQuery = useDataQualityActivity(selectedActivityId, tab === "aktiviteter" && Boolean(selectedActivityId));
+  const activityQuality = (activityQualityQuery.data || null) as Record<string, unknown> | null;
   const overview = useDataQualityOverview(tab === "oversikt" || tab === "aktiviteter" || tab === "sensorer" || tab === "tiltak");
   const matrix = useDataQualityMatrix(tab === "historikk", grain, valueMode);
   const health = useDataQualityHealth(tab === "helse");
@@ -71,12 +81,6 @@ export function DataQualityWorkspace() {
     items.sort((left, right) => String(left[sortKey] || "").localeCompare(String(right[sortKey] || "")));
     return items;
   }, [deviations.data, sortKey]);
-
-  const inspectActivity = async () => {
-    if (!activityId) return;
-    const result = await api.getDataQualityActivity(activityId);
-    setActivityQuality(result as Record<string, unknown>);
-  };
 
   return (
     <div className="space-y-4">
@@ -156,7 +160,14 @@ export function DataQualityWorkspace() {
               <p>Gyldige: {String(selected.valid_count)}</p>
               <p>Manglende: {String(selected.missing_count)}</p>
               <p>Dekning: {pct(selected.coverage_pct as number | null)}</p>
-              <p>Årsak: {String(selected.reason || "ingen særskilt")}</p>
+              <p>Årsak: {reasonLabel(String(selected.reason || ""))}</p>
+              <button
+                type="button"
+                className="mt-2 underline"
+                onClick={() => setTab("avvik")}
+              >
+                Åpne avvikslisten
+              </button>
             </div>
           ) : null}
         </section>
@@ -165,27 +176,48 @@ export function DataQualityWorkspace() {
       {tab === "aktiviteter" ? (
         <section className="space-y-3">
           <MetricTable metrics={metrics.filter((row) => row.dataset === "activities" || row.dataset === "load")} />
-          <div className="flex flex-wrap gap-2">
-            <input
-              value={activityId}
-              onChange={(event) => setActivityId(event.target.value)}
-              placeholder="Aktivitets-ID"
-              className="rounded border px-2 py-1 text-sm"
-            />
-            <button type="button" className="rounded border px-2 py-1 text-sm" onClick={inspectActivity}>
-              Undersøk aktivitet
-            </button>
+          <div className="space-y-2">
+            <label className="block text-sm">
+              Søk etter aktivitet
+              <input
+                value={activityQuery}
+                onChange={(event) => setActivityQuery(event.target.value)}
+                placeholder="Navn eller del av navn"
+                className="mt-1 w-full rounded border px-2 py-1 text-sm"
+              />
+            </label>
+            {activitySearch.isLoading ? <LoadingState label="Søker etter aktiviteter…" /> : null}
+            {activitySearch.isError ? <ErrorState title="Kunne ikke søke etter aktiviteter." onRetry={() => activitySearch.refetch()} /> : null}
+            <ul className="space-y-1 text-sm">
+              {(activitySearch.data || []).map((activity) => (
+                <li key={activity.activityId}>
+                  <button
+                    type="button"
+                    className={`w-full rounded border px-2 py-2 text-left ${selectedActivityId === activity.activityId ? "border-slate-900" : "border-slate-200"}`}
+                    onClick={() => { setActivityId(activity.activityId); setManualId(""); }}
+                  >
+                    {formatDateNb(activity.startTimeLocal)} · {activity.activityName || "Uten navn"} · {activity.activityType?.typeKey || "aktivitet"} · {formatDistance(activity.distance)} · {formatDuration(activity.duration)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <label className="block text-sm">
+              Eller oppgi aktivitets-ID
+              <input
+                value={manualId}
+                onChange={(event) => { setManualId(event.target.value); setActivityId(""); }}
+                placeholder="Aktivitets-ID"
+                className="mt-1 w-full rounded border px-2 py-1 text-sm"
+              />
+            </label>
+            {manualId && !/^\d+$/.test(manualId) ? <p className="text-sm text-rose-700">Aktivitets-ID må være et tall.</p> : null}
           </div>
-          {activityQuality ? (
-            <pre className="overflow-x-auto rounded border border-slate-200 p-3 text-xs">
-              {JSON.stringify({
-                series_available: activityQuality.series_available,
-                heart_rate: activityQuality.heart_rate,
-                gps: activityQuality.gps,
-                elevation: activityQuality.elevation,
-              }, null, 2)}
-            </pre>
+          {activityQualityQuery.isLoading ? <LoadingState label="Henter aktivitetsdiagnostikk…" /> : null}
+          {activityQualityQuery.isError ? <ErrorState title="Kunne ikke hente aktivitetsdiagnostikk." onRetry={() => activityQualityQuery.refetch()} /> : null}
+          {selectedActivityId && !activityQualityQuery.isLoading && !activityQualityQuery.isError && !activityQuality ? (
+            <p className="text-sm text-slate-600">Ingen kvalitetsdata for denne aktiviteten.</p>
           ) : null}
+          {activityQuality ? <ActivityQualitySummary payload={activityQuality} /> : null}
         </section>
       ) : null}
 
@@ -313,11 +345,17 @@ export function DataQualityWorkspace() {
               {deviationItems.map((row, index) => (
                 <tr key={`${row.activity_id}-${index}`} className="border-t">
                   <td className="p-2">{String(row.date || "–")}</td>
-                  <td className="p-2">{String(row.activity_name || row.activity_id)}</td>
+                  <td className="p-2">
+                    {row.activity_id ? (
+                      <Link className="underline" href={`/activities/${row.activity_id}?tab=datakvalitet`}>
+                        {String(row.activity_name || row.activity_id)}
+                      </Link>
+                    ) : String(row.activity_name || "–")}
+                  </td>
                   <td className="p-2">{String(row.dataset)}</td>
-                  <td className="p-2">{String(row.issue)}</td>
-                  <td className="p-2">{String(row.severity)}</td>
-                  <td className="p-2">{String(row.action)}</td>
+                  <td className="p-2">{reasonLabel(String(row.issue || ""))}</td>
+                  <td className="p-2">{statusLabel(String(row.severity || ""))}</td>
+                  <td className="p-2">{statusLabel(String(row.action || ""))}</td>
                 </tr>
               ))}
             </tbody>
@@ -329,6 +367,28 @@ export function DataQualityWorkspace() {
           ) : null}
         </section>
       ) : null}
+    </div>
+  );
+}
+
+function ActivityQualitySummary({ payload }: { payload: Record<string, unknown> }) {
+  const heartRate = (payload.heart_rate || {}) as Record<string, unknown>;
+  const gps = (payload.gps || {}) as Record<string, unknown>;
+  return (
+    <div className="space-y-2 rounded border border-slate-200 p-3 text-sm">
+      <p>Serie tilgjengelig: {payload.series_available ? "Ja" : "Nei"}</p>
+      <p>Pulsstatus: {statusLabel(String(heartRate.status || ""))}</p>
+      <p>GPS-status: {statusLabel(String(gps.status || ""))}</p>
+      <p>Årsak: {reasonLabel(String(heartRate.reason || gps.reason || ""))}</p>
+      <details>
+        <summary className="cursor-pointer text-xs text-slate-500">Tekniske detaljer</summary>
+        <pre className="mt-2 overflow-x-auto text-xs">{JSON.stringify({
+          series_available: payload.series_available,
+          heart_rate: payload.heart_rate,
+          gps: payload.gps,
+          elevation: payload.elevation,
+        }, null, 2)}</pre>
+      </details>
     </div>
   );
 }
@@ -362,7 +422,7 @@ function MetricTable({ metrics }: { metrics: Array<Record<string, unknown>> }) {
               <td className="p-2">{String(metric.available_count)} av {String(metric.eligible_count)}</td>
               <td className="p-2">{pct(metric.coverage_pct as number | null)}</td>
               <td className="p-2">{pct(metric.validity_pct as number | null)}</td>
-              <td className="p-2">{String(metric.quality_status)}</td>
+              <td className="p-2">{statusLabel(String(metric.quality_status || ""))}</td>
             </tr>
           ))}
         </tbody>

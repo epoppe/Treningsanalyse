@@ -688,6 +688,12 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Beste godkjente resultat i valgt kalenderår.",
     source: "computed",
   },
+  record_90: {
+    id: "record_90",
+    title: "Nye siste 90 dager",
+    text: "Antall nye personlige rekorder registrert i løpet av de siste 90 dagene. Tallet viser hendelser, ikke nødvendigvis gjeldende rekordtid.",
+    source: "computed",
+  },
   record_365: {
     id: "record_365",
     title: "Beste siste 365 dager",

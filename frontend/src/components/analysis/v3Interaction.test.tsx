@@ -44,11 +44,11 @@ describe("SinceLastUpdate", () => {
         }}
       />,
     );
-    expect(screen.getByText(/Since last update/i)).toBeTruthy();
+    expect(screen.getByText(/Siden sist/i)).toBeTruthy();
     expect(screen.getByText(/Anbefaling uendret/i)).toBeTruthy();
     expect(screen.getByText(/Threshold 3x10/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Utvid/i }));
-    expect(screen.getByText(/What changed/i)).toBeTruthy();
+    expect(screen.getByText(/Hva som er endret/i)).toBeTruthy();
   });
 });
 
