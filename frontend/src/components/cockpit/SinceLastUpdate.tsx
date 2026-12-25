@@ -49,7 +49,7 @@ export function SinceLastUpdate({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-            Since last update
+            Siden sist
           </p>
           <h2 className="mt-1 text-lg font-semibold text-slate-900">{headline}</h2>
           {postSync?.activity_name ? (
@@ -72,24 +72,24 @@ export function SinceLastUpdate({
       {postSync ? (
         <dl className="mt-3 grid gap-2 sm:grid-cols-2 text-sm text-slate-700">
           <div>
-            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Session quality</dt>
+            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Øktkvalitet</dt>
             <dd className="font-medium">
               {QUALITY_LABELS[quality?.label || "unknown"]}
               {quality?.score != null ? ` (${quality.score})` : ""}
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Comparable</dt>
+            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Sammenlignbart</dt>
             <dd className="font-medium">{percentile || "For få sammenlignbare"}</dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Plan impact</dt>
+            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Betydning for planen</dt>
             <dd className="font-medium">
               {recChanged ? "Anbefaling endret" : postSync.plan_effect?.note || "Ingen endring"}
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Next</dt>
+            <dt className="text-[11px] uppercase tracking-wide text-slate-500">Neste</dt>
             <dd className="font-medium">
               {recChanged
                 ? workoutTypeLabel(whatChanged?.after_recommendation)
@@ -103,7 +103,7 @@ export function SinceLastUpdate({
         <div className="mt-4 space-y-3 border-t border-slate-100 pt-3 text-sm">
           <div>
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              What changed
+              Hva som er endret
             </h3>
             <p className="mt-1 text-slate-700">{whatChanged?.summary || "Ingen materielle signalendringer."}</p>
             {(whatChanged?.material_changes || []).slice(0, 6).map((change) => (
@@ -115,14 +115,14 @@ export function SinceLastUpdate({
           {postSync?.interpretation ? (
             <div>
               <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Session analysis
+                Øktanalyse
               </h3>
               <p className="mt-1 text-slate-700">{postSync.interpretation}</p>
             </div>
           ) : null}
           <div>
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Why
+              Hvorfor
             </h3>
             <p className="mt-1 text-slate-700">
               Coaching-motoren er kanonisk — denne oppsummeringen gjenspeiler siste sync uten nye
@@ -137,7 +137,7 @@ export function SinceLastUpdate({
           href={`/activities/${postSync.activity_id}`}
           className="mt-3 inline-block text-sm font-medium text-slate-900 underline"
         >
-          NEW SESSION ANALYSED → åpne økt
+          Ny økt analysert → åpne økt
         </Link>
       ) : null}
     </section>

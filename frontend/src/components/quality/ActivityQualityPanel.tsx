@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { ErrorState, LoadingState } from "@/components/ui/PagePrimitives";
 import { api } from "@/utils/api";
+import { reasonLabel, statusLabel } from "@/utils/statusLabels";
 
-export function ActivityQualityPanel({ activityId }: { activityId: string }) {
+export function ActivityQualityPanel({ activityId, autoLoad = false }: { activityId: string; autoLoad?: boolean }) {
   const [payload, setPayload] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -22,6 +24,12 @@ export function ActivityQualityPanel({ activityId }: { activityId: string }) {
     }
   };
 
+  useEffect(() => {
+    if (autoLoad) void load();
+    // Last på nytt når aktiviteten endres.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activityId, autoLoad]);
+
   const heartRate = (payload?.heart_rate || {}) as Record<string, unknown>;
   const gps = (payload?.gps || {}) as Record<string, unknown>;
   const lock = (heartRate.cadence_lock || {}) as Record<string, unknown>;
@@ -38,24 +46,27 @@ export function ActivityQualityPanel({ activityId }: { activityId: string }) {
       <p className="mt-2 text-sm text-slate-600">
         Detaljert serieanalyse kjøres bare når du ber om det. Originale målinger endres ikke.
       </p>
-      <button
-        type="button"
-        className="mt-3 rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white"
-        onClick={load}
-        disabled={loading}
-      >
-        {loading ? "Analyserer…" : "Undersøk sensorkvalitet"}
-      </button>
-      {error ? <p className="mt-2 text-sm text-rose-700">{error}</p> : null}
+      {!autoLoad ? (
+        <button
+          type="button"
+          className="mt-3 rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white"
+          onClick={load}
+          disabled={loading}
+        >
+          {loading ? "Analyserer…" : "Undersøk sensorkvalitet"}
+        </button>
+      ) : null}
+      {loading ? <LoadingState label="Undersøker sensorkvalitet…" /> : null}
+      {error ? <ErrorState title={error} onRetry={() => { void load(); }} /> : null}
       {payload ? (
         <div className="mt-3 space-y-1 text-sm text-slate-700">
           {payload.series_available ? (
             <>
-              <p>Pulsstatus: {String(heartRate.status || "ukjent")}</p>
+              <p>Pulsstatus: {statusLabel(String(heartRate.status || ""))}</p>
               <p>Observert pulsdekning: {formatRatio(heartRate.observed_time_coverage)}</p>
               <p>Interpolert dekning: {formatRatio(heartRate.interpolated_time_coverage)}</p>
-              <p>GPS-status: {String(gps.status || "ukjent")}</p>
-              <p>Kadenslåsing: {String(lock.status || "INSUFFICIENT_EVIDENCE")}</p>
+              <p>GPS-status: {statusLabel(String(gps.status || ""))}</p>
+              <p>Kadenslåsing: {statusLabel(String(lock.status || "INSUFFICIENT_EVIDENCE"))}</p>
               {intervals.length ? (
                 <ul className="list-disc pl-5">
                   {intervals.map((interval) => (
@@ -65,6 +76,10 @@ export function ActivityQualityPanel({ activityId }: { activityId: string }) {
                   ))}
                 </ul>
               ) : null}
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs text-slate-500">Tekniske detaljer</summary>
+                <p className="mt-1 text-xs">{reasonLabel(String(heartRate.reason || gps.reason || ""))}</p>
+              </details>
             </>
           ) : (
             <p>Ingen detaljert serie er lagret for denne aktiviteten.</p>
@@ -77,5 +92,5 @@ export function ActivityQualityPanel({ activityId }: { activityId: string }) {
 
 function formatRatio(value: unknown) {
   if (typeof value !== "number") return "ukjent";
-  return `${(value * 100).toFixed(1)} %`;
+  return `${(value * 100).toFixed(1).replace(".", ",")} %`;
 }

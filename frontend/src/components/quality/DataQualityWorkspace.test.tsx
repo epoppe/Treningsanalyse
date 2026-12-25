@@ -27,6 +27,7 @@ jest.mock("@/utils/api", () => ({
     }),
     getDataQualityReadiness: jest.fn().mockResolvedValue({ analyses: [] }),
     getGarminCoverage: jest.fn(),
+    getDataQualityActivity: jest.fn().mockResolvedValue({ series_available: false }),
   },
 }));
 

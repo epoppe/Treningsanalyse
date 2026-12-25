@@ -44,7 +44,7 @@ function syncLabel(sync: DataQualityOverview["latest_sync"]) {
   return "Ingen kjent importstatus";
 }
 
-export function DataQualityCard({ overview }: { overview: DataQualityOverview }) {
+export function DataQualityCard({ overview, forceOpen = false }: { overview: DataQualityOverview; forceOpen?: boolean }) {
   const { activity, sources, calculations, retry, derived, latest_sync: sync, window_days: days } = overview;
   const gaps = activity.unverified_dates.length;
   const incomplete = derived.status === "incomplete" || derived.status === "degraded";
@@ -53,7 +53,7 @@ export function DataQualityCard({ overview }: { overview: DataQualityOverview })
     incomplete || stale || gaps > 0;
 
   return (
-    <details className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 shadow-sm">
+    <details className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 shadow-sm" open={forceOpen}>
       <summary className="cursor-pointer rounded-sm focus-visible:outline-slate-900">
         <span className="font-semibold text-slate-900">Datakvalitet</span>
         <span className={needsAttention ? "text-amber-800" : "text-slate-600"}>

@@ -372,11 +372,26 @@ def category_table(db: Session, category: str, **kwargs: Any) -> dict[str, Any]:
     return {"category": category, "rows": rows, "time_basis": "elapsed"}
 
 
-def ranking(db: Session, definition_id: str, *, limit: int = 25, mode: str = "BEST_PER_ACTIVITY") -> dict[str, Any]:
+def ranking(
+    db: Session,
+    definition_id: str,
+    *,
+    limit: int = 25,
+    mode: str = "BEST_PER_ACTIVITY",
+    period: str = "ALL_TIME",
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    as_of: Optional[date] = None,
+) -> dict[str, Any]:
     definition = db.get(RecordDefinition, definition_id)
     if definition is None:
         return {"rows": [], "error": "unknown_definition"}
-    rows = _accepted_candidates(db, definition_id)
+    start, end = _period_bounds(period, date_from, date_to, as_of or date.today())
+    rows = [
+        row for row in _accepted_candidates(db, definition_id)
+        if (start is None or row.activity_date >= start)
+        and (end is None or row.activity_date <= end)
+    ]
     if mode == "BEST_PER_DAY":
         grouped: dict[date, RecordCandidate] = {}
         for row in rows:

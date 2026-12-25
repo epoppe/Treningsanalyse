@@ -216,7 +216,7 @@ function UtviklingPanel() {
       </div>
 
       <p className="text-xs text-slate-500">
-        Avansert drill-down:{" "}
+        Flere analyser:{" "}
         <Link
           href="/analyse?tab=utvikling&metrics=running.critical_speed,fitness.ef_30d"
           className="underline"
@@ -229,7 +229,7 @@ function UtviklingPanel() {
         </Link>
         {" · "}
         <Link href="/analytics" className="underline">
-          løpeanalyse (legacy)
+          avansert løpeanalyse
         </Link>
       </p>
     </div>
@@ -403,9 +403,9 @@ function HistorikkPanel() {
 
       {query.data ? <HistoryTimeline data={query.data} /> : null}
       <p className="text-xs text-slate-500">
-        Full råvolumgraf (legacy):{" "}
+        Full volumstatistikk:{" "}
         <Link href="/statistikk" className="underline">
-          /statistikk
+          Statistikk
         </Link>
       </p>
     </div>
@@ -419,13 +419,21 @@ export default function AnalyseWorkspace() {
     <div className="mx-auto max-w-6xl min-w-0 space-y-4 px-3 py-4 md:px-4">
       <header className="space-y-1">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          Analyseworkspace
+          Analyse
         </p>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Analyse</h1>
         <p className="max-w-2xl text-sm text-slate-600">
           Kuratert longitudinell analyse: stimulus → restitusjon → adaptasjon → prestasjon — uten
           å flate ut hele MCP-katalogen.
         </p>
+        <ul className="grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
+          <li><Link className="underline" href="/formutvikling">Formutvikling</Link> — sammenlignbar prestasjon</li>
+          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Treningsbelastning</Link> — belastning over tid</li>
+          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Restitusjon</Link> — HRV og tretthet</li>
+          <li><Link className="underline" href="/rekorder">Løpsprestasjon</Link> — rekorder og distanser</li>
+          <li><Link className="underline" href="/analyse?tab=personlig">Personlige sammenhenger</Link> — egne mønstre</li>
+          <li><Link className="underline" href="/analyse?tab=datakvalitet">Datakvalitet</Link> — dekning og avvik</li>
+        </ul>
       </header>
 
       {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <AnalysisFiltersBar />}
@@ -435,9 +443,9 @@ export default function AnalyseWorkspace() {
         <p className="text-sm text-slate-600">
           Begrensninger i datagrunnlaget vises i de analysene som allerede beregner pulsdekning,
           og samlet under{" "}
-          <a className="underline" href="/analyse?tab=datakvalitet">
+          <Link className="underline" href="/analyse?tab=datakvalitet">
             Datakvalitet
-          </a>
+          </Link>
           . Vanlig navigasjon starter ingen historisk kvalitetsgjennomgang.
         </p>
       )}

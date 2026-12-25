@@ -1,219 +1,289 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
-import { InfoTooltip } from "@/components/ui/InfoTooltip";
-import { useParams } from "next/navigation";
-import ActivityAnalytics from "@/components/ActivityAnalytics";
-import ActivityDetailsCharts from "@/components/ActivityDetailsCharts";
 import dynamic from "next/dynamic";
-import { ComparableSessionsSection } from "@/components/cockpit/ComparableSessionsCard";
-import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
+import { useParams } from "next/navigation";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import {
+  ErrorState,
+  ExpandableSection,
+  LoadingState,
+  MetricCard,
+  MetricGrid,
+  PageHeader,
+  TabNavigation,
+} from "@/components/ui/PagePrimitives";
+import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
+import { parseEnum, useUrlState } from "@/hooks/useUrlState";
+import { detailsLoadState, useActivityDetails, useActivitySummary } from "@/hooks/useActivityQueries";
+import { useRouteGeometry } from "@/hooks/useRouteMatches";
 import { ActivityAchievements } from "@/components/records/ActivityAchievements";
-import { ActivityQualityPanel } from "@/components/quality/ActivityQualityPanel";
-
-const RouteMatchesCard = dynamic(
-  () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
-  {
-    ssr: false,
-    loading: () => <p className="text-sm text-slate-600" role="status">Laster løperute…</p>,
-  },
-);
-const ActivitySegmentsCard = dynamic(
-  () => import("@/components/segments/ActivitySegmentsCard").then((module) => module.ActivitySegmentsCard),
-  {
-    ssr: false,
-    loading: () => <p className="text-sm text-slate-600" role="status">Laster segmenter…</p>,
-  },
-);
 import { SessionClassificationReview } from "@/components/cockpit/SessionClassificationReview";
 import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection";
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
-import type { AsyncLoadState } from "@/utils/metricState";
+import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
+import { ActivityQualityPanel } from "@/components/quality/ActivityQualityPanel";
+import {
+  formatDateTimeNb,
+  formatDistance,
+  formatDuration,
+  formatHeartRate,
+  formatPaceFromElapsed,
+} from "@/utils/displayFormat";
 
-function InterpretationBlock({
-  title,
-  eyebrow,
-  children,
-}: {
-  title: string;
-  eyebrow: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        {eyebrow}
-      </p>
-      <h2 className="mt-1 text-lg font-semibold text-slate-900">{title}</h2>
-      <div className="mt-2 text-sm text-slate-700">{children}</div>
-    </section>
-  );
+const ActivityDetailsCharts = dynamic(() => import("@/components/ActivityDetailsCharts"), {
+  ssr: false,
+  loading: () => <LoadingState label="Laster grafer…" />,
+});
+const ActivityAnalytics = dynamic(() => import("@/components/ActivityAnalytics"), {
+  ssr: false,
+  loading: () => <LoadingState label="Laster øktanalyse…" />,
+});
+const RouteMatchesCard = dynamic(
+  () => import("@/components/routes/RouteMatchesCard").then((module) => module.RouteMatchesCard),
+  { ssr: false, loading: () => <LoadingState label="Laster løperute…" /> },
+);
+const ActivitySegmentsCard = dynamic(
+  () => import("@/components/segments/ActivitySegmentsCard").then((module) => module.ActivitySegmentsCard),
+  { ssr: false, loading: () => <LoadingState label="Laster segmenter…" /> },
+);
+const ComparableSessionsSection = dynamic(
+  () => import("@/components/cockpit/ComparableSessionsCard").then((module) => module.ComparableSessionsSection),
+  { ssr: false, loading: () => <LoadingState label="Laster sammenligning…" /> },
+);
+const RoutePreviewMap = dynamic(
+  () => import("@/components/routes/RoutePreviewMap").then((module) => module.RoutePreviewMap),
+  { ssr: false, loading: () => <LoadingState label="Laster kart…" /> },
+);
+
+const TABS = [
+  { id: "oversikt", label: "Oversikt" },
+  { id: "grafer", label: "Grafer" },
+  { id: "analyse", label: "Analyse" },
+  { id: "compare", label: "Sammenlign" },
+  { id: "segmenter", label: "Segmenter" },
+  { id: "datakvalitet", label: "Datakvalitet" },
+] as const;
+
+type ActivityTab = (typeof TABS)[number]["id"];
+
+function isRunningType(typeKey?: string) {
+  const key = (typeKey || "").toLowerCase();
+  return !key || key.includes("run") || key.includes("løp");
 }
 
-const ActivityDetailPage = () => {
+function ActivityDetailInner() {
   const params = useParams();
-  const id = Number(params.id);
-  const [detailsState, setDetailsState] = useState<AsyncLoadState>("loading");
-  const [detailsData, setDetailsData] = useState<Record<string, unknown>[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
-  const [routeComparisonIds, setRouteComparisonIds] = useState<string[]>([]);
+  const rawId = String(params.id || "");
+  const id = Number(rawId);
+  const { get, pushParams, replaceParams } = useUrlState();
+  const tab = parseEnum(get("tab"), TABS.map((item) => item.id), "oversikt") as ActivityTab;
+  const comparisonIds = (get("comparisonIds") || "").split(",").map((item) => item.trim()).filter(Boolean);
+  const [routeComparisonIds, setRouteComparisonIds] = useState<string[]>(comparisonIds);
   const [segmentHighlight, setSegmentHighlight] = useState<{ start: string; end: string } | null>(null);
+  const [visited, setVisited] = useState<Record<string, boolean>>({ oversikt: true });
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  useEffect(() => {
-    if (!id || Number.isNaN(id)) return;
+  const validId = Boolean(rawId) && Number.isFinite(id) && id > 0;
+  const summary = useActivitySummary(rawId, validId);
+  const needsDetails = tab === "grafer" || tab === "compare" || Boolean(visited.grafer) || Boolean(visited.compare);
+  const details = useActivityDetails(rawId, validId && needsDetails);
+  const geometry = useRouteGeometry(rawId, null, validId && tab === "oversikt");
+  const detailsState = detailsLoadState(needsDetails, details);
+  const activity = summary.data;
+  const running = isRunningType(activity?.activityType?.typeKey);
 
-    const controller = new AbortController();
+  const title = useMemo(() => {
+    if (activity?.activityName) return activity.activityName;
+    if (activity?.startTimeLocal) return formatDateTimeNb(activity.startTimeLocal);
+    return validId ? "Aktivitet" : "Ugyldig aktivitet";
+  }, [activity, validId]);
 
-    const fetchDetails = async () => {
-      setDetailsState("loading");
-      setError(null);
+  const openTab = (next: string) => {
+    setVisited((current) => ({ ...current, [next]: true }));
+    pushParams({ tab: next === "oversikt" ? null : next });
+  };
 
-      try {
-        const response = await fetch(`/api/activities/${id}/details`, {
-          signal: controller.signal,
-        });
+  if (!validId) {
+    return <ErrorState title="Ugyldig aktivitets-ID." description="Kontroller lenken og prøv igjen." />;
+  }
 
-        if (response.status === 404) {
-          setDetailsData([]);
-          setDetailsState("missing");
-          return;
-        }
+  if (summary.isLoading) {
+    return <LoadingState label="Laster aktivitet…" />;
+  }
 
-        if (!response.ok) {
-          throw new Error(`API-feil (${response.status}): ${response.statusText}`);
-        }
+  if (summary.isError) {
+    return <ErrorState title="Kunne ikke hente aktiviteten." description={summary.error instanceof Error ? summary.error.message : undefined} onRetry={() => summary.refetch()} />;
+  }
 
-        const data = await response.json();
-        if (!Array.isArray(data) || data.length === 0) {
-          setDetailsData([]);
-          setDetailsState("missing");
-          return;
-        }
-
-        setDetailsData(data);
-        setDetailsState("ready");
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setDetailsState("error");
-        if (err instanceof Error) setError(err.message);
-        else setError("En ukjent feil oppstod ved henting av aktivitetsdetaljer");
-      }
-    };
-
-    void fetchDetails();
-    return () => controller.abort();
-  }, [id, reloadToken]);
-
-  if (Number.isNaN(id)) {
-    return <p className="p-4 text-sm text-slate-600">Ugyldig aktivitets-ID.</p>;
+  if (!activity) {
+    return <ErrorState title="Aktiviteten ble ikke funnet." />;
   }
 
   return (
-    <main className="mx-auto max-w-7xl space-y-4 p-4 md:p-10">
-      <header>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          Øktdetalj
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          Aktivitet {id}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Tolkning først — tekniske grafer til slutt.
-        </p>
-        <Link href={`/avspilling/${id}`} className="mt-2 inline-flex rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white">
-          Spill av løpetur
-        </Link>
-        <ActivityAdjustmentNote activityId={String(id)} />
-        <div className="mt-3">
-          <ActivityAchievements activityId={String(id)} />
-        </div>
-      </header>
-
-      <InterpretationBlock eyebrow="Hva var denne økten?" title="Øktklassifisering">
-        <SessionClassificationReview activityId={String(id)} />
-        <ThresholdTimeSection activityId={String(id)} />
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="Hvordan føltes økten?" title="Subjektiv feedback">
-        <SessionFeelFeedback activityId={String(id)} />
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="How well did it go?" title="Session quality & execution">
-        <ActivityAnalytics activityId={id} />
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="Segmenter" title="Segmenter på denne løpeturen">
-        <ActivitySegmentsCard activityId={String(id)} onHover={setSegmentHighlight} />
-      </InterpretationBlock>
-
-      <ActivityQualityPanel activityId={String(id)} />
-
-      <InterpretationBlock eyebrow="Samme løperute" title="Samme løperute">
-        <RouteMatchesCard
-          activityId={String(id)}
-          onCompare={(activityIds) => setRouteComparisonIds(activityIds)}
-        />
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="How did it compare?" title="Comparable sessions">
-        <ComparableSessionsSection
-          activityId={String(id)}
-          currentDetails={detailsData}
-          currentDetailsState={detailsState}
-          requestedComparisonIds={routeComparisonIds}
-        />
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="What did it cost?" title="Recovery cost">
-        <p>
-          Restitusjonskostnad vurderes via HRV/belastning.{" "}
-          <Link
-            href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl"
-            className="underline"
-          >
-            Åpne restitusjon i analyse
-          </Link>
-        </p>
-      </InterpretationBlock>
-
-      <InterpretationBlock eyebrow="What does it mean?" title="Plan / recommendation impact">
-        <p>
-          Se «Since last update» på I dag etter sync.{" "}
-          <Link href="/" className="underline">
-            Tilbake til I dag
-          </Link>
-        </p>
-      </InterpretationBlock>
-
-      {detailsState === "loading" ? (
-        <p className="p-1 text-sm text-slate-600" role="status">Laster FIT-detaljer…</p>
-      ) : null}
-
-      {detailsState === "error" ? (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
-          <p>Kunne ikke hente aktivitetsdetaljene akkurat nå.</p>
-          {error ? <p className="mt-1 text-xs">{error}</p> : null}
-          <button
-            type="button"
-            className="mt-2 text-xs font-medium underline"
-            onClick={() => setReloadToken((value) => value + 1)}
-          >
-            Prøv igjen
-          </button>
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow="Aktiviteter"
+        title={title}
+        description={`${formatDateTimeNb(activity.startTimeLocal)} · ${activity.activityType?.typeKey || "Aktivitet"}`}
+        actions={(
+          <>
+            <Link href={`/activities/${rawId}?tab=compare`} className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Sammenlign</Link>
+            {running ? <Link href={`/avspilling/${rawId}`} className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white">Spill av</Link> : null}
+            <button type="button" className="rounded-md border border-slate-300 px-3 py-1.5 text-sm" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>
+              Flere valg
+            </button>
+          </>
+        )}
+      />
+      {moreOpen ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
+          <p>Aktivitets-ID: {rawId}</p>
+          <Link href="/aktiviteter" className="underline">Tilbake til aktivitetslisten</Link>
         </div>
       ) : null}
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-slate-900">
-          Tekniske grafer
-          <InfoTooltip metric="fit_data" />
-        </h2>
-        <ActivityDetailsCharts detailsState={detailsState} detailsData={detailsData} highlight={segmentHighlight} />
-      </section>
-    </main>
+      <MetricGrid>
+        <MetricCard label="Distanse" value={formatDistance(activity.distance)} />
+        <MetricCard label="Varighet" value={formatDuration(activity.duration)} />
+        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} />
+        <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} />
+        {activity.totalAscent != null ? <MetricCard label="Stigning" value={`${Math.round(activity.totalAscent)} m`} /> : null}
+      </MetricGrid>
+
+      <TabNavigation tabs={[...TABS]} value={tab} onChange={openTab} label="Aktivitetsfaner" />
+
+      {tab === "oversikt" ? (
+        <div className="space-y-4">
+          <SectionErrorBoundary title="Klassifiseringen kunne ikke vises.">
+            <SessionClassificationReview activityId={rawId} />
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Prestasjonene kunne ikke vises.">
+            <ActivityAchievements activityId={rawId} />
+          </SectionErrorBoundary>
+          {geometry.data?.points?.length ? (
+            <section className="rounded-xl border border-slate-200 bg-white p-3">
+              <h2 className="text-sm font-semibold text-slate-900">Kart</h2>
+              <RoutePreviewMap reference={geometry.data.points} comparison={[]} deviations={[]} />
+            </section>
+          ) : null}
+          <p className="text-sm text-slate-600">
+            Detaljerte grafer lastes under fanen Grafer.
+            {" "}
+            <button type="button" className="underline" onClick={() => openTab("grafer")}>Åpne grafer</button>
+          </p>
+        </div>
+      ) : null}
+
+      {(tab === "grafer" || visited.grafer) ? (
+        <section className={tab === "grafer" ? "space-y-2" : "hidden"} hidden={tab !== "grafer"}>
+          <h2 className="text-sm font-semibold text-slate-900">
+            Grafer
+            <InfoTooltip metric="fit_data" />
+          </h2>
+          {details.isError ? (
+            <ErrorState title="Kunne ikke hente aktivitetsdetaljene akkurat nå." onRetry={() => details.refetch()} />
+          ) : (
+            <ActivityDetailsCharts detailsState={detailsState} detailsData={details.data || []} highlight={segmentHighlight} />
+          )}
+        </section>
+      ) : null}
+
+      {(tab === "analyse" || visited.analyse) ? (
+        <div className={tab === "analyse" ? "space-y-4" : "hidden"} hidden={tab !== "analyse"}>
+          <SectionErrorBoundary title="Øktklassifiseringen kunne ikke vises.">
+            <section className="rounded-xl border border-slate-200 bg-white px-4 py-4">
+              <h2 className="text-lg font-semibold">Øktklassifisering</h2>
+              <SessionClassificationReview activityId={rawId} />
+              <ThresholdTimeSection activityId={rawId} />
+            </section>
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Tilbakemeldingen kunne ikke vises.">
+            <section className="rounded-xl border border-slate-200 bg-white px-4 py-4">
+              <h2 className="text-lg font-semibold">Hvordan gikk økten?</h2>
+              <SessionFeelFeedback activityId={rawId} />
+            </section>
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Kvalitet og gjennomføring kunne ikke vises.">
+            <section className="rounded-xl border border-slate-200 bg-white px-4 py-4">
+              <h2 className="text-lg font-semibold">Kvalitet og gjennomføring</h2>
+              <ActivityAnalytics activityId={id} />
+            </section>
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Miljøjusteringen kunne ikke vises.">
+            <ActivityAdjustmentNote activityId={rawId} />
+          </SectionErrorBoundary>
+          <ExpandableSection title="Hvor belastende var økten?">
+            <p className="text-sm text-slate-700">
+              Restitusjonsbehov vurderes via HRV og belastning.{" "}
+              <Link href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl" className="underline">Åpne restitusjon i analyse</Link>
+            </p>
+          </ExpandableSection>
+          <ExpandableSection title="Betydning for treningsplanen">
+            <p className="text-sm text-slate-700">
+              Se «Siden sist» på I dag etter synkronisering.{" "}
+              <Link href="/" className="underline">Tilbake til I dag</Link>
+            </p>
+          </ExpandableSection>
+        </div>
+      ) : null}
+
+      {(tab === "compare" || visited.compare) ? (
+        <div className={tab === "compare" ? "space-y-4" : "hidden"} hidden={tab !== "compare"}>
+          <SectionErrorBoundary title="Rutetreff kunne ikke vises.">
+            <RouteMatchesCard
+              activityId={rawId}
+              onCompare={(ids) => {
+                setRouteComparisonIds(ids);
+                replaceParams({ comparisonIds: ids.join(",") || null, tab: "compare" });
+              }}
+            />
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Sammenlignbare økter kunne ikke vises.">
+            <ComparableSessionsSection
+              activityId={rawId}
+              currentDetails={details.data || []}
+              currentDetailsState={detailsState}
+              requestedComparisonIds={routeComparisonIds}
+            />
+          </SectionErrorBoundary>
+        </div>
+      ) : null}
+
+      {(tab === "segmenter" || visited.segmenter) ? (
+        <div className={tab === "segmenter" ? "space-y-4" : "hidden"} hidden={tab !== "segmenter"}>
+          <SectionErrorBoundary title="Segmentene kunne ikke vises.">
+            <ActivitySegmentsCard
+              activityId={rawId}
+              onHover={setSegmentHighlight}
+            />
+          </SectionErrorBoundary>
+          {segmentHighlight ? (
+            <button
+              type="button"
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white"
+              onClick={() => openTab("grafer")}
+            >
+              Vis markert intervall i grafer
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tab === "datakvalitet" ? (
+        <SectionErrorBoundary title="Datakvaliteten kunne ikke vises.">
+          <ActivityQualityPanel activityId={rawId} autoLoad />
+        </SectionErrorBoundary>
+      ) : null}
+    </div>
   );
-};
+}
 
-export default ActivityDetailPage;
+export default function ActivityDetailPage() {
+  return (
+    <Suspense fallback={<LoadingState label="Laster aktivitet…" />}>
+      <ActivityDetailInner />
+    </Suspense>
+  );
+}

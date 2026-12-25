@@ -33,7 +33,11 @@ export function ActivityAchievements({ activityId }: { activityId: string }) {
             <li key={row.candidate_id}>
               {row.name}: {row.start_distance_m == null ? "intervall ukjent" : `${Math.round(row.start_distance_m)}–${Math.round(row.end_distance_m)} m`}
               {" · "}
-              <Link href={`/avspilling/${activityId}?start=${row.start_distance_m || 0}&end=${row.end_distance_m || 0}`} className="underline">Marker intervall</Link>
+              {row.start_distance_m != null && row.end_distance_m != null && row.end_distance_m > row.start_distance_m ? (
+                <Link href={`/avspilling/${activityId}?start=${row.start_distance_m}&end=${row.end_distance_m}`} className="underline">Marker intervall</Link>
+              ) : (
+                <Link href={`/avspilling/${activityId}`} className="underline">Spill av</Link>
+              )}
             </li>
           ))}
         </ul>

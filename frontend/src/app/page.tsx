@@ -16,6 +16,34 @@ import { useWhatChanged } from "@/hooks/useDashboard";
 import { useHighlights } from "@/hooks/useAnalysisWorkspace";
 import { useTodayDashboard } from "@/hooks/useTodayDashboard";
 import { RecentAchievements } from "@/components/records/RecentAchievements";
+import { ExpandableSection, MetricCard, MetricGrid } from "@/components/ui/PagePrimitives";
+import { useLatestActivity } from "@/hooks/useActivityQueries";
+import { formatDateNb, formatDistance, formatDuration, formatHeartRate, formatPaceFromElapsed } from "@/utils/displayFormat";
+
+function LastActivityCard() {
+  const query = useLatestActivity();
+  const activity = query.data;
+  if (query.isLoading) return <p className="text-sm text-slate-600" role="status">Laster siste aktivitet…</p>;
+  if (query.isError) return <p className="text-sm text-rose-700">Kunne ikke hente siste aktivitet.</p>;
+  if (!activity) return null;
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-slate-900">Siste aktivitet</h2>
+        <Link href={`/activities/${activity.activityId}`} className="text-sm underline">Åpne aktivitet</Link>
+      </div>
+      <p className="mt-1 text-sm text-slate-600">
+        {formatDateNb(activity.startTimeLocal)} · {activity.activityName || activity.activityType?.typeKey || "Økt"}
+      </p>
+      <MetricGrid>
+        <MetricCard label="Distanse" value={formatDistance(activity.distance)} />
+        <MetricCard label="Varighet" value={formatDuration(activity.duration)} />
+        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} />
+        <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} />
+      </MetricGrid>
+    </section>
+  );
+}
 
 export default function TodayCockpitPage() {
   const query = useTodayDashboard();
@@ -46,6 +74,17 @@ export default function TodayCockpitPage() {
     );
   }
 
+  const quality = data.data_quality_overview;
+  const qualityNeedsAttention = Boolean(
+    quality && (
+      quality.latest_sync?.status === "failed"
+      || quality.latest_sync?.sync_status === "PARTIAL_SUCCESS"
+      || quality.derived.status === "incomplete"
+      || quality.derived.status === "degraded"
+      || quality.activity.unverified_dates.length > 0
+    ),
+  );
+
   return (
     <div className="space-y-4">
       <header className="space-y-1">
@@ -71,19 +110,17 @@ export default function TodayCockpitPage() {
       {query.isFetching && !query.isLoading ? (
         <p className="text-xs text-slate-500" role="status">Oppdaterer dagens oversikt i bakgrunnen…</p>
       ) : null}
-      {data.data_quality_overview ? <DataQualityCard overview={data.data_quality_overview} /> : null}
-
-      <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
-      <RecentAchievements />
 
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <NextWorkoutCard data={data} />
-        <WhyThisWorkout
-          explanation={data.decision_explanation}
-          fallbackReasons={data.why}
-          workoutType={data.recommendation?.workout_type}
-          asOfDate={data.as_of}
-        />
+        <ExpandableSection title="Hvorfor denne økten?">
+          <WhyThisWorkout
+            explanation={data.decision_explanation}
+            fallbackReasons={data.why}
+            workoutType={data.recommendation?.workout_type}
+            asOfDate={data.as_of}
+          />
+        </ExpandableSection>
       </div>
 
       {data.warnings && data.warnings.length > 0 ? (
@@ -94,9 +131,18 @@ export default function TodayCockpitPage() {
         </section>
       ) : null}
 
+      {qualityNeedsAttention && quality ? <DataQualityCard overview={quality} forceOpen /> : null}
+
+      <LastActivityCard />
+
+      <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
+      <RecentAchievements />
+
       <WeeklyPlanStrip data={data} />
       <InsightFeed data={highlights.data} />
       <DevelopmentStrip data={data} />
+
+      {!qualityNeedsAttention && quality ? <DataQualityCard overview={quality} /> : null}
 
       <div className="flex flex-wrap gap-3 text-sm">
         <Link href="/analyse" className="font-medium text-slate-900 underline">
