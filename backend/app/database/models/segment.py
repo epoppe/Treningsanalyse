@@ -90,6 +90,8 @@ class SegmentEffort(Base):
     start_distance_m = Column(Float, nullable=True)
     end_distance_m = Column(Float, nullable=True)
     elapsed_seconds = Column(Float, nullable=True)
+    equal_length_seconds = Column(Float, nullable=True)
+    equal_length_computed = Column(Boolean, nullable=False, default=False)
     moving_seconds = Column(Float, nullable=True)
     paused_seconds = Column(Float, nullable=True)
     actual_distance_m = Column(Float, nullable=True)

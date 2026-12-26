@@ -291,6 +291,13 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.assertTrue(payload["series"][0]["samples"])
         self.assertEqual(payload["series"][0]["samples"][0]["t"], 0)
         self.assertIn("measuredDistanceM", payload["series"][0]["samples"][0])
+        self.assertTrue(payload["equalLength"])
+        self.assertAlmostEqual(payload["series"][0]["samples"][-1]["distanceM"], segment.distance_m, places=3)
+        self.assertAlmostEqual(
+            payload["series"][0]["effort"]["elapsedSeconds"],
+            payload["series"][0]["effort"]["equalLengthSeconds"],
+            places=3,
+        )
 
     def test_resume_invalid_gps_and_no_fake_zero(self):
         self.add_run(1, northbound(2000, 101), 1, 2000)
@@ -350,3 +357,103 @@ class SegmentDiscoveryTests(unittest.TestCase):
         )
         self.assertIsNotNone(remaining)
         self.assertTrue(remaining.rejected)
+
+    def test_segment_efforts_are_ranked_fastest_first(self):
+        self.add_run(1, northbound(1000, 51), 1, 1000)
+        self.add_run(2, northbound(1000, 51), 2, 1000)
+        self.add_run(3, northbound(1000, 51), 3, 1000)
+        self.db.add(
+            Segment(
+                segment_id="seg-rank",
+                family_id="fam-rank",
+                name="Rangering",
+                distance_m=500,
+                start_lat=59.91,
+                start_lon=10.75,
+                end_lat=59.92,
+                end_lon=10.75,
+            )
+        )
+        slower_newer = datetime(2026, 6, 3, 8, 0, tzinfo=timezone.utc)
+        faster_older = datetime(2026, 6, 1, 8, 0, tzinfo=timezone.utc)
+        missing_time = datetime(2026, 6, 2, 8, 0, tzinfo=timezone.utc)
+        self.db.add_all(
+            [
+                SegmentEffort(
+                    effort_id="slow",
+                    segment_id="seg-rank",
+                    activity_id="3",
+                    passage_number=1,
+                    start_timestamp=slower_newer,
+                    elapsed_seconds=90,
+                    equal_length_seconds=90,
+                    equal_length_computed=True,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="fast",
+                    segment_id="seg-rank",
+                    activity_id="1",
+                    passage_number=1,
+                    start_timestamp=faster_older,
+                    elapsed_seconds=70,
+                    equal_length_seconds=70,
+                    equal_length_computed=True,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="short",
+                    segment_id="seg-rank",
+                    activity_id="2",
+                    passage_number=1,
+                    start_timestamp=missing_time,
+                    elapsed_seconds=40,
+                    equal_length_seconds=None,
+                    equal_length_computed=True,
+                    actual_distance_m=200,
+                    rejected=False,
+                ),
+            ]
+        )
+        self.db.commit()
+        payload = self.service.segment_efforts("seg-rank", self.db, limit=2)
+        self.assertEqual([row["effortId"] for row in payload["efforts"]], ["fast", "slow"])
+        all_rows = self.service.segment_efforts("seg-rank", self.db, limit=10)
+        self.assertEqual([row["effortId"] for row in all_rows["efforts"]], ["fast", "slow", "short"])
+        self.assertIsNone(all_rows["efforts"][-1]["equalLengthSeconds"])
+
+    def test_equal_length_time_requires_full_segment_distance(self):
+        from app.services.segments.segment_equal_length import equal_length_seconds
+
+        points = northbound(1000, 101)
+        start = datetime(2026, 6, 1, 8, 0, tzinfo=timezone.utc)
+        track = load_segment_track("1", frame(points, start=start, step_s=2), 1000)
+        geometry = [[lat, lon] for lat, lon in points[10:61]]
+        length = 0.0
+        for left, right in zip(geometry, geometry[1:]):
+            length += haversine_m(left[0], left[1], right[0], right[1])
+        start_epoch = track.points[10].epoch
+        end_epoch = track.points[60].epoch
+        full = equal_length_seconds(track, geometry, length, start_epoch, end_epoch)
+        self.assertIsNotNone(full)
+        self.assertGreater(full, 0)
+        short = equal_length_seconds(track, geometry, length, start_epoch, track.points[30].epoch)
+        self.assertIsNone(short)
+        late_start = equal_length_seconds(track, geometry, length, track.points[50].epoch, end_epoch)
+        self.assertIsNone(late_start)
+
+        loop_points = points[:40] + list(reversed(points[:40]))
+        loop_track = load_segment_track("1", frame(loop_points, start=start, step_s=2), 2000)
+        loop_geometry = [[lat, lon] for lat, lon in loop_points]
+        loop_length = 0.0
+        for left, right in zip(loop_geometry, loop_geometry[1:]):
+            loop_length += haversine_m(left[0], left[1], right[0], right[1])
+        loop_time = equal_length_seconds(
+            loop_track,
+            loop_geometry,
+            loop_length,
+            loop_track.points[0].epoch,
+            loop_track.points[-1].epoch,
+        )
+        self.assertIsNotNone(loop_time)
+        self.assertGreater(loop_time, 0)

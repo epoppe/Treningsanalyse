@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { SegmentEffort } from "@/hooks/useActivitySegments";
-import { formatDuration, formatPace } from "./segmentFormat";
+import { formatDistance, formatDuration, formatPace } from "./segmentFormat";
 
 interface Sample {
   t: number;
@@ -27,9 +27,10 @@ function delta(value?: number | null, reference?: number | null): string {
   return `${sign}${diff.toFixed(1)}`;
 }
 
-export function SegmentComparison({ efforts }: { efforts: SegmentEffort[] }) {
+export function SegmentComparison({ efforts, distanceM }: { efforts: SegmentEffort[]; distanceM: number }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [result, setResult] = useState<{ series: SeriesRow[] } | null>(null);
+  const comparable = efforts.filter((effort) => effort.equalLengthSeconds != null);
 
   const toggle = (effortId: string) => {
     setSelected((current) => {
@@ -41,7 +42,10 @@ export function SegmentComparison({ efforts }: { efforts: SegmentEffort[] }) {
 
   const compare = async () => {
     const response = await fetch(`/api/segments/compare?effortIds=${selected.join(",")}`);
-    if (!response.ok) return;
+    if (!response.ok) {
+      setResult(null);
+      return;
+    }
     setResult(await response.json());
   };
 
@@ -51,13 +55,15 @@ export function SegmentComparison({ efforts }: { efforts: SegmentEffort[] }) {
   return (
     <section className="space-y-2">
       <h2 className="text-lg font-semibold text-slate-900">Sammenlign passeringer</h2>
-      <p className="text-sm text-slate-600">Velg opptil fem gjennomføringer. Tiden skaleres ikke for GPS-avvik. Flere passeringer fra samme aktivitet kan velges.</p>
+      <p className="text-sm text-slate-600">
+        Sammenligningen bruker nøyaktig {formatDistance(distanceM)}. Bare passeringer som dekker hele lengden kan velges. Flere passeringer fra samme aktivitet kan velges.
+      </p>
       <ul className="space-y-1 text-sm">
-        {efforts.map((effort) => (
+        {comparable.map((effort) => (
           <li key={effort.effortId}>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={selected.includes(effort.effortId)} onChange={() => toggle(effort.effortId)} />
-              {effort.activityId} · passering {effort.passageNumber} · {formatDuration(effort.elapsedSeconds)}
+              {effort.activityId} · passering {effort.passageNumber} · {formatDuration(effort.equalLengthSeconds)} · {formatDistance(distanceM)}
             </label>
           </li>
         ))}

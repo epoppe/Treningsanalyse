@@ -24,9 +24,10 @@ def refresh_segment_stats(db: Session, segment_id: str) -> None:
         )
         .all()
     )
+    comparable = [effort for effort in efforts if effort.equal_length_seconds is not None]
     approved = [effort for effort in efforts if effort.approved and effort.elapsed_seconds is not None]
     rankable = [effort for effort in approved if effort.rankable]
-    basis = rankable or approved
+    basis = comparable or rankable or approved
     activity_ids = {effort.activity_id for effort in efforts}
     days = set()
     if activity_ids:
@@ -38,7 +39,11 @@ def refresh_segment_stats(db: Session, segment_id: str) -> None:
                 days.add(str(local_date))
             elif start_time is not None:
                 days.add(start_time.date().isoformat())
-    times = [effort.elapsed_seconds for effort in basis if effort.elapsed_seconds is not None]
+    times = [
+        effort.equal_length_seconds if effort.equal_length_seconds is not None else effort.elapsed_seconds
+        for effort in basis
+        if (effort.equal_length_seconds if effort.equal_length_seconds is not None else effort.elapsed_seconds) is not None
+    ]
     segment.effort_count = len(efforts)
     segment.approved_effort_count = len(approved)
     segment.activity_count = len(activity_ids)

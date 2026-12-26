@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SegmentComparison } from "@/components/segments/SegmentComparison";
 import { SegmentElevationProfile } from "@/components/segments/SegmentElevationProfile";
@@ -18,6 +18,22 @@ export default function SegmentDetailPage() {
   const geometry = useSegmentGeometry(segmentId);
   const { patch } = useSegmentActions(segmentId);
   const [name, setName] = useState("");
+  const rankedEfforts = useMemo(() => {
+    const rows = [...(efforts.data?.efforts || [])];
+    rows.sort((left, right) => {
+      const leftComparable = left.equalLengthSeconds != null;
+      const rightComparable = right.equalLengthSeconds != null;
+      if (leftComparable !== rightComparable) return leftComparable ? -1 : 1;
+      const leftTime = leftComparable ? left.equalLengthSeconds : left.elapsedSeconds;
+      const rightTime = rightComparable ? right.equalLengthSeconds : right.elapsedSeconds;
+      if (leftTime == null && rightTime == null) return 0;
+      if (leftTime == null) return 1;
+      if (rightTime == null) return -1;
+      if (leftTime !== rightTime) return leftTime - rightTime;
+      return String(right.startTimestamp || "").localeCompare(String(left.startTimestamp || ""));
+    });
+    return rows;
+  }, [efforts.data?.efforts]);
 
   if (detail.isLoading) return <p className="p-6" role="status">Henter segment…</p>;
   if (detail.isError || !detail.data) return <p className="p-6" role="alert">Segmentet ble ikke funnet.</p>;
@@ -71,8 +87,10 @@ export default function SegmentDetailPage() {
         <table className="min-w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-slate-600">
+              <th className="py-2 pr-3">Plass</th>
               <th className="py-2 pr-3">Dato</th>
               <th className="py-2 pr-3">Aktivitet</th>
+              <th className="py-2 pr-3">Lengde</th>
               <th className="py-2 pr-3">Tid</th>
               <th className="py-2 pr-3">Tempo</th>
               <th className="py-2 pr-3">Puls</th>
@@ -86,16 +104,18 @@ export default function SegmentDetailPage() {
             </tr>
           </thead>
           <tbody>
-            {(efforts.data?.efforts || []).map((effort) => (
+            {rankedEfforts.map((effort, index) => (
               <tr key={effort.effortId} className="border-b border-slate-100">
+                <td className="py-2 pr-3">{effort.equalLengthSeconds == null ? "–" : index + 1}</td>
                 <td className="py-2 pr-3">{effort.startTimestamp ? effort.startTimestamp.slice(0, 10) : "–"}</td>
                 <td className="py-2 pr-3">
                   {effort.activityId}
                   {" "}
                   <a className="underline" href={`/avspilling/${effort.activityId}?start=${effort.distanceBeforeM ?? 0}&end=${(effort.distanceBeforeM ?? 0) + Number(data.distanceM || 0)}&segment=${encodeURIComponent(String(data.name))}`}>Spill av</a>
                 </td>
-                <td className="py-2 pr-3">{formatDuration(effort.elapsedSeconds)}</td>
-                <td className="py-2 pr-3">{formatPace(effort.pace)}</td>
+                <td className="py-2 pr-3">{effort.equalLengthSeconds == null ? formatDistance(effort.actualDistanceM) : formatDistance(Number(data.distanceM))}</td>
+                <td className="py-2 pr-3">{formatDuration(effort.equalLengthSeconds ?? effort.elapsedSeconds)}</td>
+                <td className="py-2 pr-3">{formatPace(effort.equalLengthSeconds != null && Number(data.distanceM) > 0 ? effort.equalLengthSeconds / (Number(data.distanceM) / 1000) : effort.pace)}</td>
                 <td className="py-2 pr-3">{effort.averageHr == null ? "–" : Math.round(effort.averageHr)}</td>
                 <td className="py-2 pr-3">{effort.cadence == null ? "–" : Math.round(effort.cadence)}</td>
                 <td className="py-2 pr-3">{effort.power == null ? "–" : `${Math.round(effort.power)} W`}</td>
@@ -118,7 +138,7 @@ export default function SegmentDetailPage() {
           </tbody>
         </table>
       </div>
-      <SegmentComparison efforts={efforts.data?.efforts || []} />
+      <SegmentComparison efforts={rankedEfforts} distanceM={Number(data.distanceM)} />
     </main>
   );
 }

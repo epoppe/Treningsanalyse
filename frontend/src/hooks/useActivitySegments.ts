@@ -10,6 +10,9 @@ export interface SegmentEffort {
   startTimestamp?: string | null;
   endTimestamp?: string | null;
   elapsedSeconds?: number | null;
+  equalLengthSeconds?: number | null;
+  comparisonDistanceM?: number | null;
+  actualDistanceM?: number | null;
   pace?: number | null;
   averageHr?: number | null;
   cadence?: number | null;

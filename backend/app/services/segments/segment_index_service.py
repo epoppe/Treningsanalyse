@@ -32,6 +32,7 @@ from .segment_classification_service import classify_segment, steepest_window
 from .segment_deduplication_service import deduplicate, parent_child_pairs
 from .segment_discovery_service import discover_from_sequences, track_cells
 from .segment_effort_service import effort_metrics
+from .segment_equal_length import effort_epoch, equal_length_seconds, project_progress_m, reference_progress_m
 from .segment_matching_service import find_passages
 from .segment_statistics_service import refresh_segment_stats, segment_statistics_payload
 from .segment_track import SegmentTrack, load_segment_track
@@ -198,6 +199,14 @@ class SegmentIndexService:
                         start_distance_m=passage.start_distance_m,
                         end_distance_m=passage.end_distance_m,
                         elapsed_seconds=passage.elapsed_seconds,
+                        equal_length_seconds=equal_length_seconds(
+                            track,
+                            geometry.points,
+                            segment.distance_m,
+                            passage.start_epoch,
+                            passage.end_epoch,
+                        ),
+                        equal_length_computed=True,
                         moving_seconds=metrics["movingSeconds"],
                         paused_seconds=metrics["pausedSeconds"],
                         actual_distance_m=passage.actual_distance_m,
@@ -708,6 +717,8 @@ class SegmentIndexService:
             "startDistanceM": effort.start_distance_m,
             "endDistanceM": effort.end_distance_m,
             "elapsedSeconds": effort.elapsed_seconds,
+            "equalLengthSeconds": effort.equal_length_seconds,
+            "comparisonDistanceM": None,
             "movingSeconds": effort.moving_seconds,
             "pausedSeconds": effort.paused_seconds,
             "actualDistanceM": effort.actual_distance_m,
@@ -812,6 +823,8 @@ class SegmentIndexService:
         segment = db.query(Segment).filter_by(segment_id=segment_id).first()
         if segment is None:
             return None
+        self.ensure_equal_lengths(segment, db)
+        db.refresh(segment)
         geometry = db.query(SegmentGeometry).filter_by(segment_id=segment_id, geometry_version=segment.geometry_version).first()
         payload = self._segment_summary(segment)
         efforts = (
@@ -820,8 +833,9 @@ class SegmentIndexService:
             .all()
         )
         approved = [effort for effort in efforts if effort.approved and effort.elapsed_seconds is not None]
+        comparable = [effort for effort in efforts if effort.equal_length_seconds is not None]
         heart_rates = [effort.average_hr for effort in approved if effort.average_hr is not None]
-        times = [effort.elapsed_seconds for effort in approved if effort.elapsed_seconds is not None]
+        times = [effort.equal_length_seconds for effort in comparable]
         payload.update(
             {
                 "lengthClass": segment.length_class,
@@ -865,14 +879,29 @@ class SegmentIndexService:
         }
 
     def segment_efforts(self, segment_id: str, db: Session, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        segment = db.query(Segment).filter_by(segment_id=segment_id).first()
+        if segment is not None:
+            self.ensure_equal_lengths(segment, db)
         query = (
             db.query(SegmentEffort)
             .filter_by(segment_id=segment_id, rejected=False)
-            .order_by(SegmentEffort.start_timestamp.desc())
+            .order_by(
+                SegmentEffort.equal_length_seconds.is_(None),
+                SegmentEffort.equal_length_seconds.asc(),
+                SegmentEffort.elapsed_seconds.is_(None),
+                SegmentEffort.elapsed_seconds.asc(),
+                SegmentEffort.start_timestamp.desc(),
+            )
         )
         total = query.count()
         rows = query.offset(offset).limit(limit).all()
-        return {"total": total, "efforts": [self._effort_payload(row) for row in rows]}
+        distance_m = None if segment is None else segment.distance_m
+        efforts = []
+        for row in rows:
+            payload = self._effort_payload(row)
+            payload["comparisonDistanceM"] = distance_m if row.equal_length_seconds is not None else None
+            efforts.append(payload)
+        return {"total": total, "efforts": efforts, "comparisonDistanceM": distance_m}
 
     def patch_segment(self, segment_id: str, db: Session, *, name: Optional[str] = None, favorite: Optional[bool] = None, hidden: Optional[bool] = None) -> Optional[dict]:
         segment = db.query(Segment).filter_by(segment_id=segment_id).first()
@@ -1089,6 +1118,46 @@ class SegmentIndexService:
             length += haversine_m(left[0], left[1], right[0], right[1])
         return chosen, altitudes, length
 
+    def ensure_equal_lengths(self, segment: Segment, db: Session) -> None:
+        pending = (
+            db.query(SegmentEffort)
+            .filter_by(segment_id=segment.segment_id, equal_length_computed=False)
+            .all()
+        )
+        if not pending:
+            return
+        geometry = (
+            db.query(SegmentGeometry)
+            .filter_by(segment_id=segment.segment_id, geometry_version=segment.geometry_version)
+            .first()
+        )
+        points = geometry.points if geometry else []
+        activity_ids = sorted({effort.activity_id for effort in pending})
+        details, _status = self.storage.get_activity_details_map(activity_ids)
+        activities = {
+            activity.activity_id: activity
+            for activity in db.query(Activity).filter(Activity.activity_id.in_(activity_ids)).all()
+        }
+        tracks = {}
+        for activity_id in activity_ids:
+            activity = activities.get(activity_id)
+            frame = details.get(str(activity_id))
+            if activity is None or frame is None:
+                tracks[activity_id] = None
+                continue
+            tracks[activity_id] = load_segment_track(activity_id, frame, activity.distance)
+        for effort in pending:
+            effort.equal_length_seconds = equal_length_seconds(
+                tracks.get(effort.activity_id),
+                points,
+                segment.distance_m,
+                effort_epoch(effort.start_timestamp),
+                effort_epoch(effort.end_timestamp),
+            )
+            effort.equal_length_computed = True
+        refresh_segment_stats(db, segment.segment_id)
+        db.commit()
+
     def compare_efforts(self, effort_ids: list[str], db: Session) -> dict:
         if not effort_ids or len(effort_ids) > 5:
             raise ValueError("Velg mellom én og fem passeringer")
@@ -1099,44 +1168,56 @@ class SegmentIndexService:
         if len(segment_ids) != 1:
             raise ValueError("Sammenligning krever passeringer av samme segment")
         segment = db.query(Segment).filter_by(segment_id=efforts[0].segment_id).first()
+        self.ensure_equal_lengths(segment, db)
+        efforts = db.query(SegmentEffort).filter(SegmentEffort.effort_id.in_(effort_ids)).all()
+        if any(effort.equal_length_seconds is None for effort in efforts):
+            raise ValueError("Sammenligning krever passeringer som dekker nøyaktig segmentlengden")
         geometry = db.query(SegmentGeometry).filter_by(segment_id=segment.segment_id, geometry_version=segment.geometry_version).first()
         reference = geometry.points if geometry else []
-        reference_progress = [0.0]
+        reference_progress = reference_progress_m(reference) if reference else [0.0]
         from ..routes.geo import haversine_m
 
-        for left, right in zip(reference, reference[1:]):
-            reference_progress.append(
-                reference_progress[-1] + haversine_m(left[0], left[1], right[0], right[1])
-            )
         series = []
+        lat0 = float(reference[0][0]) if reference else 0.0
+        lon0 = float(reference[0][1]) if reference else 0.0
         for effort in efforts:
             activity = db.query(Activity).filter_by(activity_id=effort.activity_id).first()
             track = self.load_track(activity) if activity else None
             samples = []
-            if track and effort.start_timestamp and effort.end_timestamp:
-                start_epoch = effort.start_timestamp.replace(tzinfo=timezone.utc).timestamp()
-                end_epoch = effort.end_timestamp.replace(tzinfo=timezone.utc).timestamp()
+            if track and effort.start_timestamp and effort.equal_length_seconds is not None:
+                start_epoch = effort_epoch(effort.start_timestamp)
                 measured = 0.0
                 previous = None
                 projected = 0.0
                 for point in track.points:
-                    if point.epoch is None or point.epoch < start_epoch or point.epoch > end_epoch:
+                    if point.epoch is None or start_epoch is None or point.epoch < start_epoch:
                         continue
+                    elapsed = point.epoch - start_epoch
+                    if elapsed > effort.equal_length_seconds + 1e-6:
+                        break
                     if previous is not None:
                         measured += haversine_m(previous.lat, previous.lon, point.lat, point.lon)
-                    nearest = 0
                     nearest_gap = None
-                    for index, ref in enumerate(reference):
-                        gap = haversine_m(point.lat, point.lon, ref[0], ref[1])
-                        if nearest_gap is None or gap < nearest_gap:
-                            nearest = index
-                            nearest_gap = gap
-                    if reference_progress:
-                        projected = max(projected, reference_progress[min(nearest, len(reference_progress) - 1)])
+                    if reference:
+                        projected_now = project_progress_m(
+                            point.lat,
+                            point.lon,
+                            reference,
+                            reference_progress,
+                            lat0,
+                            lon0,
+                            projected,
+                        )
+                        if projected_now is not None:
+                            projected = max(projected, projected_now)
+                        nearest_gap = min(
+                            haversine_m(point.lat, point.lon, ref[0], ref[1])
+                            for ref in reference
+                        )
                     samples.append(
                         {
-                            "t": point.epoch - start_epoch,
-                            "distanceM": projected if reference else measured,
+                            "t": elapsed,
+                            "distanceM": min(projected, segment.distance_m) if reference else measured,
                             "measuredDistanceM": measured,
                             "heartRate": point.heart_rate,
                             "cadence": point.cadence,
@@ -1147,13 +1228,26 @@ class SegmentIndexService:
                         }
                     )
                     previous = point
-            series.append({"effort": self._effort_payload(effort), "samples": samples})
+                if samples and samples[-1]["t"] < effort.equal_length_seconds - 1e-6:
+                    last = dict(samples[-1])
+                    last["t"] = effort.equal_length_seconds
+                    last["distanceM"] = segment.distance_m
+                    samples.append(last)
+                elif samples:
+                    samples[-1]["distanceM"] = segment.distance_m
+                    samples[-1]["t"] = effort.equal_length_seconds
+            effort_payload = self._effort_payload(effort)
+            effort_payload["comparisonDistanceM"] = segment.distance_m
+            effort_payload["elapsedSeconds"] = effort.equal_length_seconds
+            series.append({"effort": effort_payload, "samples": samples})
         return {
             "segmentId": segment.segment_id,
             "name": segment.custom_name or segment.name,
+            "distanceM": segment.distance_m,
             "referencePoints": (geometry.points[:300] if geometry else []),
             "series": series,
             "timeScaled": False,
+            "equalLength": True,
         }
 
     def validation(self, db: Session) -> dict:
