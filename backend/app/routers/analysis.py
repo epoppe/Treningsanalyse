@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from typing import List, Optional
 from datetime import datetime, date, timedelta, timezone
 from ..database.models.summaries import DailySummary, WeeklySummary, MonthlySummary
@@ -1116,8 +1116,10 @@ async def get_vo2max_history(
         query = db.query(Activity).options(
             joinedload(Activity.activity_type)
         ).filter(
-            Activity.vo2_max.isnot(None),
-            Activity.vo2_max > 0
+            or_(
+                Activity.vo2_max_precise > 0,
+                Activity.vo2_max > 0,
+            )
         )
         
         # Filtrer på aktivitetstype - alle løpetyper (Garmin gir VO2max for disse)

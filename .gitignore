@@ -196,6 +196,7 @@ test_*.py
 !backend/tests/test_vo2_speed_response.py
 !backend/tests/test_vo2_dose_response.py
 !backend/tests/test_vo2_work_duration_response.py
+!backend/tests/test_vo2max_history.py
 !backend/tests/test_threshold_time.py
 !backend/tests/test_three_zone_intensity.py
 !backend/tests/test_threshold_time_response.py
