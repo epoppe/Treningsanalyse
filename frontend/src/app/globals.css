@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-.segment-map .leaflet-container {
+.segment-map .leaflet-container,
+.route-map .leaflet-container {
   height: 100%;
   width: 100%;
   background: #0f172a;
