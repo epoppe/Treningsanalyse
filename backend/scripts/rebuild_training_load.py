@@ -51,7 +51,7 @@ def rebuild(
                 after = row.activity_id
                 if start <= activity_local_date(row) <= end:
                     report["checked"] += 1
-                    changed = persist_activity_load(db, row) if apply else tss_needs_refresh(row)
+                    changed = persist_activity_load(db, row) if apply else tss_needs_refresh(row, db)
                     report["changes"] += int(changed)
             report["batches"] += 1
             report["complete"] = len(rows) <= batch_size

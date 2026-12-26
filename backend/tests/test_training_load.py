@@ -8,14 +8,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.database.models import Activity, ActivityLoadEstimate, Base, DailyTrainingLoad, MetricProvenance
+from app.database.models import (
+    Activity, ActivityLoadEstimate, Base, DailyTrainingLoad, LactateThresholdHistory, MetricProvenance,
+)
 from app.database.session import get_db
 from app.routers.training_stress import router
 from app.services.activity_coverage import record_coverage
 from app.services.cache_calculation_service import CacheCalculationService
 from app.services.training_stress_service import (
     TSS_VERSION, TrainingStressService, activity_load, activity_tss, persist_activity_load,
-    form_quality_explanation, limiting_metric,
+    form_quality_explanation, limiting_metric, tss_needs_refresh,
 )
 from scripts.rebuild_training_load import rebuild
 from tests.sqlite_test_utils import make_memory_engine
@@ -39,6 +41,31 @@ class TrainingLoadTests(unittest.TestCase):
         self.db.add(row)
         self.db.flush()
         return row
+
+    def test_missing_threshold_uses_history_from_activity_day_only(self):
+        day = START + DAY
+        row = self.activity("hist", day, duration=3600, average_heart_rate=150)
+        self.assertIsNone(activity_tss(row))
+        self.db.add(LactateThresholdHistory(
+            observed_at=datetime.combine(START, datetime.min.time()),
+            source="garmin_connect",
+            lactate_threshold_heart_rate=180,
+        ))
+        self.db.add(LactateThresholdHistory(
+            observed_at=datetime.combine(day + DAY, datetime.min.time()),
+            source="garmin_connect",
+            lactate_threshold_heart_rate=200,
+        ))
+        self.db.flush()
+        self.assertTrue(tss_needs_refresh(row, self.db))
+        self.assertTrue(persist_activity_load(self.db, row))
+        self.assertEqual(row.lactate_threshold_heart_rate, 180)
+        self.assertEqual(activity_tss(row), 69.4)
+        series = self.service.daily_load(day, day)
+        self.assertEqual(series[0]["coverage_status"], "activity")
+        self.assertIsNotNone(series[0]["tss"])
+        self.assertIsNotNone(series[0]["ctl"])
+        self.assertIsNotNone(series[0]["atl"])
 
     def test_separate_inputs_missing_value_and_old_cache(self):
         row = self.activity("1", START, epoc=157, garmin_training_load=123,

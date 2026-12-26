@@ -10,7 +10,7 @@ from typing import Any, Literal
 from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
 
-from ..database.models import Activity, ActivityLoadEstimate, DailyTrainingLoad
+from ..database.models import Activity, ActivityLoadEstimate, DailyTrainingLoad, LactateThresholdHistory
 from ..metrics.dependency_graph import METRIC_DEPENDENCIES
 from .activity_coverage import covered_dates, earliest_covered_day
 from .activity_time import activity_local_date, local_date_from_utc
@@ -88,17 +88,40 @@ def _score(inputs: dict) -> tuple[float | None, str, str]:
     return None, "unavailable", "missing"
 
 
-def _inputs(activity: Activity) -> dict:
-    return {name: _number(getattr(activity, name, None)) for name in TSS_INPUTS}
+def threshold_history_rows(db: Session) -> list[LactateThresholdHistory]:
+    return (
+        db.query(LactateThresholdHistory)
+        .order_by(LactateThresholdHistory.observed_at.asc(), LactateThresholdHistory.id.asc())
+        .all()
+    )
 
 
-def activity_tss(activity: Activity) -> float | None:
+def threshold_hr_on_or_before(rows: list[LactateThresholdHistory], local_day: date) -> float | None:
+    """Siste terskelpuls observert på eller før aktivitetsdagen. Senere målinger brukes ikke."""
+    chosen = None
+    for row in rows:
+        value = _number(row.lactate_threshold_heart_rate)
+        if row.observed_at is None or value is None or value <= 0:
+            continue
+        if local_date_from_utc(row.observed_at) <= local_day:
+            chosen = value
+    return chosen
+
+
+def _inputs(activity: Activity, threshold_hr: float | None = None) -> dict:
+    inputs = {name: _number(getattr(activity, name, None)) for name in TSS_INPUTS}
+    if inputs["lactate_threshold_heart_rate"] is None:
+        inputs["lactate_threshold_heart_rate"] = _number(threshold_hr)
+    return inputs
+
+
+def activity_tss(activity: Activity, threshold_hr: float | None = None) -> float | None:
     """Return only comparable TSS, never legacy scores or Garmin training load."""
-    return _score(_inputs(activity))[0]
+    return _score(_inputs(activity, threshold_hr))[0]
 
 
-def activity_load(activity: Activity) -> dict:
-    inputs = _inputs(activity)
+def activity_load(activity: Activity, threshold_hr: float | None = None) -> dict:
+    inputs = _inputs(activity, threshold_hr)
     tss, method, quality = _score(inputs)
     fingerprint = compute_source_hash(inputs)
     load = {
@@ -134,12 +157,24 @@ def _is_current(activity: Activity, load: dict) -> bool:
     )
 
 
-def tss_needs_refresh(activity: Activity) -> bool:
-    return not _is_current(activity, activity_load(activity))
+def _history_threshold(db: Session, activity: Activity, history: list[LactateThresholdHistory] | None = None) -> float | None:
+    if _number(getattr(activity, "lactate_threshold_heart_rate", None)):
+        return None
+    rows = history if history is not None else threshold_history_rows(db)
+    return threshold_hr_on_or_before(rows, activity_local_date(activity))
+
+
+def tss_needs_refresh(activity: Activity, db: Session | None = None) -> bool:
+    threshold = _history_threshold(db, activity) if db is not None else None
+    return not _is_current(activity, activity_load(activity, threshold))
 
 
 def persist_activity_load(db: Session, activity: Activity) -> bool:
     """Stage score and provenance together. Transaction belongs to the caller."""
+    threshold = _history_threshold(db, activity)
+    if threshold is not None:
+        # Bare manglende felt fylles, og bare med terskelen som gjaldt på øktdagen.
+        activity.lactate_threshold_heart_rate = threshold
     load = activity_load(activity)
     if _is_current(activity, load):
         return False
@@ -179,10 +214,20 @@ def persist_activity_load(db: Session, activity: Activity) -> bool:
     return True
 
 
-def _day_inputs(activities: list, covered: bool) -> tuple[float | None, str]:
+def _resolved_inputs(activity: Activity, history: list[LactateThresholdHistory]) -> dict:
+    inputs = _inputs(activity)
+    if inputs["lactate_threshold_heart_rate"] is None:
+        inputs["lactate_threshold_heart_rate"] = threshold_hr_on_or_before(
+            history, activity_local_date(activity)
+        )
+    return inputs
+
+
+def _day_inputs(activities: list, covered: bool, history: list[LactateThresholdHistory] | None = None) -> tuple[float | None, str]:
     if not activities:
         return (0.0, "rest") if covered else (None, "unknown")
-    scores = [activity_tss(row) for row in activities]
+    history = history or []
+    scores = [_score(_resolved_inputs(row, history))[0] for row in activities]
     if None in scores:
         return None, "incomplete"
     return sum(scores), "activity"
@@ -546,6 +591,7 @@ class TrainingStressService:
             .filter(activity_date_bounds(None, end))
             .order_by(Activity.start_time, Activity.activity_id)
         )
+        history = threshold_history_rows(self.db)
         by_day = defaultdict(list)
         for row in rows:
             local_day = activity_local_date(row)
@@ -574,7 +620,7 @@ class TrainingStressService:
             activities = by_day.get(day, [])
             # Start the chain at the first activity, not at the first day shown.
             if previous is None and not activities:
-                tss, status = _day_inputs([], day in covered)
+                tss, status = _day_inputs([], day in covered, history)
                 day_quality = quality.observe(status)
                 if day >= start:
                     result.append({**_daily_row(day, tss, status, ctl, atl, self.version), **day_quality})
@@ -584,7 +630,15 @@ class TrainingStressService:
                 continue
             digest = compute_source_hash({
                 "previous": previous, "day": day, "covered": day in covered,
-                "activities": [tuple(a) for a in activities],
+                "activities": [
+                    (
+                        row.activity_id,
+                        row.start_time,
+                        row.local_start_date,
+                        *(_resolved_inputs(row, history)[name] for name in TSS_INPUTS),
+                    )
+                    for row in activities
+                ],
             })
             previous = digest
             point = saved.get(day)
@@ -592,7 +646,7 @@ class TrainingStressService:
                 ctl, atl = point.ctl_state, point.atl_state
                 tss, status = point.tss, point.coverage_status
             else:
-                tss, status = _day_inputs(activities, day in covered)
+                tss, status = _day_inputs(activities, day in covered, history)
                 # Unknown days do not supply evidence for detraining or recovery.
                 if tss is not None:
                     if self.legacy and ctl == 0:
@@ -672,6 +726,7 @@ class TrainingStressService:
             .filter(activity_date_bounds(start_date, end_date))
             .order_by(Activity.start_time, Activity.activity_id)
         )
+        history = threshold_history_rows(self.db)
         return {
             "message": "Treningsbelastning beregnet",
             "data": {
@@ -683,7 +738,7 @@ class TrainingStressService:
                     "activity_name": row.activity_name,
                     "duration": row.duration,
                     "distance": row.distance,
-                    **activity_load(row),
+                    **activity_load(row, _history_threshold(self.db, row, history)),
                 } for row in activities if start_date <= activity_local_date(row) <= end_date],
             },
         }

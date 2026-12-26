@@ -6,7 +6,12 @@ from sqlalchemy.orm import Session, defer, joinedload
 from ..database.models import Activity
 from ..database.session import get_db
 from ..services.activity_time import activity_local_date
-from ..services.training_stress_service import Smoothing, TrainingStressService, activity_load
+from ..services.training_stress_service import (
+    Smoothing,
+    TrainingStressService,
+    _history_threshold,
+    activity_load,
+)
 
 router = APIRouter(prefix="/training-stress", tags=["Training Stress Score"])
 MAX_DAYS = 36600
@@ -38,7 +43,7 @@ def get_training_stress_metrics(
     return TrainingStressService(db, smoothing=smoothing).calculate_training_load_metrics(start_date, end_date)
 
 
-def _details(activity: Activity) -> dict:
+def _details(activity: Activity, db: Session) -> dict:
     return {
         "activity_id": activity.activity_id,
         "activity_name": activity.activity_name,
@@ -50,7 +55,7 @@ def _details(activity: Activity) -> dict:
         "anaerobic_training_effect": activity.total_anaerobic_training_effect,
         "average_heart_rate": activity.average_heart_rate,
         "vo2_max": activity.vo2_max,
-        **activity_load(activity),
+        **activity_load(activity, _history_threshold(db, activity)),
     }
 
 
@@ -63,7 +68,7 @@ def get_activity_tss(activity_id: str, db: Session = Depends(get_db)):
     activity = _activities(db).filter_by(activity_id=activity_id).one_or_none()
     if activity is None:
         raise HTTPException(404, "Aktivitet ikke funnet")
-    return _details(activity)
+    return _details(activity, db)
 
 
 @router.get("/recent-activities")
@@ -72,5 +77,5 @@ def get_recent_activities_tss(
     db: Session = Depends(get_db),
 ):
     rows = _activities(db).order_by(Activity.start_time.desc(), Activity.activity_id).limit(limit)
-    results = [_details(activity) for activity in rows]
+    results = [_details(activity, db) for activity in rows]
     return {"activities": results, "total_count": len(results)}
