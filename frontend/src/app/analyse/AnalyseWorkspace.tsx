@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
@@ -9,35 +10,8 @@ import {
 } from "@/components/analysis/AnalysisShell";
 import { AnalysisPresets } from "@/components/analysis/AnalysisPresets";
 import { SavedAnalysisViews } from "@/components/analysis/SavedAnalysisViews";
-import { BestPeriodBacktracePanel } from "@/components/analysis/BestPeriodBacktracePanel";
-import { DevelopmentTimeline } from "@/components/analysis/DevelopmentTimeline";
-import {
-  DurationCurvePanel,
-  IntensityDistributionPanel,
-} from "@/components/analysis/DurationCurvePanel";
-import { HistoryTimeline } from "@/components/analysis/HistoryTimeline";
-import { HistoryAnnotationsPanel } from "@/components/analysis/HistoryAnnotationsPanel";
-import { PerformanceRecoveryHistoryPanel } from "@/components/analysis/PerformanceRecoveryHistoryPanel";
-import { YoYComparisonPanel } from "@/components/analysis/YoYComparisonPanel";
-import { WeekExplorer } from "@/components/analysis/WeekExplorer";
 import { MetricPicker } from "@/components/analysis/MetricPicker";
-import { PeriodComparison } from "@/components/analysis/PeriodComparison";
-import { PeriodInspector } from "@/components/analysis/PeriodInspector";
-import { RelationshipCard } from "@/components/analysis/RelationshipCard";
-import { RelationshipMatrixView } from "@/components/analysis/RelationshipMatrixView";
-import { TrainingResponsePanel } from "@/components/analysis/TrainingResponsePanel";
 import { TrendSummaryCard } from "@/components/analysis/TrendSummaryCard";
-import { CoachingEvidencePanel } from "@/components/analysis/CoachingEvidencePanel";
-import AdviceHistory from "@/components/analysis/AdviceHistory";
-import GoalHistory from "@/components/analysis/GoalHistory";
-import PersonalBaselines from "@/components/analysis/PersonalBaselines";
-import SegmentHrHistory from "@/components/analysis/SegmentHrHistory";
-import { EnvironmentAdjustments } from "@/components/adjustments/EnvironmentAdjustments";
-import SegmentHrTrend from "@/components/analysis/SegmentHrTrend";
-import SegmentSpeedAtHr from "@/components/analysis/SegmentSpeedAtHr";
-import SessionClassificationQuality from "@/components/analysis/SessionClassificationQuality";
-import { DataQualityWorkspace } from "@/components/quality/DataQualityWorkspace";
-import TrainingResponseOverview from "@/components/analysis/TrainingResponseOverview";
 import {
   AnalysisEmpty,
   AnalysisError,
@@ -63,6 +37,35 @@ import {
 import { normalizeRange, rangeToPeriod } from "@/lib/analysisRange";
 import type { AnalysisPreset } from "@/types/analysis";
 
+const DevelopmentTimeline = dynamic(
+  () => import("@/components/analysis/DevelopmentTimeline").then((m) => m.DevelopmentTimeline),
+  { loading: () => <AnalysisSkeleton className="h-72" /> },
+);
+const PeriodInspector = dynamic(() => import("@/components/analysis/PeriodInspector").then((m) => m.PeriodInspector));
+const PeriodComparison = dynamic(() => import("@/components/analysis/PeriodComparison").then((m) => m.PeriodComparison));
+const IntensityDistributionPanel = dynamic(() => import("@/components/analysis/DurationCurvePanel").then((m) => m.IntensityDistributionPanel));
+const DurationCurvePanel = dynamic(() => import("@/components/analysis/DurationCurvePanel").then((m) => m.DurationCurvePanel));
+const BestPeriodBacktracePanel = dynamic(() => import("@/components/analysis/BestPeriodBacktracePanel").then((m) => m.BestPeriodBacktracePanel));
+const RelationshipMatrixView = dynamic(() => import("@/components/analysis/RelationshipMatrixView").then((m) => m.RelationshipMatrixView));
+const RelationshipCard = dynamic(() => import("@/components/analysis/RelationshipCard").then((m) => m.RelationshipCard));
+const TrainingResponsePanel = dynamic(() => import("@/components/analysis/TrainingResponsePanel").then((m) => m.TrainingResponsePanel));
+const HistoryTimeline = dynamic(() => import("@/components/analysis/HistoryTimeline").then((m) => m.HistoryTimeline));
+const HistoryAnnotationsPanel = dynamic(() => import("@/components/analysis/HistoryAnnotationsPanel").then((m) => m.HistoryAnnotationsPanel));
+const PerformanceRecoveryHistoryPanel = dynamic(() => import("@/components/analysis/PerformanceRecoveryHistoryPanel").then((m) => m.PerformanceRecoveryHistoryPanel));
+const YoYComparisonPanel = dynamic(() => import("@/components/analysis/YoYComparisonPanel").then((m) => m.YoYComparisonPanel));
+const WeekExplorer = dynamic(() => import("@/components/analysis/WeekExplorer").then((m) => m.WeekExplorer));
+const CoachingEvidencePanel = dynamic(() => import("@/components/analysis/CoachingEvidencePanel").then((m) => m.CoachingEvidencePanel));
+const DataQualityWorkspace = dynamic(() => import("@/components/quality/DataQualityWorkspace").then((m) => m.DataQualityWorkspace));
+const PersonalBaselines = dynamic(() => import("@/components/analysis/PersonalBaselines"));
+const EnvironmentAdjustments = dynamic(() => import("@/components/adjustments/EnvironmentAdjustments").then((m) => m.EnvironmentAdjustments));
+const SegmentHrTrend = dynamic(() => import("@/components/analysis/SegmentHrTrend"));
+const SegmentHrHistory = dynamic(() => import("@/components/analysis/SegmentHrHistory"));
+const SegmentSpeedAtHr = dynamic(() => import("@/components/analysis/SegmentSpeedAtHr"));
+const TrainingResponseOverview = dynamic(() => import("@/components/analysis/TrainingResponseOverview"));
+const SessionClassificationQuality = dynamic(() => import("@/components/analysis/SessionClassificationQuality"));
+const GoalHistory = dynamic(() => import("@/components/analysis/GoalHistory"));
+const AdviceHistory = dynamic(() => import("@/components/analysis/AdviceHistory"));
+
 const DEFAULT_METRICS = ["fitness.ctl", "cardio.hrv_7d", "fitness.ef_30d", "running.durability_score"];
 
 function UtviklingPanel() {
@@ -75,17 +78,20 @@ function UtviklingPanel() {
   const panelPeriod = brushRange
     ? rangeToPeriod(brushRange.from, brushRange.to)
     : state.period;
+  const [showComparison, setShowComparison] = useState(Boolean(brushRange));
+  const [showIntensity, setShowIntensity] = useState(false);
+  const [showDuration, setShowDuration] = useState(false);
+  const [showBacktrace, setShowBacktrace] = useState(false);
 
-  // Wide canvas for brush — keep chip period so user can select within loaded window.
   const timeseries = useTimeseries(state.period, state.metrics);
-  const development = useDevelopment(panelPeriod, !brushRange, selectedRange);
-  const comparison = usePeriodComparison(panelPeriod, true, selectedRange);
-  const intensity = useIntensityDistribution(panelPeriod, true, selectedRange);
-  const durationCurve = useDurationCurveHistory(panelPeriod, true, selectedRange);
+  const development = useDevelopment(panelPeriod, !brushRange, selectedRange, true);
+  const comparison = usePeriodComparison(panelPeriod, showComparison || Boolean(brushRange), selectedRange);
+  const intensity = useIntensityDistribution(panelPeriod, showIntensity, selectedRange);
+  const durationCurve = useDurationCurveHistory(panelPeriod, showDuration, selectedRange);
   const backtrace = useBestPeriodBacktrace(
     state.period === "28d" ? "2y" : state.period,
     state.backtrace,
-    true,
+    showBacktrace,
   );
 
   const toggleMetric = (metric: string) => {
@@ -106,7 +112,7 @@ function UtviklingPanel() {
       <section>
         <h2 className="text-sm font-semibold text-slate-900">Utviklingssammendrag</h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Stimulus → restitusjon → adaptasjon — hvordan utvikler nøkkelområder seg?
+          Hvordan nøkkelområdene utvikler seg i valgt periode.
           {brushRange ? ` Filtrert til ${brushRange.from} – ${brushRange.to}.` : ""}
         </p>
         {development.isLoading ? (
@@ -184,6 +190,7 @@ function UtviklingPanel() {
             );
           }}
           onComparePrevious={() => {
+            setShowComparison(true);
             const el = document.getElementById("period-comparison");
             el?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
@@ -194,26 +201,45 @@ function UtviklingPanel() {
         <AnalysisError title="Tidsserie feilet" onRetry={() => timeseries.refetch()} />
       ) : null}
 
-      <IntensityDistributionPanel data={intensity.data} />
-      <DurationCurvePanel data={durationCurve.data} />
-      <BestPeriodBacktracePanel
-        data={backtrace.data}
-        metric={state.backtrace}
-        onMetricChange={(m) => setParams({ backtrace: m })}
-        onSelectRange={(from, to) => setParams({ from, to, tab: "utvikling" })}
-      />
-
-      <div id="period-comparison">
-        {comparison.isLoading ? <AnalysisSkeleton className="h-40" /> : null}
-        {comparison.data ? (
-          <PeriodComparison
-            rows={comparison.data.rows}
-            disclaimer={comparison.data.disclaimer}
-            days={comparison.data.days}
-            exactRange={comparison.data.exact_range}
-          />
-        ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-md border border-slate-200 px-2 py-1 text-xs" onClick={() => setShowComparison((v) => !v)}>
+          {showComparison ? "Skjul periodesammenligning" : "Vis periodesammenligning"}
+        </button>
+        <button type="button" className="rounded-md border border-slate-200 px-2 py-1 text-xs" onClick={() => setShowIntensity((v) => !v)}>
+          {showIntensity ? "Skjul intensitetsfordeling" : "Vis intensitetsfordeling"}
+        </button>
+        <button type="button" className="rounded-md border border-slate-200 px-2 py-1 text-xs" onClick={() => setShowDuration((v) => !v)}>
+          {showDuration ? "Skjul varighetskurver" : "Vis varighetskurver"}
+        </button>
+        <button type="button" className="rounded-md border border-slate-200 px-2 py-1 text-xs" onClick={() => setShowBacktrace((v) => !v)}>
+          {showBacktrace ? "Skjul beste historiske periode" : "Vis beste historiske periode"}
+        </button>
       </div>
+
+      {showIntensity ? <IntensityDistributionPanel data={intensity.data} /> : null}
+      {showDuration ? <DurationCurvePanel data={durationCurve.data} /> : null}
+      {showBacktrace ? (
+        <BestPeriodBacktracePanel
+          data={backtrace.data}
+          metric={state.backtrace}
+          onMetricChange={(m) => setParams({ backtrace: m })}
+          onSelectRange={(from, to) => setParams({ from, to, tab: "utvikling" })}
+        />
+      ) : null}
+
+      {showComparison || brushRange ? (
+        <div id="period-comparison">
+          {comparison.isLoading ? <AnalysisSkeleton className="h-40" /> : null}
+          {comparison.data ? (
+            <PeriodComparison
+              rows={comparison.data.rows}
+              disclaimer={comparison.data.disclaimer}
+              days={comparison.data.days}
+              exactRange={comparison.data.exact_range}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <p className="text-xs text-slate-500">
         Flere analyser:{" "}
@@ -248,7 +274,8 @@ function SammenhengerPanel() {
     : state.period;
   const query = useRelationships(panelPeriod, selectedRange);
   const [advanced, setAdvanced] = useState(false);
-  const matrix = useRelationshipMatrix(panelPeriod, advanced, true, selectedRange);
+  const [showMatrix, setShowMatrix] = useState(false);
+  const matrix = useRelationshipMatrix(panelPeriod, advanced, showMatrix, selectedRange);
   const training = useTrainingResponse(panelPeriod, state.outcome, true, selectedRange);
 
   const presets = catalog.data?.presets || [];
@@ -292,23 +319,30 @@ function SammenhengerPanel() {
 
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-900">Matrise</h2>
-        <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
-          <input
-            type="checkbox"
-            checked={advanced}
-            onChange={(e) => setAdvanced(e.target.checked)}
-          />
-          Avansert (vis advarsler for delte komponenter)
-        </label>
+        <button type="button" className="text-xs underline" onClick={() => setShowMatrix((v) => !v)}>
+          {showMatrix ? "Skjul matrise" : "Vis matrise"}
+        </button>
       </div>
-      {matrix.isLoading ? <AnalysisSkeleton className="h-40" /> : null}
-      {matrix.data ? (
-        <RelationshipMatrixView
-          predictors={matrix.data.predictors}
-          outcomes={matrix.data.outcomes}
-          cells={matrix.data.cells}
-          disclaimer={matrix.data.disclaimer}
-        />
+      {showMatrix ? (
+        <>
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+            <input
+              type="checkbox"
+              checked={advanced}
+              onChange={(e) => setAdvanced(e.target.checked)}
+            />
+            Avansert (vis advarsler for delte komponenter)
+          </label>
+          {matrix.isLoading ? <AnalysisSkeleton className="h-40" /> : null}
+          {matrix.data ? (
+            <RelationshipMatrixView
+              predictors={matrix.data.predictors}
+              outcomes={matrix.data.outcomes}
+              cells={matrix.data.cells}
+              disclaimer={matrix.data.disclaimer}
+            />
+          ) : null}
+        </>
       ) : null}
 
       {query.isLoading ? (
@@ -423,16 +457,15 @@ export default function AnalyseWorkspace() {
         </p>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Analyse</h1>
         <p className="max-w-2xl text-sm text-slate-600">
-          Kuratert longitudinell analyse: stimulus → restitusjon → adaptasjon → prestasjon — uten
-          å flate ut hele MCP-katalogen.
+          Se hvordan treningen, restitusjonen og prestasjonene dine utvikler seg over tid.
         </p>
         <ul className="grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
-          <li><Link className="underline" href="/formutvikling">Formutvikling</Link> — sammenlignbar prestasjon</li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Treningsbelastning</Link> — belastning over tid</li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Restitusjon</Link> — HRV og tretthet</li>
-          <li><Link className="underline" href="/rekorder">Løpsprestasjon</Link> — rekorder og distanser</li>
-          <li><Link className="underline" href="/analyse?tab=personlig">Personlige sammenhenger</Link> — egne mønstre</li>
-          <li><Link className="underline" href="/analyse?tab=datakvalitet">Datakvalitet</Link> — dekning og avvik</li>
+          <li><Link className="underline" href="/analyse?tab=utvikling">Hvordan utvikler formen min seg?</Link></li>
+          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Hvordan tåler jeg treningsbelastningen?</Link></li>
+          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Hvordan restituerer jeg?</Link></li>
+          <li><Link className="underline" href="/analyse?tab=sammenhenger">Hva påvirker prestasjonene mine?</Link></li>
+          <li><Link className="underline" href="/analyse?tab=datakvalitet">Hvor pålitelige er dataene?</Link></li>
+          <li><Link className="underline" href="/analyse/lopsokonomi">Løpsøkonomi</Link></li>
         </ul>
       </header>
 

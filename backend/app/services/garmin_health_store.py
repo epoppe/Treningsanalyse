@@ -74,10 +74,18 @@ def upsert_daily_wellness(
     source_endpoint: Optional[str] = None,
 ) -> bool:
     row = db.query(GarminDailyWellness).filter_by(calendar_date=calendar_date).first()
+    if row is None:
+        # autoflush is disabled, so a pending insert from the same session is
+        # invisible to query() and would otherwise create a duplicate primary key.
+        for pending in db.new:
+            if isinstance(pending, GarminDailyWellness) and pending.calendar_date == calendar_date:
+                row = pending
+                break
     created = row is None
     if row is None:
         row = GarminDailyWellness(calendar_date=calendar_date)
         db.add(row)
+        db.flush()
     changed = created
     updates = {
         "steps": steps,

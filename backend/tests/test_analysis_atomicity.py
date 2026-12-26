@@ -63,7 +63,9 @@ class AnalysisAtomicityTests(unittest.TestCase):
         self.storage.save_activity_details(records)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_negative_split_persist_false_defers_commit(self):

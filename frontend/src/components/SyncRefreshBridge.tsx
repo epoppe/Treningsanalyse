@@ -14,6 +14,7 @@ import {
 import { planKeys } from "@/hooks/usePlan";
 import { todayApi } from "@/dashboard/todayApi";
 import { refreshActivitiesAfterSync } from "@/utils/syncRefresh";
+import { activityKeys } from "@/hooks/useActivityQueries";
 import type { SyncJobStatusResponse } from "@/types/syncJob";
 import { useCockpitSync } from "@/components/cockpit/CockpitSyncProvider";
 
@@ -28,8 +29,13 @@ export function SyncRefreshBridge() {
         refreshActivitiesAfterSync(dispatch, status);
       }
 
+      queryClient.invalidateQueries({ queryKey: activityKeys.all });
+      queryClient.invalidateQueries({ queryKey: activityKeys.latest() });
+      queryClient.invalidateQueries({ queryKey: ["activities"] });
+      queryClient.invalidateQueries({ queryKey: todayKeys.all });
+
       try {
-        const delta = await todayApi.whatChanged(true);
+        const delta = await todayApi.whatChanged(true, false);
         setLastWhatChanged(delta);
         if (delta.recommendation_changed) {
           pushToast({
@@ -66,7 +72,6 @@ export function SyncRefreshBridge() {
       queryClient.invalidateQueries({ queryKey: whatChangedKeys.all });
       queryClient.invalidateQueries({ queryKey: ["analysis"] });
       queryClient.invalidateQueries({ queryKey: planKeys.all });
-      queryClient.invalidateQueries({ queryKey: ["activities"] });
       queryClient.invalidateQueries({ queryKey: ["records"] });
       queryClient.invalidateQueries({ queryKey: ["adjustments"] });
       queryClient.invalidateQueries({ queryKey: ["route-statistics"] });

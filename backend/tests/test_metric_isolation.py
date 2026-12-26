@@ -87,7 +87,9 @@ class DerivedMetricsConfidenceTests(unittest.TestCase):
         self.db = sessionmaker(bind=engine)()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_success_clears_previous_skip(self):

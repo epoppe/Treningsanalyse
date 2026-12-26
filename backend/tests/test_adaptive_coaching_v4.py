@@ -77,7 +77,9 @@ class AdaptiveCoachingV4Tests(unittest.TestCase):
         self.ppap = PpapMetricsService(self.db, None)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _add_run(self, activity_id, day, *, hr=130, te=2.0, name="Easy", treadmill=False):

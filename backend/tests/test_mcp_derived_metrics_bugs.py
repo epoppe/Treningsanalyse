@@ -24,7 +24,9 @@ class CardioDriftScoreTests(unittest.TestCase):
         self.service = McpDerivedMetricsService(self.db, self.storage)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_fallback_drift_does_not_shadow_median_function(self):
@@ -65,7 +67,9 @@ class PredictedRaceTimeTests(unittest.TestCase):
         self.service = McpDerivedMetricsService(self.db, self.storage)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     @patch.object(McpDerivedMetricsService, "_critical_speed")
@@ -103,7 +107,9 @@ class RollingDailySeriesTests(unittest.TestCase):
         self.service._ppap.get_rolling_duration_curve_value.return_value = 4.2
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_rolling_daily_series_calls_ppap(self):
@@ -129,7 +135,9 @@ class RecoveryEfficiencyTests(unittest.TestCase):
         self.service._ppap.get_predicted_recovery_hours.return_value = 36.0
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     @patch.object(McpDerivedMetricsService, "_recovery_score", return_value=80.0)

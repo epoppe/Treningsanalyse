@@ -61,7 +61,7 @@ export function ConnectionStatus({
 
   return (
     <p className="text-[11px] text-slate-500" role="status">
-      Connected{timeLabel ? ` · As of ${timeLabel}` : ""}
+      Tilkoblet{timeLabel ? ` · Per ${timeLabel}` : ""}
     </p>
   );
 }

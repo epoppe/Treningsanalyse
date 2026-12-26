@@ -71,7 +71,7 @@ Lokal TE-etterfylling uten Garmin:
 .\.venv\Scripts\python.exe scripts\diagnose_garmin_extended_db.py --recover-local
 ```
 
-`last_synced_date` og HRV-grensen 2023-01-01 blokkerer ikke historisk etterfylling av andre datatyper.
+`last_synced_date` blokkerer ikke historisk etterfylling når en tidligere startdato er forespurt. HRV hentes for den perioden Garmin faktisk har verdier.
 
 ## Personvern og ytelse
 

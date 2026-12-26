@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 
+from time import perf_counter
+
 from sqlalchemy import create_engine, event, pool
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -52,14 +54,32 @@ def create_db_engine(database_url: str | None = None) -> Engine:
             echo=False,
         )
         event.listen(eng, "connect", configure_sqlite)
+        _listen_query_timing(eng)
         return eng
 
-    return create_engine(
+    timed = create_engine(
         url,
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=20,
     )
+    _listen_query_timing(timed)
+    return timed
+
+
+def _listen_query_timing(eng: Engine) -> None:
+    @event.listens_for(eng, "before_cursor_execute")
+    def _before(conn, cursor, statement, parameters, context, executemany):
+        conn.info["query_started"] = perf_counter()
+
+    @event.listens_for(eng, "after_cursor_execute")
+    def _after(conn, cursor, statement, parameters, context, executemany):
+        started = conn.info.pop("query_started", None)
+        if started is None:
+            return
+        from ..services.request_observability import add_db_query
+
+        add_db_query((perf_counter() - started) * 1000)
 
 
 engine = create_db_engine(SQLALCHEMY_DATABASE_URL)

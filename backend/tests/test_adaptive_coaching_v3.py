@@ -46,7 +46,9 @@ class AdaptiveCoachingV3Tests(unittest.TestCase):
         self.ppap = PpapMetricsService(self.db, None)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _run(

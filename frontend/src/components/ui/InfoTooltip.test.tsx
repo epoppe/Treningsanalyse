@@ -36,3 +36,16 @@ it("åpner forklaring med mus, tastatur og trykk, og lukker med Escape", async (
   expect(fetchMock).not.toHaveBeenCalled();
   global.fetch = originalFetch;
 });
+
+it("åpner Les mer som dialog uten API-kall", async () => {
+  const fetchMock = jest.fn();
+  const originalFetch = global.fetch;
+  global.fetch = fetchMock as typeof fetch;
+  render(<InfoTooltip metric="ctl" />);
+  fireEvent.click(screen.getByRole("button", { name: "Les mer" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("CTL");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(fetchMock).not.toHaveBeenCalled();
+  global.fetch = originalFetch;
+});

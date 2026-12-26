@@ -25,6 +25,7 @@ from .sync_modules.performance_sync_service import PerformanceSyncService
 from .sync_modules.metrics_service import SyncMetricsService
 from .met_weather_service import MetWeatherService
 from .frost_weather_service import FrostWeatherService
+from .open_meteo_weather_service import OpenMeteoWeatherService
 from .body_battery_service import BodyBatteryService
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class SyncService:
         self.metrics_service = SyncMetricsService(self)
         self.weather_service = MetWeatherService(settings.MET_API_USER_AGENT)
         self.frost_weather_service = FrostWeatherService(settings.FROST_CLIENT_ID)
+        self.open_meteo_weather_service = OpenMeteoWeatherService(settings.MET_API_USER_AGENT)
 
     def _record_lactate_threshold_history(
         self,
@@ -162,24 +164,17 @@ class SyncService:
 
     async def sync_health_data(self, start_date: datetime, end_date: datetime, force_refresh_recent: bool = False):
         """Synkroniserer helsedata (HRV, Body Battery) for en gitt periode, inkrementelt."""
-        # HRV-aggregater er begrenset til 2023+, men andre helsetyper skal ikke arve den grensen.
-        hrv_start_date = max(start_date, datetime(2023, 1, 1, tzinfo=timezone.utc))
-        
         logger.info(
-            "Starter synkronisering av helsedata fra %s til %s (HRV fra %s)",
+            "Starter synkronisering av helsedata fra %s til %s",
             start_date.date(),
             end_date.date(),
-            hrv_start_date.date(),
         )
         
         if not await self.garmin_client.initialize():
             logger.error("Kunne ikke initialisere Garmin-klient for helsedata-synk.")
             return
 
-        if hrv_start_date <= end_date:
-            await self.hrv_sync.sync_hrv_data(hrv_start_date, end_date, force_refresh_recent)
-        else:
-            logger.info("HRV-synkronisering hoppes over - perioden er før 2023")
+        await self.hrv_sync.sync_hrv_data(start_date, end_date, force_refresh_recent)
 
         try:
             await self.rhr_sync.sync_resting_heart_rate_data(start_date, end_date, force_refresh_recent)
@@ -192,7 +187,7 @@ class SyncService:
             # Finn startdato for BB (inkrementell)
             bb_state = self.db.query(SyncState).filter_by(key="body_battery").first()
             bb_start_date = start_date
-            if bb_state and bb_state.last_synced_date:
+            if bb_state and bb_state.last_synced_date and start_date.date() > bb_state.last_synced_date:
                 bb_start_date = max(bb_start_date, datetime.combine(bb_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc) + timedelta(days=1))
             bb_start_str = bb_start_date.strftime('%Y-%m-%d')
             bb_end_str = end_date.strftime('%Y-%m-%d')
@@ -225,6 +220,7 @@ class SyncService:
         try:
             await self.garmin_health_sync.sync_recent(start_date, end_date, force_refresh_recent)
         except Exception as e:
+            self.db.rollback()
             logger.warning("Utvidet helsesynk feilet: %s", e)
 
     async def backfill_detailed_stress(
@@ -292,12 +288,16 @@ class SyncService:
         end_date: datetime,
         force_refresh_recent: bool = False,
         ignore_sync_state: bool = False,
+        force_refresh_all: bool = False,
+        skip_existing_local: bool = False,
     ) -> dict:
         return await self.weather_sync.sync_activity_weather(
             start_date,
             end_date,
             force_refresh_recent=force_refresh_recent,
             ignore_sync_state=ignore_sync_state,
+            force_refresh_all=force_refresh_all,
+            skip_existing_local=skip_existing_local,
         )
 
     def _apply_activity_summary_metrics(self, activity: Activity, metrics: Dict[str, Any]) -> bool:

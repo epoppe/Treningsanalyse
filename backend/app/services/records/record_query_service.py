@@ -151,6 +151,33 @@ def _definition_map(db: Session) -> dict[str, RecordDefinition]:
     return mapped
 
 
+def _accepted_definition_ids(db: Session, definition_ids: set[str]) -> set[str]:
+    overrides = _override_map(db)
+    approved_ids = [candidate_id for candidate_id, action in overrides.items() if action in APPROVE_ACTIONS]
+    rejected_ids = {candidate_id for candidate_id, action in overrides.items() if action in REJECT_ACTIONS}
+    query = db.query(
+        RecordCandidate.candidate_id,
+        RecordCandidate.record_definition_id,
+        RecordCandidate.quality_status,
+    ).filter(RecordCandidate.metric_value.isnot(None))
+    if definition_ids is not None:
+        query = query.filter(RecordCandidate.record_definition_id.in_(definition_ids or ["__none__"]))
+    status_filter = RecordCandidate.quality_status.in_(tuple(ACCEPTED))
+    if approved_ids:
+        query = query.filter(or_(status_filter, RecordCandidate.candidate_id.in_(approved_ids)))
+    else:
+        query = query.filter(status_filter)
+    accepted: set[str] = set()
+    for candidate_id, definition_id, quality_status in query.all():
+        if candidate_id in rejected_ids:
+            continue
+        action = overrides.get(candidate_id)
+        status = "REJECTED" if action in REJECT_ACTIONS else "VERIFIED" if action in APPROVE_ACTIONS else quality_status
+        if status in ACCEPTED:
+            accepted.add(definition_id)
+    return accepted
+
+
 def _accepted_candidates(
     db: Session,
     definition_id: Optional[str] = None,
@@ -225,10 +252,30 @@ def overview(db: Session, *, period: str = "ALL_TIME", as_of: Optional[date] = N
         return cached
     profile = _profile(db)
     favorites = profile.favorite_distances or DEFAULT_FAVORITE_DISTANCES_M
-    history = db.query(RecordHistory).all()
-    year_records = [row for row in history if row.achieved_date.year == as_of.year and row.event_type == "NEW_ALL_TIME_RECORD"]
-    recent = [row for row in history if row.achieved_date >= as_of - timedelta(days=90) and row.event_type == "NEW_ALL_TIME_RECORD"]
-    last = max(history, key=lambda row: (row.achieved_date, row.id), default=None)
+    year_start = date(as_of.year, 1, 1)
+    year_end = date(as_of.year, 12, 31)
+    year_count = (
+        db.query(RecordHistory)
+        .filter(
+            RecordHistory.event_type == "NEW_ALL_TIME_RECORD",
+            RecordHistory.achieved_date >= year_start,
+            RecordHistory.achieved_date <= year_end,
+        )
+        .count()
+    )
+    recent_count = (
+        db.query(RecordHistory)
+        .filter(
+            RecordHistory.event_type == "NEW_ALL_TIME_RECORD",
+            RecordHistory.achieved_date >= as_of - timedelta(days=90),
+        )
+        .count()
+    )
+    last = (
+        db.query(RecordHistory)
+        .order_by(RecordHistory.achieved_date.desc(), RecordHistory.id.desc())
+        .first()
+    )
     overrides = _override_map(db)
     review_count = 0
     for candidate_id, status in (
@@ -245,7 +292,7 @@ def overview(db: Session, *, period: str = "ALL_TIME", as_of: Optional[date] = N
         row.record_definition_id
         for row in db.query(RecordDefinition.record_definition_id).filter(RecordDefinition.category == "distance").all()
     }
-    accepted_ids = {row.record_definition_id for row in _accepted_candidates(db, definition_ids=distance_ids)}
+    accepted_ids = _accepted_definition_ids(db, distance_ids)
     current_records = len(accepted_ids)
     next_milestone = (
         db.query(RecordMilestone)
@@ -257,8 +304,8 @@ def overview(db: Session, *, period: str = "ALL_TIME", as_of: Optional[date] = N
         "period": period,
         "as_of": as_of.isoformat(),
         "current_record_count": current_records,
-        "new_records_this_year": len(year_records),
-        "new_records_last_90_days": len(recent),
+        "new_records_this_year": year_count,
+        "new_records_last_90_days": recent_count,
         "last_record": None if last is None else {
             "record_definition_id": last.record_definition_id,
             "date": last.achieved_date.isoformat(),

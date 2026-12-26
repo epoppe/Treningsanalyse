@@ -16,6 +16,7 @@ from ..database.session import SessionLocal
 logger = logging.getLogger(__name__)
 
 ACTIVE_JOB_STATUSES = frozenset({"queued", "processing"})
+TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "stopped", "cancelled"})
 
 _job_slot_lock = threading.RLock()
 _LEASE_SECONDS = 180
@@ -143,7 +144,7 @@ class PersistedSyncJobs(dict):
             self._leases[job_id] = stop
             threading.Thread(target=_renew_lease, args=(job_id, stop), daemon=True).start()
             self._start_sync_run(job_id, payload)
-        elif status in {"completed", "failed"} and previous_status not in {"completed", "failed"}:
+        elif status in TERMINAL_JOB_STATUSES and previous_status not in TERMINAL_JOB_STATUSES:
             stop = self._leases.pop(job_id, None)
             if stop is not None:
                 stop.set()

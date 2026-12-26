@@ -154,7 +154,13 @@ def audit_activity_column_sources(db: Session, column: str) -> Dict[str, int]:
 _SLEEP_DETAIL_DETAILED_KEYS: Dict[str, Tuple[str, ...]] = {
     "sleep.average_spo2": ("average_sp_o2_value", "averageSpo2", "average_spo2", "avgSpo2"),
     "sleep.lowest_spo2": ("lowest_sp_o2_value", "lowestSpo2", "lowest_spo2", "minSpo2"),
-    "sleep.average_heart_rate": ("average_sp_o2_hr_sleep", "averageHeartRate", "average_heart_rate"),
+    "sleep.average_heart_rate": (
+        "average_sp_o2_hr_sleep",
+        "averageSpO2HrSleep",
+        "averageSpO2HRSleep",
+        "averageHeartRate",
+        "average_heart_rate",
+    ),
     "sleep.lowest_heart_rate": ("lowestHeartRate", "lowest_heart_rate", "minHeartRate"),
     "sleep.highest_heart_rate": ("highestHeartRate", "highest_heart_rate", "maxHeartRate"),
     "sleep.heart_rate_variability": ("heartRateVariability", "heart_rate_variability", "averageHrv"),

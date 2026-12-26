@@ -6,11 +6,11 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..database.models.activity import Activity, AnalyticsSnapshot
 from ..storage import DataStorage
-from ..utils.activity_filters import is_running_activity
+from ..utils.activity_filters import apply_running_activity_filter, is_running_activity
 from .coaching_request_cache import cached_activity_details
 from .power_service import PowerService
 
@@ -52,6 +52,7 @@ class PerformanceMetricsService:
         self.storage = storage
         self._power_service = PowerService(storage)
         self._details_cache: Dict[str, Optional[pd.DataFrame]] = {}
+        self._effort_cache: Dict[str, List[Dict[str, Any]]] = {}
 
     @property
     def _speed_duration_seconds(self) -> List[int]:
@@ -153,6 +154,38 @@ class PerformanceMetricsService:
         frame = cached_activity_details(self.storage, activity.activity_id)
         self._details_cache[key] = frame
         return frame
+
+    def _prefetch_details(self, activities: List[Activity]) -> None:
+        if self.storage is None:
+            return
+        missing = []
+        for activity in activities:
+            if activity.activity_id is None:
+                continue
+            key = str(activity.activity_id)
+            if key not in self._details_cache:
+                missing.append(activity.activity_id)
+        if not missing:
+            return
+        getter = getattr(self.storage, "get_activity_details_map", None)
+        if getter is None:
+            return
+        try:
+            result = getter(missing)
+        except Exception:
+            return
+        if not isinstance(result, tuple) or len(result) != 2:
+            return
+        found, status = result
+        if not isinstance(found, dict) or not isinstance(status, dict):
+            return
+        for activity_id in missing:
+            key = str(activity_id)
+            state = status.get(key)
+            if key in found:
+                self._details_cache[key] = found[key]
+            elif state in {"activity_not_found", "empty_timeseries", "file_missing", "missing_columns"}:
+                self._details_cache[key] = None
 
     def _prepare_samples(
         self,
@@ -317,6 +350,9 @@ class PerformanceMetricsService:
         }
 
     def extract_activity_best_efforts(self, activity: Activity) -> List[Dict[str, Any]]:
+        cache_key = None if activity.activity_id is None else str(activity.activity_id)
+        if cache_key is not None and cache_key in self._effort_cache:
+            return [dict(item) for item in self._effort_cache[cache_key]]
         details = self._details_for_activity(activity)
         ref_speed = float(activity.average_speed) if activity.average_speed else None
         samples = (
@@ -326,6 +362,8 @@ class PerformanceMetricsService:
         )
         efforts: List[Dict[str, Any]] = []
         if samples.empty:
+            if cache_key is not None:
+                self._effort_cache[cache_key] = []
             return efforts
 
         durations = sorted(set(self.SPEED_CURVE_DURATIONS + self.CRITICAL_SPEED_DURATIONS))
@@ -360,7 +398,9 @@ class PerformanceMetricsService:
                     "power_watts": power_effort["value"],
                 })
                 efforts.append(power_effort)
-        return efforts
+        if cache_key is not None:
+            self._effort_cache[cache_key] = efforts
+        return [dict(item) for item in efforts]
 
     def calculate_fatigue_resistance_for_activity(
         self,
@@ -478,12 +518,14 @@ class PerformanceMetricsService:
         end_dt = datetime.combine(end_date or date.today(), time.max).replace(tzinfo=timezone.utc)
         query = (
             self.db.query(Activity)
+            .options(joinedload(Activity.activity_type))
             .filter(Activity.start_time <= end_dt)
             .order_by(Activity.start_time.asc())
         )
         if days is not None:
             cutoff = end_dt - timedelta(days=days)
             query = query.filter(Activity.start_time >= cutoff)
+        query = apply_running_activity_filter(query, include_treadmill=include_treadmill)
         activities = query.all()
         return [
             activity
@@ -501,9 +543,11 @@ class PerformanceMetricsService:
         end = datetime(year + 1, 1, 1)
         query = (
             self.db.query(Activity)
+            .options(joinedload(Activity.activity_type))
             .filter(Activity.start_time >= start, Activity.start_time < end)
             .order_by(Activity.start_time.asc())
         )
+        query = apply_running_activity_filter(query, include_treadmill=include_treadmill)
         return [
             activity
             for activity in query.all()
@@ -518,11 +562,13 @@ class PerformanceMetricsService:
         end_date: Optional[date] = None,
     ) -> List[Dict[str, Any]]:
         efforts: List[Dict[str, Any]] = []
-        for activity in self._running_activities(
+        activities = self._running_activities(
             days=days,
             include_treadmill=include_treadmill,
             end_date=end_date,
-        ):
+        )
+        self._prefetch_details(activities)
+        for activity in activities:
             efforts.extend(self.extract_activity_best_efforts(activity))
         return efforts
 
@@ -533,10 +579,12 @@ class PerformanceMetricsService:
         include_treadmill: bool = False,
     ) -> List[Dict[str, Any]]:
         efforts: List[Dict[str, Any]] = []
-        for activity in self._running_activities_for_calendar_year(
+        activities = self._running_activities_for_calendar_year(
             year,
             include_treadmill=include_treadmill,
-        ):
+        )
+        self._prefetch_details(activities)
+        for activity in activities:
             efforts.extend(self.extract_activity_best_efforts(activity))
         return efforts
 
@@ -748,6 +796,21 @@ class PerformanceMetricsService:
             include_treadmill=include_treadmill,
             end_date=end_date,
         )
+        return self._fit_critical_speed(
+            efforts,
+            days=days,
+            include_treadmill=include_treadmill,
+            end_date=end_date,
+        )
+
+    def _fit_critical_speed(
+        self,
+        efforts: List[Dict[str, Any]],
+        *,
+        days: Optional[int],
+        include_treadmill: bool,
+        end_date: Optional[date],
+    ) -> Dict[str, Any]:
         speed_efforts = [e for e in efforts if e.get("metric_type") == "speed"]
         best_by_duration: Dict[int, Dict[str, Any]] = {}
         for duration_s in self.CRITICAL_SPEED_DURATIONS:
@@ -796,6 +859,85 @@ class PerformanceMetricsService:
             "lookback_days": days,
             "as_of": end_date.isoformat() if end_date else None,
         }
+
+    def _cs_window_bounds(self, day: date, days: Optional[int]) -> tuple[Optional[datetime], datetime]:
+        end_dt = datetime.combine(day, time.max).replace(tzinfo=timezone.utc)
+        if days is None:
+            return None, end_dt
+        return end_dt - timedelta(days=days), end_dt
+
+    def _start_time_in_window(
+        self,
+        start_time: Optional[datetime],
+        cutoff: Optional[datetime],
+        end_dt: datetime,
+    ) -> bool:
+        if start_time is None:
+            return False
+        stamp = start_time if start_time.tzinfo is not None else start_time.replace(tzinfo=timezone.utc)
+        if stamp > end_dt:
+            return False
+        if cutoff is not None and stamp < cutoff:
+            return False
+        return True
+
+    def critical_speed_series(
+        self,
+        start: date,
+        end: date,
+        *,
+        days: Optional[int] = CRITICAL_SPEED_LOOKBACK_DAYS,
+        include_treadmill: bool = False,
+    ) -> List[tuple[date, Optional[float], Optional[float]]]:
+        """Daglig kritisk fart med samme lookback og tilpasning som calculate_critical_speed."""
+        range_cutoff, range_end = self._cs_window_bounds(start, days)
+        _, series_end = self._cs_window_bounds(end, days)
+        query = (
+            self.db.query(Activity)
+            .options(joinedload(Activity.activity_type))
+            .filter(Activity.start_time <= series_end)
+            .order_by(Activity.start_time.asc())
+        )
+        if range_cutoff is not None:
+            query = query.filter(Activity.start_time >= range_cutoff)
+        query = apply_running_activity_filter(query, include_treadmill=include_treadmill)
+        activities = [
+            activity
+            for activity in query.all()
+            if is_running_activity(activity, include_treadmill=include_treadmill)
+        ]
+        self._prefetch_details(activities)
+        efforts_by_id = {
+            str(activity.activity_id): self.extract_activity_best_efforts(activity)
+            for activity in activities
+            if activity.activity_id is not None
+        }
+        points: List[tuple[date, Optional[float], Optional[float]]] = []
+        current = start
+        while current <= end:
+            cutoff, end_dt = self._cs_window_bounds(current, days)
+            efforts: List[Dict[str, Any]] = []
+            for activity in activities:
+                if not self._start_time_in_window(activity.start_time, cutoff, end_dt):
+                    continue
+                efforts.extend(efforts_by_id.get(str(activity.activity_id), []))
+            payload = self._fit_critical_speed(
+                efforts,
+                days=days,
+                include_treadmill=include_treadmill,
+                end_date=current,
+            )
+            cs = payload.get("critical_speed_mps")
+            w_prime = payload.get("d_prime")
+            points.append(
+                (
+                    current,
+                    None if cs is None else round(float(cs), 4),
+                    None if w_prime is None else round(float(w_prime), 1),
+                )
+            )
+            current += timedelta(days=1)
+        return points
 
     def resolve_critical_speed_payload(
         self,

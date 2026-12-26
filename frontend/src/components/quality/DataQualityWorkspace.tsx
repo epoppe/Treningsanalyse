@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import GarminCoveragePanel from "@/components/GarminCoveragePanel";
+import { DataRepairPanel } from "@/components/quality/DataRepairPanel";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { ErrorState, LoadingState } from "@/components/ui/PagePrimitives";
 import { useActivitySearch } from "@/hooks/useActivityQueries";
@@ -85,8 +86,9 @@ export function DataQualityWorkspace() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-600">
-        Lokal, skrivebeskyttet oversikt over datadekning, gyldighet og analysegrunnlag. Rapporten starter ingen Garmin-nedlasting.
+        Lokal oversikt over datadekning, gyldighet og analysegrunnlag. Vanlig visning starter ingen Garmin-nedlasting.
       </p>
+      <DataRepairPanel />
       <nav className="flex max-w-full gap-1 overflow-x-auto border-b border-slate-200" aria-label="Datakvalitetsfaner">
         {TABS.map((item) => (
           <button

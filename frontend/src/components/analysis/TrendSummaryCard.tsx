@@ -1,6 +1,7 @@
 "use client";
 
 import type { DevelopmentDomain } from "@/types/analysis";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { EvidenceBadge } from "./ui";
 
 function arrow(direction?: string) {
@@ -22,12 +23,18 @@ export function TrendSummaryCard({ domain }: { domain: DevelopmentDomain }) {
   return (
     <article className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">{domain.label}</h3>
+        <h3 className="text-sm font-semibold text-slate-900">
+          {domain.label}
+          <InfoTooltip metric="trend_direction" />
+        </h3>
         <span className="text-base" aria-hidden>
           {arrow(domain.direction)}
         </span>
       </div>
-      <p className="mt-1 text-lg font-semibold tabular-nums text-slate-800">{change}</p>
+      <p className="mt-1 text-lg font-semibold tabular-nums text-slate-800">
+        {change}
+        <InfoTooltip metric="relative_change" />
+      </p>
       <p className="text-xs text-slate-500">
         {domain.direction_label || "Usikker"}
         {domain.current != null ? ` · nå ${Number(domain.current).toFixed(1)}` : ""}

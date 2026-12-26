@@ -568,7 +568,7 @@ class ActivitySyncService:
                 # data med en verdi utledet bare fra distanse og tid.
                 if row.data.get("steps") is None and activity.total_steps is not None:
                     fields.pop("total_steps")
-                if activity.weather_source in {"met_frost", "met_locationforecast"} or activity.weather_condition not in (
+                if activity.weather_source in {"met_frost", "met_locationforecast", "open_meteo"} or activity.weather_condition not in (
                     None,
                     "garmin_list",
                 ):

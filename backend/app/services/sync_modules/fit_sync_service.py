@@ -389,7 +389,11 @@ class FitSyncService:
             if activity_ids is None:
                 activity_ids = await self._missing_fit_ids(limit=limit)
             else:
-                activity_ids = list(dict.fromkeys(int(key) for key in activity_ids))
+                existing = await asyncio.to_thread(self.get_existing_fit_ids)
+                activity_ids = [
+                    key for key in dict.fromkeys(int(item) for item in activity_ids)
+                    if key not in existing
+                ]
 
             if not activity_ids:
                 from .steady_segment_sync import run_steady_segment_batch

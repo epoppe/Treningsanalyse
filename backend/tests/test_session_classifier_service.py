@@ -41,7 +41,9 @@ class SessionClassifierServiceTests(unittest.TestCase):
         self.lt2 = 170
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _run(

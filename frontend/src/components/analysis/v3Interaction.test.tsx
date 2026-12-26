@@ -84,7 +84,7 @@ describe("ConnectionStatus", () => {
   it("shows subtle connected state when probe succeeds", async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: true }) as unknown as typeof fetch;
     render(<ConnectionStatus online asOf="2026-08-22" />);
-    expect(await screen.findByText(/Connected/i)).toBeTruthy();
+    expect(await screen.findByText(/Tilkoblet/i)).toBeTruthy();
   });
 });
 

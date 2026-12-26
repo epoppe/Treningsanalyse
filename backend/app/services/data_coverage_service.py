@@ -92,11 +92,11 @@ class BackfillRecommendation:
 
 # Kjente historiske begrensninger (Garmin/enhet/API), brukt til klassifisering.
 KNOWN_API_FLOORS: Dict[str, date] = {
-    "hrv": date(2023, 1, 1),
-    "body_battery": date(2020, 1, 1),
-    "stress": date(2020, 1, 1),
-    "sleep": date(2018, 1, 1),
-    "resting_heart_rate": date(2018, 1, 1),
+    "hrv": date(2022, 7, 30),
+    "body_battery": date(2021, 7, 7),
+    "stress": date(2021, 7, 7),
+    "sleep": date(2021, 1, 1),
+    "resting_heart_rate": date(2021, 7, 7),
 }
 
 ACTIVITY_FIELD_GROUPS: Dict[str, List[str]] = {
@@ -244,7 +244,7 @@ class DataCoverageService:
                 filled_days=filled,
                 missing_marked=self._count_missing_marked("hrv"),
                 sync_state_date=sync_states.get("hrv"),
-                notes="Garmin HRV via API fra ca. 2023.",
+                notes="Garmin HRV hentes for den forespurte perioden. Manglende dager betyr at Garmin ikke leverte verdi.",
             )
         )
 
@@ -744,13 +744,13 @@ class DataCoverageService:
                     BackfillRecommendation(
                         priority=4,
                         key="hrv_gaps",
-                        title="Fyll HRV-hull siden 2023",
+                        title="Fyll HRV-hull",
                         cause=GapCause.SYNC_GAP if gap_days < 50 else GapCause.API_LIMITED,
                         risk=BackfillRisk.MEDIUM,
                         value_for_mcp="Høy – recovery/HRV i readiness og coaching.",
                         action="sync_hrv_data(force_refresh_recent=False) eller health API med fill_gaps=true.",
                         estimated_scope=f"{gap_days} mulige dager i range + {hrv.missing_marked} markert manglende",
-                        notes="Før 2023-01-01 er HRV normalt ikke tilgjengelig via Garmin.",
+                        notes="Manglende HRV lagres bare når Garmin faktisk ikke har verdi for dagen.",
                     )
                 )
 

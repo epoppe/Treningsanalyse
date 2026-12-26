@@ -149,13 +149,13 @@ it("henter ikke klassifiseringskvalitet på andre analysefaner", () => {
   expect(responseMounts).toEqual([]);
 });
 
-it("viser treningsrespons etter fart ved samme puls og før klassifiseringskvalitet", () => {
+it("viser treningsrespons etter fart ved samme puls og før klassifiseringskvalitet", async () => {
   tabState.tab = "personlig";
   render(<AnalyseWorkspace />);
-  const speed = screen.getByText("Fart ved samme puls");
-  const response = screen.getByText("Hva henger sammen med din løpsfremgang?");
-  const quality = screen.getByText("Hvor godt kjenner appen treningen din?");
-  const goals = screen.getByText("Målhistorikk");
+  const speed = await screen.findByText("Fart ved samme puls");
+  const response = await screen.findByText("Hva henger sammen med din løpsfremgang?");
+  const quality = await screen.findByText("Hvor godt kjenner appen treningen din?");
+  const goals = await screen.findByText("Målhistorikk");
   expect(speed.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(response.compareDocumentPosition(quality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(quality.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -877,15 +877,8 @@ async def get_hrv_data(
     storage: DataStorage = Depends(get_data_storage),
     db: Session = Depends(get_db)
 ):
-    """Hent HRV-data over tid med valgfri datofiltrering. HRV-data er kun tilgjengelig fra 2023 og fremover."""
+    """Hent HRV-data over tid med valgfri datofiltrering."""
     try:
-        # HRV-data er kun tilgjengelig fra 2023 og fremover
-        if start_date:
-            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-            if start_dt.year < 2023:
-                start_date = "2023-01-01"
-                logger.info(f"HRV-startdato justert fra {start_date} til 2023-01-01 (HRV-data kun tilgjengelig fra 2023)")
-        
         # Bruk HRVService for å hente data fra databasen
         from ..services.hrv_service import HRVService
         hrv_service = HRVService(storage)

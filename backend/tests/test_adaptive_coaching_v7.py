@@ -42,7 +42,9 @@ class AdaptiveCoachingV7Tests(unittest.TestCase):
         self.ppap = PpapMetricsService(self.db, None)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_fold_isolation_future_data_does_not_alter_trained_fold(self):

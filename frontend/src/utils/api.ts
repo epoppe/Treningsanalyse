@@ -672,6 +672,33 @@ export const syncApi = {
   getDataQualityActivity: (activityId: string) =>
     apiCall('get', `/data-quality/activities/${activityId}`, { timeout: 60000 }),
 
+  getDataRepairSummary: (startDate?: string, endDate?: string) =>
+    apiCall('get', '/data-quality/repair/summary', {
+      params: {
+        ...(startDate ? { start_date: startDate } : {}),
+        ...(endDate ? { end_date: endDate } : {}),
+      },
+      timeout: 60000,
+    }),
+
+  previewDataRepair: (payload: Record<string, unknown>) =>
+    apiCall('post', '/data-quality/repair/preview', { body: payload, timeout: 60000 }),
+
+  startDataRepair: (payload: Record<string, unknown>) =>
+    apiCall('post', '/data-quality/repair/start', { body: payload, timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  getDataRepairStatus: (jobId: string) =>
+    apiCall('get', `/data-quality/repair/status/${jobId}`, { timeout: 30000 }),
+
+  cancelDataRepair: (jobId: string) =>
+    apiCall('post', `/data-quality/repair/cancel/${jobId}`, { timeout: 30000 }),
+
+  resumeDataRepair: (jobId: string) =>
+    apiCall('post', `/data-quality/repair/resume/${jobId}`, { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
+  getDataRepairHistory: () =>
+    apiCall('get', '/data-quality/repair/history', { timeout: 30000 }),
+
   estimateGarminHistoryBackfill: (payload: Record<string, unknown>) =>
     apiCall('post', '/sync/garmin-coverage/estimate', { body: payload, timeout: SYNC_TRIGGER_TIMEOUT_MS }),
 

@@ -110,7 +110,9 @@ class RestoreRoundtripTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_restore_roundtrip(self):
@@ -192,6 +194,7 @@ class RestoreRoundtripTests(unittest.TestCase):
         self.assertIsNotNone(report["integrity"])
         self.assertGreaterEqual(dest_db.query(RecommendationRecord).count(), 1)
         dest_db.close()
+        dest_engine.dispose()
 
 
 class ProspectiveAndMonitorTests(unittest.TestCase):
@@ -203,7 +206,9 @@ class ProspectiveAndMonitorTests(unittest.TestCase):
         self.day = date(2026, 5, 1)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_prospective_report_sparse(self):
@@ -302,7 +307,9 @@ class CoachingInvariantSuite(unittest.TestCase):
         self.db = sessionmaker(bind=engine)()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_insufficient_evidence_not_stable(self):
@@ -353,6 +360,7 @@ class AlembicOperationalTests(unittest.TestCase):
             final = get_schema_version(engine)
             self.assertTrue(final["schema_at_head"])
             self.assertEqual(final["schema_version"], head)
+            engine.dispose()
 
 
 if __name__ == "__main__":

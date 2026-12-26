@@ -14,6 +14,7 @@ import zipfile
 from sqlalchemy.orm import Session
 from .database.models.activity import Activity
 from .config import settings
+from .services.request_observability import add_fit_read
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +281,13 @@ class DataStorage:
 
     def get_activity_details(self, activity_id: int, force_reload: bool = False) -> Optional[pd.DataFrame]:
         """Henter FIT-rader for én aktivitet uten å laste hele parquet-filen."""
+        started = datetime.now().timestamp()
+        try:
+            return self._read_activity_details(activity_id, force_reload)
+        finally:
+            add_fit_read((datetime.now().timestamp() - started) * 1000)
+
+    def _read_activity_details(self, activity_id: int, force_reload: bool = False) -> Optional[pd.DataFrame]:
         if force_reload:
             self.invalidate_activity_details_cache()
 
@@ -326,6 +334,16 @@ class DataStorage:
         activity_ids: List[Any],
     ) -> tuple[Dict[str, Any], Dict[str, str]]:
         """Les FIT-rader for flere aktiviteter med ett filtrert parquet-oppslag."""
+        started = datetime.now().timestamp()
+        try:
+            return self._read_activity_details_map(activity_ids)
+        finally:
+            add_fit_read((datetime.now().timestamp() - started) * 1000)
+
+    def _read_activity_details_map(
+        self,
+        activity_ids: List[Any],
+    ) -> tuple[Dict[str, Any], Dict[str, str]]:
         wanted = []
         seen = set()
         for activity_id in activity_ids:

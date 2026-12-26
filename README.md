@@ -186,7 +186,7 @@ Med automatisk beregning og intelligent caching:
 
 - **Aktiviteter:** 836+ aktiviteter fra 2011-2024
 - **FIT-data:** 1,248,726+ datapunkter
-- **HRV:** Data fra 2023+ (1010+ målinger)
+- **HRV:** Hentes for den forespurte perioden når Garmin har verdier
 - **Body Battery:** Daglige målinger
 - **Training Effect:** Aerobic & Anaerobic
 

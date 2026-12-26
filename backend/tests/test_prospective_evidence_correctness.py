@@ -208,7 +208,9 @@ class CanonicalObservationTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_supersede_chain_is_one_observation_and_shadow_is_excluded(self):

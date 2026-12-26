@@ -38,6 +38,7 @@ def _session():
     engine = create_engine(f"sqlite:///{Path(tmp.name) / 'test.db'}")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
+    db.info["engine"] = engine
     return tmp, db
 
 
@@ -120,7 +121,10 @@ class PresentationBoundaryTests(unittest.TestCase):
             self.assertEqual(service._daily_metric_value("running.speed_5m", date(2026, 5, 1)), 12.6)
             self.assertEqual(service._daily_metric_value("running.w_prime", date(2026, 5, 1)), 12.0)
         finally:
+            engine = db.info.get("engine")
             db.close()
+            if engine is not None:
+                engine.dispose()
             tmp.cleanup()
 
 
@@ -141,7 +145,10 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
         self.perf.extract_activity_best_efforts = extract  # type: ignore[method-assign]
 
     def tearDown(self):
+        engine = self.db.info.get("engine")
         self.db.close()
+        if engine is not None:
+            engine.dispose()
         self.tmp.cleanup()
 
     def _add(self, activity_id: str, day: date, speed: float) -> None:
@@ -169,6 +176,15 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
         self.assertEqual(after["critical_speed_mps"], before["critical_speed_mps"])
         later = self.perf.calculate_critical_speed(days=365, end_date=day + timedelta(days=3))
         self.assertGreater(later["critical_speed_mps"], before["critical_speed_mps"])
+
+    def test_critical_speed_series_matches_daily_fits(self):
+        day = date(2026, 5, 1)
+        self._add("early", day - timedelta(days=10), 4.0)
+        self._add("late", day + timedelta(days=2), 5.0)
+        series = self.perf.critical_speed_series(day, day + timedelta(days=3))
+        for current, cs, _w_prime in series:
+            expected = self.perf.calculate_critical_speed(days=365, end_date=current)
+            self.assertEqual(cs, None if expected["critical_speed_mps"] is None else round(float(expected["critical_speed_mps"]), 4))
 
     def test_snapshot_uses_end_date_not_current_snapshot(self):
         day = date(2026, 5, 1)
@@ -329,7 +345,10 @@ class TrainingResponseWindowTests(unittest.TestCase):
                 vo2 = service._stimulus_value("vo2_volume", day, day)
             self.assertEqual(vo2, 40.0)
         finally:
+            engine = db.info.get("engine")
             db.close()
+            if engine is not None:
+                engine.dispose()
             tmp.cleanup()
 
 
@@ -352,7 +371,10 @@ class TrendSemanticsTests(unittest.TestCase):
             self.assertTrue(found["change_detected"])
             self.assertEqual(found["change_date"], (start + timedelta(days=20)).isoformat())
         finally:
+            engine = db.info.get("engine")
             db.close()
+            if engine is not None:
+                engine.dispose()
             tmp.cleanup()
 
     def test_metric_specific_noise_threshold_differs(self):
@@ -371,7 +393,10 @@ class HistorySemanticsTests(unittest.TestCase):
         self.tmp, self.db = _session()
 
     def tearDown(self):
+        engine = self.db.info.get("engine")
         self.db.close()
+        if engine is not None:
+            engine.dispose()
         self.tmp.cleanup()
 
     def _month(self, year: int, month: int, distance: float, tss: float = 10) -> None:
@@ -543,7 +568,10 @@ class ContractAlignmentTests(unittest.TestCase):
             self.assertEqual(service._direction("vo2max", 2.0, 0.5, 10, 10), "improving")
             self.assertEqual(service._direction("resting_hr", -3.0, 1.0, 10, 10), "improving")
         finally:
+            engine = db.info.get("engine")
             db.close()
+            if engine is not None:
+                engine.dispose()
             tmp.cleanup()
 
     def test_efficiency_and_decoupling_use_canonical_producers(self):
@@ -557,19 +585,22 @@ class ContractAlignmentTests(unittest.TestCase):
                 "metric_definition",
                 return_value={"scope": "daily"},
             ), patch.object(
-                service._derived,
-                "query_timeseries",
-                return_value={"points": [{"date": "2026-09-01", "value": 1.25}]},
-            ) as query:
+                service,
+                "_rolling_activity_median",
+                return_value=[(date(2026, 9, 1), 1.25)],
+            ) as median:
                 points = service._fetch_series(
                     "easy_run_efficiency",
                     date(2026, 9, 1),
                     date(2026, 9, 1),
                 )
-            self.assertEqual(query.call_args.args[0], "fitness.ef_30d")
+            self.assertEqual(median.call_args.args[2], 30)
             self.assertEqual(points, [(date(2026, 9, 1), 1.25)])
         finally:
+            engine = db.info.get("engine")
             db.close()
+            if engine is not None:
+                engine.dispose()
             tmp.cleanup()
 
     def test_stimulus_aliases_share_one_producer_family(self):

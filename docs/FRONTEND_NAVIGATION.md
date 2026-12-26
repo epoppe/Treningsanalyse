@@ -20,7 +20,7 @@ Trening og prestasjon:
 - Formutvikling
 - Mine rekorder
 - Mine segmenter
-- Løpsøkonomi
+- Løpsøkonomi (`/analyse/lopsokonomi`, med `/ukesanalyse` som kompatibel dyplenke)
 - VO₂maks
 - Treningsbelastning
 
@@ -33,7 +33,7 @@ Helse og restitusjon:
 - Treningsstatus
 
 Data og verktøy:
-- Datakvalitet
+- Datakvalitet (snarvei til `/analyse?tab=datakvalitet`)
 - Synkronisering
 - Statistikk
 - Avanserte analyser

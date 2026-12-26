@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { format, subMonths, startOfYear } from 'date-fns';
 import { nb } from 'date-fns/locale';
 import { useSleepData } from '../../hooks/useHealthData';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import SleepScoreChart from '../../components/SleepScoreChart';
 import {
   Bar,
@@ -223,6 +224,14 @@ export default function SovnPage() {
             }))}
             title="Søvnscore"
           />
+          <p className="text-xs text-slate-500">
+            Søvnscore <InfoTooltip metric="sleep_score" />
+            {" · "}Søvnvarighet <InfoTooltip metric="sleep_duration" />
+            {" · "}Dyp søvn <InfoTooltip metric="sleep_deep" />
+            {" · "}Lett søvn <InfoTooltip metric="sleep_light" />
+            {" · "}REM <InfoTooltip metric="sleep_rem" />
+            {" · "}Våken tid <InfoTooltip metric="sleep_awake" />
+          </p>
 
           {/* Søvntid vs mål */}
           <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px">

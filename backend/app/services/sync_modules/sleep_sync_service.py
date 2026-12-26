@@ -17,6 +17,8 @@ from ..sleep_data_mapping import apply_sleep_data_to_row
 
 logger = logging.getLogger(__name__)
 
+SLEEP_HISTORY_FLOOR = date(2021, 1, 1)
+
 
 class SleepSyncService:
     def __init__(self, sync_service: Any):
@@ -30,12 +32,16 @@ class SleepSyncService:
     ):
         sleep_state = self.sync_service.db.query(SyncState).filter_by(key="sleep").first()
         sleep_start_date = start_date
+        floor = datetime.combine(SLEEP_HISTORY_FLOOR, datetime.min.time(), tzinfo=timezone.utc)
+        if sleep_start_date < floor:
+            sleep_start_date = floor
         if sleep_state and sleep_state.last_synced_date and not force_refresh_recent:
-            sleep_start_date = max(
-                sleep_start_date,
-                datetime.combine(sleep_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
-                + timedelta(days=1),
-            )
+            if start_date.date() > sleep_state.last_synced_date:
+                sleep_start_date = max(
+                    sleep_start_date,
+                    datetime.combine(sleep_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
+                    + timedelta(days=1),
+                )
 
         existing_sleep_dates = {
             s.sleep_date
@@ -118,12 +124,18 @@ class SleepSyncService:
                 if not sync_state_blocked and processed_successfully:
                     last_synced_candidate = current_date.date()
             current_date += timedelta(days=1)
+            if saved > 0 and saved % 25 == 0:
+                try:
+                    self.sync_service.db.commit()
+                except Exception as exc:
+                    self.sync_service.db.rollback()
+                    logger.warning("Kunne ikke mellomlagre søvn: %s", exc)
 
         if last_synced_candidate >= sleep_start_date.date():
             if not sleep_state:
                 sleep_state = SyncState(key="sleep")
                 self.sync_service.db.add(sleep_state)
-            if sleep_state.last_synced_date != last_synced_candidate:
+            if sleep_state.last_synced_date is None or last_synced_candidate > sleep_state.last_synced_date:
                 sleep_state.last_synced_date = last_synced_candidate
                 sleep_state.last_synced_at = datetime.now(timezone.utc)
 

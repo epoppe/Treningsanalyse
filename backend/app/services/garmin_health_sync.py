@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -53,6 +55,10 @@ ORDINARY_HEALTH_LOOKBACK_DAYS = 14
 STOP_STATE_KEY = "garmin_history_backfill_stop"
 
 
+class GarminBudgetExhausted(Exception):
+    """Kallbudsjettet er brukt opp før neste eksterne forespørsel."""
+
+
 def _as_date(value: Any) -> date:
     if isinstance(value, datetime):
         return value.date()
@@ -94,6 +100,13 @@ def normalize_metric_types(metric_types: Optional[list[str]]) -> list[str]:
 class GarminHealthSyncService:
     def __init__(self, sync_service: Any):
         self.sync = sync_service
+        self._max_garmin_calls: Optional[int] = None
+        self._actual_garmin_requests = 0
+        self._successful_requests = 0
+        self._failed_requests = 0
+        self._cache_hits = 0
+        self._job_id: Optional[str] = None
+        self._parameters_hash: Optional[str] = None
 
     @property
     def db(self) -> Session:
@@ -122,6 +135,40 @@ class GarminHealthSyncService:
         row = self.db.query(SyncState).filter_by(key=STOP_STATE_KEY).first()
         return bool(row and isinstance(row.meta, dict) and row.meta.get("stop"))
 
+    def parameters_hash(
+        self,
+        metric_types: list[str],
+        start: date,
+        end: date,
+        missing_only: bool,
+        complete_existing: bool,
+        local_only: bool,
+    ) -> str:
+        payload = {
+            "metric_types": list(metric_types),
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "missing_only": missing_only,
+            "complete_existing": complete_existing,
+            "local_only": local_only,
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+
+    def _begin_garmin_call(self) -> None:
+        if self._max_garmin_calls is not None and self._actual_garmin_requests >= self._max_garmin_calls:
+            raise GarminBudgetExhausted()
+        self._actual_garmin_requests += 1
+
+    async def _garmin_call(self, factory):
+        self._begin_garmin_call()
+        try:
+            result = await factory()
+            self._successful_requests += 1
+            return result
+        except Exception:
+            self._failed_requests += 1
+            raise
+
     async def sync_day(self, day: date, metric_types: set[str], *, complete_existing: bool = False) -> dict[str, str]:
         results: dict[str, str] = {}
         day_dt = datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
@@ -140,7 +187,7 @@ class GarminHealthSyncService:
             if "spo2_day" in metric_types:
                 results["spo2_day"] = await self._sync_spo2(day, date_str, complete_existing, sleep_payload)
         if "steps" in metric_types or "intensity_minutes" in metric_types:
-            summary = await self.garmin.get_user_summary_raw(date_str)
+            summary = await self._garmin_call(lambda: self.garmin.get_user_summary_raw(date_str))
             if "steps" in metric_types:
                 results["steps"] = await self._sync_steps(day, date_str, summary, complete_existing)
             if "intensity_minutes" in metric_types:
@@ -151,8 +198,9 @@ class GarminHealthSyncService:
 
     async def _sync_heart_rate(self, day: date, day_dt: datetime, complete_existing: bool) -> str:
         if not complete_existing and timeseries_exists(self.db, day, "heart_rate_day"):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        payload = await self.garmin.get_daily_heart_rate_raw(day_dt)
+        payload = await self._garmin_call(lambda: self.garmin.get_daily_heart_rate_raw(day_dt))
         if not isinstance(payload, dict):
             return "NO_DATA"
         series = normalize_heart_rate_day(day.isoformat(), payload)
@@ -179,8 +227,9 @@ class GarminHealthSyncService:
 
     async def _sync_hrv(self, day: date, day_dt: datetime, complete_existing: bool) -> str:
         if not complete_existing and timeseries_exists(self.db, day, "hrv_night"):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        payload = await self.garmin.get_hrv_raw(day_dt)
+        payload = await self._garmin_call(lambda: self.garmin.get_hrv_raw(day_dt))
         if not isinstance(payload, dict):
             return "NO_DATA"
         series = normalize_hrv_night(day.isoformat(), payload)
@@ -189,8 +238,9 @@ class GarminHealthSyncService:
 
     async def _sync_sleep(self, day: date, day_dt: datetime, complete_existing: bool) -> tuple[Optional[dict[str, Any]], str]:
         if not complete_existing and timeseries_exists(self.db, day, "sleep_timeline"):
+            self._cache_hits += 1
             return None, "DATA_AVAILABLE"
-        payload = await self.garmin.get_sleep_data_raw(day_dt)
+        payload = await self._garmin_call(lambda: self.garmin.get_sleep_data_raw(day_dt))
         if not isinstance(payload, dict):
             return None, "NO_DATA"
         series = normalize_sleep_timeline(day.isoformat(), payload)
@@ -207,11 +257,14 @@ class GarminHealthSyncService:
         sleep_payload: Optional[dict[str, Any]],
     ) -> str:
         if not complete_existing and timeseries_exists(self.db, day, "respiration_day"):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        payload = await self.garmin.get_respiration_raw(date_str)
-        series = normalize_respiration_day(date_str, payload, context="unknown") if isinstance(payload, dict) else None
-        if series is None and isinstance(sleep_payload, dict):
+        series = None
+        if isinstance(sleep_payload, dict):
             series = normalize_respiration_day(date_str, sleep_payload, context="sleep")
+        if series is None:
+            payload = await self._garmin_call(lambda: self.garmin.get_respiration_raw(date_str))
+            series = normalize_respiration_day(date_str, payload, context="unknown") if isinstance(payload, dict) else None
         stored = upsert_timeseries(self.db, series)
         return "DATA_AVAILABLE" if stored else "NO_DATA"
 
@@ -223,11 +276,14 @@ class GarminHealthSyncService:
         sleep_payload: Optional[dict[str, Any]],
     ) -> str:
         if not complete_existing and timeseries_exists(self.db, day, "spo2_day"):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        payload = await self.garmin.get_spo2_raw(date_str)
-        series = normalize_spo2_day(date_str, payload, context="unknown") if isinstance(payload, dict) else None
-        if series is None and isinstance(sleep_payload, dict):
+        series = None
+        if isinstance(sleep_payload, dict):
             series = normalize_spo2_day(date_str, sleep_payload, context="sleep")
+        if series is None:
+            payload = await self._garmin_call(lambda: self.garmin.get_spo2_raw(date_str))
+            series = normalize_spo2_day(date_str, payload, context="unknown") if isinstance(payload, dict) else None
         stored = upsert_timeseries(self.db, series)
         return "DATA_AVAILABLE" if stored else "NO_DATA"
 
@@ -240,9 +296,10 @@ class GarminHealthSyncService:
     ) -> str:
         existing = self.db.query(GarminDailyWellness).filter_by(calendar_date=day).first()
         if not complete_existing and existing and existing.steps is not None and timeseries_exists(self.db, day, "steps_interval"):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
         daily = extract_daily_steps(summary or {})
-        chart = await self.garmin.get_steps_chart_raw(date_str)
+        chart = await self._garmin_call(lambda: self.garmin.get_steps_chart_raw(date_str))
         series = normalize_steps_intervals(date_str, chart)
         stored_series = upsert_timeseries(self.db, series)
         stored_daily = upsert_daily_wellness(
@@ -268,11 +325,12 @@ class GarminHealthSyncService:
             and existing
             and (existing.intensity_moderate_minutes is not None or existing.intensity_vigorous_minutes is not None)
         ):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        payload = summary if isinstance(summary, dict) else await self.garmin.get_intensity_minutes_raw(date_str)
+        payload = summary if isinstance(summary, dict) else await self._garmin_call(lambda: self.garmin.get_intensity_minutes_raw(date_str))
         values = extract_intensity_minutes(payload or {})
         if all(values[key] is None for key in ("moderate_minutes", "vigorous_minutes", "weighted_minutes")):
-            dedicated = await self.garmin.get_intensity_minutes_raw(date_str)
+            dedicated = await self._garmin_call(lambda: self.garmin.get_intensity_minutes_raw(date_str))
             values = extract_intensity_minutes(dedicated or {})
         stored = upsert_daily_wellness(
             self.db,
@@ -291,8 +349,9 @@ class GarminHealthSyncService:
 
         row = self.db.query(Stress).filter_by(stress_date=day).first()
         if not complete_existing and row and not payload_needs_backfill(row.detailed_stress_data, day, date.today()):
+            self._cache_hits += 1
             return "DATA_AVAILABLE"
-        data = await self.garmin.get_stress_data(day, include_details=True, raise_on_api_error=True)
+        data = await self._garmin_call(lambda: self.garmin.get_stress_data(day, include_details=True, raise_on_api_error=True))
         if not data or not data.get("detailed_stress_data"):
             return "NO_DATA"
         if row is None:
@@ -401,6 +460,7 @@ class GarminHealthSyncService:
         max_garmin_calls: Optional[int] = None,
         resume: bool = False,
         progress_callback=None,
+        job_id: Optional[str] = None,
     ) -> dict[str, Any]:
         selected = normalize_metric_types(metric_types)
         if isinstance(start_date, str):
@@ -408,10 +468,20 @@ class GarminHealthSyncService:
         if isinstance(end_date, str):
             end_date = date.fromisoformat(end_date)
         start, end = resolve_backfill_window(start_date, end_date, full_history)
+        if selected and all(metric in HEALTH_METRIC_TYPES for metric in selected):
+            start = max(start, date(2021, 1, 1))
+        self._max_garmin_calls = max_garmin_calls
+        self._actual_garmin_requests = 0
+        self._successful_requests = 0
+        self._failed_requests = 0
+        self._cache_hits = 0
+        self._job_id = job_id
+        self._parameters_hash = self.parameters_hash(selected, start, end, missing_only, complete_existing, local_only)
+        job_key = f"garmin_history:{self._parameters_hash}"
         if resume:
             checkpoint = (
                 self.db.query(GarminHistoryCheckpoint)
-                .filter_by(job_key="garmin_history", metric_type="health")
+                .filter_by(job_key=job_key, metric_type="health")
                 .first()
             )
             if checkpoint and checkpoint.last_completed_date and missing_only:
@@ -419,81 +489,184 @@ class GarminHealthSyncService:
         self.clear_stop()
         report = {
             "status": "completed",
+            "outcome": "COMPLETED",
             "metric_types": selected,
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "garmin_calls": 0,
+            "actual_garmin_requests": 0,
+            "successful_requests": 0,
+            "failed_requests": 0,
+            "cache_hits": 0,
             "examined_days": 0,
+            "examined_activities": 0,
+            "requested_metrics": selected,
+            "locally_recovered_values": 0,
+            "updated_values": 0,
             "updated_days": 0,
-            "results": {metric: {"updated": 0, "unavailable": 0, "failed": 0} for metric in selected},
+            "already_available_days": 0,
+            "results": {metric: {"updated": 0, "unavailable": 0, "failed": 0, "already_available": 0} for metric in selected},
             "stopped_reason": None,
             "estimated_garmin_calls": 0 if local_only else self.estimate_garmin_calls(selected, start, end, missing_only),
+            "parameters_hash": self._parameters_hash,
+            "job_id": job_id,
         }
         if local_only:
             from pathlib import Path
             from ..config import settings
 
             data_dir = Path(settings.DATA_DIR) if getattr(settings, "DATA_DIR", None) else None
-            local = recover_training_effect_from_local_sources(self.db, data_dir=data_dir)
+            local = recover_training_effect_from_local_sources(
+                self.db,
+                data_dir=data_dir,
+                start_date=start,
+                end_date=end,
+                missing_only=missing_only,
+            )
             report["training_effect"] = local
+            report["locally_recovered_values"] = int(local.get("recovered_from_local_data_count") or 0) + int(
+                local.get("recovered_from_fit_count") or 0
+            )
             report["local_only"] = True
             return report
 
         health_selected = set(selected) & set(HEALTH_METRIC_TYPES)
         days = _daterange(start, end) if start <= end and health_selected else []
-        calls = 0
+        updated_dates: set[date] = set()
+        available_dates: set[date] = set()
+        stopped = False
         for index, day in enumerate(days, 1):
             if self.stop_requested():
                 report["status"] = "stopped"
+                report["outcome"] = "CANCELLED"
                 report["stopped_reason"] = "user_stop"
-                break
-            if max_garmin_calls is not None and calls >= max_garmin_calls:
-                report["status"] = "stopped"
-                report["stopped_reason"] = "max_garmin_calls"
+                stopped = True
                 break
             try:
-                day_result = await self.sync_day(day, health_selected, complete_existing=complete_existing or not missing_only)
+                before_calls = self._actual_garmin_requests
+                day_metrics = set(health_selected)
+                if missing_only and not complete_existing:
+                    from .data_repair.repair_repository import retry_blocked
+
+                    mapping = {
+                        "heart_rate_day": "health.heart_rate_day",
+                        "hrv_night": "health.hrv_night",
+                        "sleep_timeline": "health.sleep",
+                        "respiration_day": "health.respiration",
+                        "spo2_day": "health.spo2",
+                        "steps": "health.steps",
+                        "intensity_minutes": "health.intensity_minutes",
+                        "stress_detail": "health.stress",
+                    }
+                    day_metrics = {
+                        metric
+                        for metric in health_selected
+                        if not retry_blocked(self.db, mapping.get(metric, metric), day.isoformat())
+                    }
+                    if not day_metrics:
+                        report["examined_days"] += 1
+                        continue
+                day_result = await self.sync_day(day, day_metrics, complete_existing=complete_existing or not missing_only)
                 report["examined_days"] += 1
-                calls += 1
-                report["garmin_calls"] = calls
+                day_updated = False
+                day_available = False
                 for metric, status in day_result.items():
                     if metric not in report["results"]:
                         continue
                     if status == "DATA_AVAILABLE":
-                        report["results"][metric]["updated"] += 1
-                        report["updated_days"] += 1
+                        day_available = True
+                        if self._actual_garmin_requests > before_calls:
+                            report["results"][metric]["updated"] += 1
+                            report["updated_values"] += 1
+                            day_updated = True
+                        else:
+                            report["results"][metric]["already_available"] += 1
                     else:
                         report["results"][metric]["unavailable"] += 1
-                if index % DEFAULT_HEALTH_BATCH_DAYS == 0:
-                    self.db.commit()
-                    self._checkpoint("garmin_history", "health", day, None, calls, report)
+                        from .data_repair.repair_repository import record_attempt
+
+                        mapping = {
+                            "heart_rate_day": "health.heart_rate_day",
+                            "hrv_night": "health.hrv_night",
+                            "sleep_timeline": "health.sleep",
+                            "respiration_day": "health.respiration",
+                            "spo2_day": "health.spo2",
+                            "steps": "health.steps",
+                            "intensity_minutes": "health.intensity_minutes",
+                            "stress_detail": "health.stress",
+                        }
+                        record_attempt(
+                            self.db,
+                            mapping.get(metric, metric),
+                            day.isoformat(),
+                            source="garmin",
+                            outcome="SOURCE_UNAVAILABLE",
+                            reason_code="missing_historical",
+                        )
+                if day_updated:
+                    updated_dates.add(day)
+                elif day_available:
+                    available_dates.add(day)
+                self.db.commit()
+                self._checkpoint(job_key, "health", day, None, self._actual_garmin_requests, report, start, end, selected)
+            except GarminBudgetExhausted:
+                report["status"] = "stopped"
+                report["outcome"] = "BUDGET_EXHAUSTED"
+                report["stopped_reason"] = "max_garmin_calls"
+                stopped = True
+                self.db.commit()
+                if report["examined_days"]:
+                    last_done = days[report["examined_days"] - 1]
+                    self._checkpoint(job_key, "health", last_done, None, self._actual_garmin_requests, report, start, end, selected)
+                break
             except GarminRateLimitError:
                 report["status"] = "failed"
+                report["outcome"] = "RATE_LIMITED"
                 report["stopped_reason"] = "RATE_LIMITED"
+                stopped = True
                 self.db.commit()
                 break
             except GarminReauthRequiredError:
                 report["status"] = "failed"
+                report["outcome"] = "AUTH_REQUIRED"
                 report["stopped_reason"] = "AUTHENTICATION_ERROR"
+                stopped = True
                 self.db.commit()
                 break
             except Exception as exc:
+                self.db.rollback()
                 logger.warning("Historisk helsedata-dag feilet %s: %s", day, type(exc).__name__)
                 for metric in selected:
                     if metric in report["results"]:
                         report["results"][metric]["failed"] += 1
+            report["garmin_calls"] = self._actual_garmin_requests
+            report["actual_garmin_requests"] = self._actual_garmin_requests
+            report["successful_requests"] = self._successful_requests
+            report["failed_requests"] = self._failed_requests
+            report["cache_hits"] = self._cache_hits
             if progress_callback:
                 progress_callback(report)
             await asyncio.sleep(0.25)
 
+        report["updated_days"] = len(updated_dates)
+        report["already_available_days"] = len(available_dates)
         activity_selected = set(selected) & set(ACTIVITY_METRIC_TYPES)
-        if activity_selected:
+        if activity_selected and not stopped:
             from pathlib import Path
             from ..config import settings
 
             data_dir = Path(settings.DATA_DIR) if getattr(settings, "DATA_DIR", None) else None
-            local = recover_training_effect_from_local_sources(self.db, data_dir=data_dir)
+            local = recover_training_effect_from_local_sources(
+                self.db,
+                data_dir=data_dir,
+                start_date=start,
+                end_date=end,
+                missing_only=missing_only,
+            )
             report["training_effect_local"] = local
+            report["locally_recovered_values"] = int(local.get("recovered_from_local_data_count") or 0) + int(
+                local.get("recovered_from_fit_count") or 0
+            )
             if activity_selected == {"explicit_epoc"}:
                 report["training_effect_garmin"] = {
                     "skipped": True,
@@ -510,11 +683,28 @@ class GarminHealthSyncService:
                     start=start,
                     end=end,
                     missing_only=missing_only,
-                    max_garmin_calls=(max_garmin_calls - calls) if max_garmin_calls is not None else None,
+                    job_key=job_key,
                 )
                 report["training_effect_garmin"] = garmin_result
-                report["garmin_calls"] += garmin_result.get("garmin_calls", 0)
+                report["examined_activities"] = garmin_result.get("activities_examined", 0)
+                if garmin_result.get("stopped_reason"):
+                    report["status"] = garmin_result.get("status") or "stopped"
+                    report["outcome"] = garmin_result.get("outcome") or "PARTIAL_SUCCESS"
+                    report["stopped_reason"] = garmin_result.get("stopped_reason")
+        elif activity_selected and stopped:
+            report["training_effect_garmin"] = {
+                "skipped": True,
+                "garmin_calls": 0,
+                "reason": "Aktivitetsfasen ble ikke startet fordi helsedatafasen stoppet.",
+            }
 
+        report["garmin_calls"] = self._actual_garmin_requests
+        report["actual_garmin_requests"] = self._actual_garmin_requests
+        report["successful_requests"] = self._successful_requests
+        report["failed_requests"] = self._failed_requests
+        report["cache_hits"] = self._cache_hits
+        if report["status"] == "completed" and report.get("stopped_reason"):
+            report["status"] = "stopped"
         self.db.commit()
         return report
 
@@ -526,6 +716,7 @@ class GarminHealthSyncService:
         end: date,
         missing_only: bool,
         max_garmin_calls: Optional[int] = None,
+        job_key: Optional[str] = None,
     ) -> dict[str, Any]:
         from ..database.models.activity import Activity
         from .training_effect_values import parse_training_effect
@@ -536,18 +727,20 @@ class GarminHealthSyncService:
         )
         if missing_only:
             query = query.filter(self._activity_needs_metrics_clause(selected))
-        activities = query.order_by(Activity.start_time.desc()).all()
         examined = changed = aerobic_updated = anaerobic_updated = epoc_updated = load_updated = 0
-        unavailable = failed = calls = 0
-        for activity in activities:
+        unavailable = failed = 0
+        stopped_reason = None
+        status = "completed"
+        outcome = "COMPLETED"
+        for activity in query.order_by(Activity.start_time.desc()).yield_per(DEFAULT_ACTIVITY_BATCH):
             if self.stop_requested():
-                break
-            if max_garmin_calls is not None and calls >= max_garmin_calls:
+                stopped_reason = "user_stop"
+                status = "stopped"
+                outcome = "CANCELLED"
                 break
             examined += 1
             try:
-                metrics = await self.garmin.get_activity_summary_metrics(str(activity.activity_id))
-                calls += 1
+                metrics = await self._garmin_call(lambda: self.garmin.get_activity_summary_metrics(str(activity.activity_id)))
                 if not metrics:
                     unavailable += 1
                     continue
@@ -577,15 +770,34 @@ class GarminHealthSyncService:
                     changed += 1
                 elif after_aerobic is None and after_anaerobic is None:
                     unavailable += 1
-            except (GarminRateLimitError, GarminReauthRequiredError):
-                raise
+            except GarminBudgetExhausted:
+                stopped_reason = "max_garmin_calls"
+                status = "stopped"
+                outcome = "BUDGET_EXHAUSTED"
+                break
+            except GarminRateLimitError:
+                stopped_reason = "RATE_LIMITED"
+                status = "failed"
+                outcome = "RATE_LIMITED"
+                break
+            except GarminReauthRequiredError:
+                stopped_reason = "AUTHENTICATION_ERROR"
+                status = "failed"
+                outcome = "AUTH_REQUIRED"
+                break
             except Exception:
+                self.db.rollback()
                 failed += 1
             if examined % DEFAULT_ACTIVITY_BATCH == 0:
                 self.db.commit()
+                if job_key:
+                    self._checkpoint(job_key, "activity", None, str(activity.activity_id), self._actual_garmin_requests, {"status": status}, start, end, list(selected))
             await asyncio.sleep(0.3)
         self.db.commit()
         return {
+            "status": status,
+            "outcome": outcome,
+            "stopped_reason": stopped_reason,
             "activities_examined": examined,
             "activities_changed": changed,
             "aerobic_te_updated": aerobic_updated,
@@ -596,7 +808,7 @@ class GarminHealthSyncService:
             "unchanged": max(0, examined - changed - failed),
             "unavailable_at_source": unavailable,
             "failed": failed,
-            "garmin_calls": calls,
+            "garmin_calls": self._actual_garmin_requests,
         }
 
     def _checkpoint(
@@ -607,6 +819,9 @@ class GarminHealthSyncService:
         last_activity_id: Optional[str],
         calls: int,
         result: dict[str, Any],
+        start: Optional[date] = None,
+        end: Optional[date] = None,
+        selected: Optional[list[str]] = None,
     ) -> None:
         row = (
             self.db.query(GarminHistoryCheckpoint)
@@ -620,5 +835,12 @@ class GarminHealthSyncService:
         row.last_activity_id = last_activity_id
         row.status = result.get("status") or "running"
         row.garmin_calls = calls
+        row.job_id = self._job_id
+        row.start_date = start
+        row.end_date = end
+        row.selected_metrics = selected
+        row.repair_mode = "history_backfill"
+        row.phase = metric_type
+        row.parameters_hash = self._parameters_hash
         row.result = {"examined_days": result.get("examined_days"), "updated_days": result.get("updated_days")}
         self.db.commit()

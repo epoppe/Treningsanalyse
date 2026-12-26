@@ -89,7 +89,9 @@ class RecommendationHistoryApiTests(unittest.TestCase):
         from app.main import app
 
         app.dependency_overrides.clear()
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_all_includes_execution_columns(self):

@@ -31,7 +31,9 @@ class LoadSeriesCacheTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self._tmp.cleanup()
 
     def _spy_build(self, ppap):

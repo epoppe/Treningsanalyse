@@ -71,14 +71,16 @@ class HRVSyncService:
         pending_missing_dates.discard(missing_day)
 
     async def sync_hrv_data(self, start_date: datetime, end_date: datetime, force_refresh_recent: bool = False):
-        hrv_start_date = max(start_date, datetime(2023, 1, 1, tzinfo=timezone.utc))
+        hrv_start_date = start_date
         if hrv_start_date > end_date:
             logger.info(
-                f"HRV-synkronisering hoppes over - perioden {start_date.date()} til {end_date.date()} er før 2023"
+                "HRV-synkronisering hoppes over - perioden %s til %s er tom",
+                start_date.date(),
+                end_date.date(),
             )
             return
 
-        logger.info(f"Starter HRV-synkronisering fra {hrv_start_date.date()} til {end_date.date()} (HRV fra 2023)")
+        logger.info("Starter HRV-synkronisering fra %s til %s", hrv_start_date.date(), end_date.date())
         all_hrv_data = []
         recent_cutoff = datetime.now(timezone.utc) - timedelta(days=2)
 
@@ -115,9 +117,13 @@ class HRVSyncService:
 
         try:
             hrv_state = self.sync_service.db.query(SyncState).filter_by(key="hrv").first()
-            if hrv_state and hrv_state.last_synced_date:
-                hrv_start_effective = datetime.combine(hrv_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
-                if not force_refresh_recent:
+            if hrv_state and hrv_state.last_synced_date and not force_refresh_recent:
+                # Bare hopp frem når kallet gjelder nyere dager enn sist synk.
+                # Historiske hull før last_synced_date skal fortsatt fylles.
+                if start_date.date() > hrv_state.last_synced_date:
+                    hrv_start_effective = datetime.combine(
+                        hrv_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc
+                    )
                     hrv_start_date = max(hrv_start_date, hrv_start_effective + timedelta(days=1))
         except Exception:
             pass
@@ -276,7 +282,7 @@ class HRVSyncService:
             if not hrv_state:
                 hrv_state = SyncState(key="hrv")
                 self.sync_service.db.add(hrv_state)
-            if hrv_state.last_synced_date != last_synced_candidate:
+            if hrv_state.last_synced_date is None or last_synced_candidate > hrv_state.last_synced_date:
                 hrv_state.last_synced_date = last_synced_candidate
                 hrv_state.last_synced_at = datetime.now(timezone.utc)
 

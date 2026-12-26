@@ -120,8 +120,8 @@ class MetWeatherService:
         if target_time > best_time + timedelta(hours=1):
             return None
 
-        # Unngå å bruke forecast-punkt som er for langt unna aktivitetstiden.
-        if best_distance > timedelta(hours=6).total_seconds():
+        # Samme tidsvindu som Frost og Open-Meteo: været må gjelde selve aktiviteten.
+        if best_distance > timedelta(minutes=90).total_seconds():
             return None
 
         data = best.get("data") if isinstance(best, dict) else None

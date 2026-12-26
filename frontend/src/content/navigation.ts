@@ -38,7 +38,7 @@ export const MORE_GROUPS: NavGroup[] = [
       { id: "form", label: "Formutvikling", href: "/formutvikling", area: "more", description: "Sammenlignbar prestasjon over tid", match: starts("/formutvikling") },
       { id: "records", label: "Mine rekorder", href: "/rekorder", area: "more", description: "Personlige rekorder og milepæler", match: starts("/rekorder") },
       { id: "segments", label: "Mine segmenter", href: "/segmenter", area: "more", description: "Gjengående delstrekninger", match: starts("/segmenter") },
-      { id: "economy", label: "Løpsøkonomi", href: "/ukesanalyse", area: "more", description: "Ukentlig løps- og økonomianalyse", match: starts("/ukesanalyse") },
+      { id: "economy", label: "Løpsøkonomi", href: "/analyse/lopsokonomi", area: "more", description: "Ukentlig løps- og økonomianalyse", match: (path) => path.startsWith("/analyse/lopsokonomi") || path.startsWith("/ukesanalyse") },
       { id: "vo2", label: "VO₂maks", href: "/vo2max", area: "more", description: "Utvikling i oksygenopptak", match: starts("/vo2max") },
       { id: "load", label: "Treningsbelastning", href: "/training-stress", area: "more", description: "Training Load og belastning", match: starts("/training-stress") },
     ],
@@ -59,7 +59,7 @@ export const MORE_GROUPS: NavGroup[] = [
     id: "data",
     title: "Data og verktøy",
     items: [
-      { id: "quality", label: "Datakvalitet", href: "/analyse?tab=datakvalitet", area: "analyse", description: "Dekning, gyldighet og avvik", match: () => false },
+      { id: "quality", label: "Datakvalitet (snarvei)", href: "/analyse?tab=datakvalitet", area: "analyse", description: "Snarvei til Analyse · dekning og avvik", match: () => false },
       { id: "sync", label: "Synkronisering", href: "/synkronisering", area: "more", description: "Hent og oppdater Garmin-data", match: starts("/synkronisering") },
       { id: "stats", label: "Statistikk", href: "/statistikk", area: "more", description: "Volum og historiske summer", match: starts("/statistikk") },
       { id: "analytics", label: "Avanserte analyser", href: "/analytics", area: "more", description: "Detaljert løpeanalyse", match: starts("/analytics") },

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { AnalyticsMetric } from "@/types/analysis";
 import { cn } from "@/lib/utils";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
 const GROUP_ORDER = [
   "Training",
@@ -53,7 +54,10 @@ export function MetricPicker({
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">Metrikker</h3>
+        <h3 className="text-sm font-semibold text-slate-900">
+          Metrikker
+          <InfoTooltip metric="sample_count" />
+        </h3>
         <p className="text-[11px] text-slate-500">
           {selected.length}/{max} valgt
         </p>

@@ -99,6 +99,10 @@ Thumbs.db
 !frontend/src/frontendUx.test.tsx
 !frontend/src/content/navigation.test.ts
 !frontend/src/utils/displayFormat.test.ts
+!frontend/src/utils/activityType.test.ts
+!frontend/src/app/page.test.tsx
+!frontend/src/components/SyncRefreshBridge.test.tsx
+!frontend/src/components/analysis/AnalyseWorkspace.performance.test.tsx
 !frontend/src/components/navigation/AppShell.test.tsx
 *.spec.js
 *.spec.ts
@@ -140,6 +144,13 @@ test_*.py
 !backend/tests/test_coaching_v9_operational.py
 !backend/tests/test_analysis_workspace_api.py
 !backend/tests/test_dashboard_api.py
+!backend/tests/test_dashboard_fast_path.py
+!backend/tests/test_dashboard_snapshot.py
+!backend/tests/test_coaching_singleflight.py
+!backend/tests/test_dashboard_failure_isolation.py
+!backend/tests/test_incremental_analysis.py
+!backend/tests/test_trend_query_efficiency.py
+!backend/tests/test_record_query_efficiency.py
 !backend/tests/test_dashboard_integration_api.py
 !backend/tests/test_plan_dashboard_api.py
 !backend/tests/test_plan_vs_actual_service.py
@@ -246,6 +257,7 @@ test_*.py
 !backend/tests/test_health_missing_dates.py
 !backend/tests/test_detailed_stress_sync.py
 !backend/tests/test_garmin_extended_db_6a.py
+!backend/tests/test_data_repair.py
 !backend/tests/test_garmin_coverage_report.py
 !backend/tests/test_data_quality.py
 !docs/COACHING_EVIDENCE_DASHBOARD.md
@@ -320,6 +332,14 @@ test_*.py
 !docs/FRONTEND_UX_AUDIT.md
 !docs/FRONTEND_NAVIGATION.md
 !docs/FRONTEND_PERFORMANCE.md
+!docs/END_TO_END_PERFORMANCE.md
+!docs/COACHING_EXECUTION.md
+!docs/INCREMENTAL_COMPUTATION.md
+!docs/CACHE_INVALIDATION.md
+!docs/METRIC_EXPLANATIONS.md
+!docs/DATA_REPAIR.md
+!docs/DATA_DEPENDENCIES.md
+!docs/GARMIN_BACKFILL.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

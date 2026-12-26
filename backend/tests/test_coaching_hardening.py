@@ -75,7 +75,9 @@ class CoachingHardeningTests(unittest.TestCase):
         self.ledger = RecommendationLedgerService(self.db)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _activity(self, activity_id, day, *, duration=3300, hr=160, name="Run"):

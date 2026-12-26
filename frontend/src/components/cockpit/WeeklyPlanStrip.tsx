@@ -3,6 +3,7 @@
 import type { PlannedSession, TodayDashboardPayload } from "@/types/today";
 import { workoutTypeLabel } from "./cockpitUtils";
 import { cn } from "@/lib/utils";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
 const WEEKDAY_LABELS = ["Man", "Tir", "Ons", "Tor", "Fre", "Lør", "Søn"];
 
@@ -37,7 +38,10 @@ export function WeeklyPlanStrip({ data }: { data: WeeklyPlanStripData }) {
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
             Denne uken
           </p>
-          <h2 className="mt-1 text-lg font-semibold text-slate-900">Ukeplan</h2>
+          <h2 className="mt-1 text-lg font-semibold text-slate-900">
+            Ukeplan
+            <InfoTooltip metric="weekly_plan" />
+          </h2>
           {data.weekly_plan?.week_objective ? (
             <p className="text-sm text-slate-600">{data.weekly_plan.week_objective}</p>
           ) : null}

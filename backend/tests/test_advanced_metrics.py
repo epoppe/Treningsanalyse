@@ -30,7 +30,9 @@ class AdvancedMetricsTests(unittest.TestCase):
         self.running_type_id = running_type.id
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _add_activity(

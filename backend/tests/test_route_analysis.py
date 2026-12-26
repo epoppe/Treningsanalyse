@@ -28,7 +28,9 @@ class RouteAnalysisTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _route(self, offset_lat=0.0, reverse=False):

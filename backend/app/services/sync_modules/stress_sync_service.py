@@ -22,7 +22,7 @@ from ...services.stress_detail_series import (
 
 logger = logging.getLogger(__name__)
 
-STRESS_HISTORY_FLOOR = date(2020, 1, 1)
+STRESS_HISTORY_FLOOR = date(2021, 1, 1)
 DETAIL_BACKFILL_STATE_KEY = "stress_details_backfill"
 
 
@@ -89,11 +89,12 @@ class StressSyncService:
         stress_state = self.sync_service.db.query(SyncState).filter_by(key="stress").first()
         stress_start_date = max(start_date, datetime(2020, 1, 1, tzinfo=timezone.utc))
         if stress_state and stress_state.last_synced_date and not force_refresh_recent:
-            stress_start_date = max(
-                stress_start_date,
-                datetime.combine(stress_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
-                + timedelta(days=1),
-            )
+            if start_date.date() > stress_state.last_synced_date:
+                stress_start_date = max(
+                    stress_start_date,
+                    datetime.combine(stress_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
+                    + timedelta(days=1),
+                )
 
         existing_rows = {
             row.stress_date: row
@@ -184,7 +185,8 @@ class StressSyncService:
             if not stress_state:
                 stress_state = SyncState(key="stress")
                 self.sync_service.db.add(stress_state)
-            stress_state.last_synced_date = end_date.date()
+            if stress_state.last_synced_date is None or end_date.date() > stress_state.last_synced_date:
+                stress_state.last_synced_date = end_date.date()
             stress_state.last_synced_at = datetime.now(timezone.utc)
             self.sync_service.db.commit()
             logger.info(f"Stress-synk lagret {saved} dager")

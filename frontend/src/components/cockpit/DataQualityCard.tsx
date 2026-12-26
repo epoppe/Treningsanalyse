@@ -48,7 +48,7 @@ export function DataQualityCard({ overview, forceOpen = false }: { overview: Dat
   const { activity, sources, calculations, retry, derived, latest_sync: sync, window_days: days } = overview;
   const gaps = activity.unverified_dates.length;
   const incomplete = derived.status === "incomplete" || derived.status === "degraded";
-  const stale = calculations.some((row) => row.status === "stale");
+  const stale = (calculations || []).some((row) => row.status === "stale");
   const needsAttention = sync?.status === "failed" || sync?.sync_status === "PARTIAL_SUCCESS" ||
     incomplete || stale || gaps > 0;
 

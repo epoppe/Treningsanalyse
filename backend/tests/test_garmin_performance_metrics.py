@@ -82,7 +82,9 @@ class GarminPerformanceMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.service = SyncService(FakeGarminClient(), self.storage, self.db)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     async def test_daily_garmin_performance_metrics_are_persisted(self):

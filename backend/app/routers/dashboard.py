@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -19,7 +20,9 @@ from ..services.dashboard_data_quality import dashboard_data_quality
 from ..services.decision_historical_support_service import DecisionHistoricalSupportService
 from ..services.goal_context_service import GoalContextService
 from ..services.mesocycle_planner import MesocyclePlanner
+from ..services.dashboard_snapshot_service import DashboardSnapshotService
 from ..services.phase_timing import measure_phase
+from ..services.request_observability import current_request_id, mark_error
 from ..services.plan_adaptation_service import PlanAdaptationService
 from ..services.plan_stability import PlanStabilityService
 from ..services.plan_vs_actual_service import PlanVsActualService
@@ -185,6 +188,16 @@ def get_data_quality(
     return dashboard_data_quality(db, target_date or date.today())
 
 
+def _error_payload(code: str, message: str, *, retryable: bool = True) -> Dict[str, Any]:
+    return {
+        "code": code,
+        "message": message,
+        "retryable": retryable,
+        "request_id": current_request_id(),
+        "detail": message,
+    }
+
+
 @router.get("/today")
 def get_today_dashboard(
     target_date: Optional[date] = Query(None, description="Dato (YYYY-MM-DD), standard er i dag"),
@@ -192,30 +205,65 @@ def get_today_dashboard(
         False,
         description="Persist recommendation to ledger (default preview only)",
     ),
+    wait: bool = Query(
+        False,
+        description="Vent på full coachingberegning. Standard er snapshot eller ventende status.",
+    ),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ) -> dict:
     """Single summary payload for the Today cockpit."""
     day = target_date or date.today()
+    historical = target_date is not None and target_date != date.today()
     try:
-        with measure_phase("coaching"):
-            brief = CoachingOrchestrator(db, storage).training_decision_brief(
-                day, persist=persist, detail="standard",
-            )
-        payload = compose_today_payload(brief)
-        quality = dashboard_data_quality(db, day)
-        payload["data_quality_overview"] = quality
-        if brief.get("status") == "ok":
-            previous = RecommendationLedgerService(db).get_latest_active_recommendation(
-                as_of_date=day - timedelta(days=1),
-            )
-            payload["decision_explanation"] = {
-                **(brief.get("decision_explanation") or {}),
-                "advice": explain_advice(brief, quality, previous),
-            }
-        return payload
+        service = DashboardSnapshotService(db, storage)
+        if historical:
+            with measure_phase("dashboard"):
+                payload = service.compute_today_payload(day, persist=persist)
+            return payload
+        if wait or persist:
+            with measure_phase("dashboard"):
+                payload = service.wait_for_result(day, persist=persist)
+            return payload
+        with measure_phase("dashboard_fast"):
+            return service.read_or_schedule(day, persist=False)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        mark_error(type(exc).__name__)
+        return JSONResponse(
+            status_code=500,
+            content=_error_payload(
+                "COACHING_CALCULATION_FAILED",
+                "Kunne ikke hente dagens anbefaling.",
+            ),
+        )
+
+
+@router.get("/today/week")
+def get_today_week(
+    target_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    day = target_date or date.today()
+    return DashboardSnapshotService(db, storage).light_week(day)
+
+
+@router.get("/today/status")
+def get_today_status(
+    target_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    day = target_date or date.today()
+    payload = DashboardSnapshotService(db, storage).read_or_schedule(day, persist=False)
+    return {
+        "as_of": payload.get("as_of"),
+        "coaching_status": payload.get("coaching_status"),
+        "cache_status": payload.get("cache_status"),
+        "job_id": payload.get("job_id"),
+        "last_successful_at": payload.get("last_successful_at"),
+        "data_version": payload.get("data_version"),
+    }
 
 
 def _ledger_predecessor(db: Session, current_id: int) -> Optional[Dict[str, Any]]:
@@ -237,6 +285,10 @@ def get_what_changed(
         True,
         description="Refresh live coaching decision (persist) before comparing",
     ),
+    wait: bool = Query(
+        True,
+        description="Vent på coaching. Sett wait=false for bakgrunnsjobb.",
+    ),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ) -> dict:
@@ -247,9 +299,19 @@ def get_what_changed(
 
     if refresh:
         try:
-            CoachingOrchestrator(db, storage).generate_live_decision(day, detail="standard")
+            if wait:
+                DashboardSnapshotService(db, storage).wait_for_result(day, persist=True)
+            else:
+                DashboardSnapshotService(db, storage).schedule(day, persist=True)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            mark_error(type(exc).__name__)
+            return JSONResponse(
+                status_code=500,
+                content=_error_payload(
+                    "COACHING_CALCULATION_FAILED",
+                    "Kunne ikke oppdatere treningsanbefalingen.",
+                ),
+            )
 
     after = ledger.get_latest_active_recommendation(as_of_date=day)
     if before and after and before.get("id") == after.get("id"):

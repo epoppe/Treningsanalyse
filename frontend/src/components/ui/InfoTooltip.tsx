@@ -30,13 +30,18 @@ export function InfoTooltip({
 }) {
   const explanation = metricExplanation(metric);
   const tooltipId = useId();
+  const dialogId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [coords, setCoords] = useState({ top: 0, left: 0 });
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerFocus = useRef(false);
   const openedByHover = useRef(false);
+  const hasDetails = Boolean(
+    explanation?.method || explanation?.interpretation || explanation?.limitations,
+  );
 
   const cancelClose = () => {
     if (closeTimer.current) {
@@ -59,7 +64,7 @@ export function InfoTooltip({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open && !detailsOpen) return undefined;
     const update = () => {
       const trigger = buttonRef.current?.getBoundingClientRect();
       const tip = tipRef.current?.getBoundingClientRect();
@@ -67,11 +72,15 @@ export function InfoTooltip({
       setCoords(placeTooltip(trigger, tip));
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setDetailsOpen(false);
+      }
     };
     const onPointer = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node | null;
       if (buttonRef.current?.contains(target) || tipRef.current?.contains(target)) return;
+      if (detailsOpen) return;
       setOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -86,7 +95,7 @@ export function InfoTooltip({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open]);
+  }, [open, detailsOpen]);
 
   if (!explanation) return null;
 
@@ -97,8 +106,8 @@ export function InfoTooltip({
         type="button"
         className="ml-1 inline-flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded-full border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
         aria-label={label || `Forklaring: ${explanation.title}`}
-        aria-expanded={open}
-        aria-controls={tooltipId}
+        aria-expanded={open || detailsOpen}
+        aria-controls={detailsOpen ? dialogId : tooltipId}
         aria-describedby={open ? tooltipId : undefined}
         onPointerDown={() => {
           pointerFocus.current = true;
@@ -136,6 +145,20 @@ export function InfoTooltip({
       >
         i
       </button>
+      {hasDetails ? (
+        <button
+          type="button"
+          className="ml-1 text-[11px] font-medium text-slate-700 underline"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setDetailsOpen(true);
+            setOpen(false);
+          }}
+        >
+          Les mer
+        </button>
+      ) : null}
       {open && typeof document !== "undefined"
         ? createPortal(
             <div
@@ -148,7 +171,35 @@ export function InfoTooltip({
               onMouseLeave={scheduleClose}
             >
               <p className="font-semibold text-slate-900">{explanation.title}</p>
-              <p className="mt-1">{explanation.text}</p>
+              <p className="mt-1">{explanation.shortText || explanation.text}</p>
+            </div>,
+            document.body,
+          )
+        : null}
+      {detailsOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-900/40 p-4 sm:items-center">
+              <div
+                id={dialogId}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={`${dialogId}-title`}
+                className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl"
+              >
+                <h2 id={`${dialogId}-title`} className="text-base font-semibold text-slate-900">{explanation.title}</h2>
+                <p className="mt-2 text-sm text-slate-700">{explanation.text}</p>
+                {explanation.method ? <p className="mt-2 text-sm text-slate-700"><strong>Metode: </strong>{explanation.method}</p> : null}
+                {explanation.interpretation ? <p className="mt-2 text-sm text-slate-700"><strong>Tolkning: </strong>{explanation.interpretation}</p> : null}
+                {explanation.limitations ? <p className="mt-2 text-sm text-slate-700"><strong>Begrensninger: </strong>{explanation.limitations}</p> : null}
+                {explanation.dataRequirements ? <p className="mt-2 text-sm text-slate-700"><strong>Datagrunnlag: </strong>{explanation.dataRequirements}</p> : null}
+                <button
+                  type="button"
+                  className="mt-4 text-sm font-medium underline"
+                  onClick={() => setDetailsOpen(false)}
+                >
+                  Lukk
+                </button>
+              </div>
             </div>,
             document.body,
           )

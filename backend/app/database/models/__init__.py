@@ -45,6 +45,8 @@ from .steady_running_segment import SteadyRunningSegmentRecord, SteadyRunningSeg
 from .lactate_threshold_history import LactateThresholdHistory
 from .session_type_review import SessionTypeReview
 from .garmin_health import GarminDailyWellness, GarminHealthTimeseries, GarminHistoryCheckpoint
+from .dashboard_snapshot import DashboardSnapshot
+from .data_repair import DataRepairAttempt, DataRepairCheckpoint, DataRepairJob
 from .coaching_v5 import (
     RecommendationRecord,
     TrainingPlan,
@@ -127,4 +129,8 @@ __all__ = [
     'RecordMilestone',
     'RecordAthleteProfile',
     'RecordIndexJob',
+    'DashboardSnapshot',
+    'DataRepairJob',
+    'DataRepairCheckpoint',
+    'DataRepairAttempt',
 ]

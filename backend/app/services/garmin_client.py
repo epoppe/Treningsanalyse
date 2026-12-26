@@ -295,6 +295,7 @@ def _extract_sleep_detail_metrics(data: Dict[str, Any]) -> Dict[str, Any]:
                 "avgHeartRate",
                 "average_sp_o2_hr_sleep",
                 "averageSpO2HrSleep",
+                "averageSpO2HRSleep",
             ],
         ),
         "lowest_heart_rate": _garmin_first_float(data, ["lowest_heart_rate", "lowestHeartRate", "minHeartRate"]),
@@ -305,11 +306,27 @@ def _extract_sleep_detail_metrics(data: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "average_spo2": _garmin_first_float(
             data,
-            ["average_spo2", "averageSpo2", "avgSpo2", "average_sp_o2_value", "averageSpo2Value"],
+            [
+                "average_spo2",
+                "averageSpo2",
+                "avgSpo2",
+                "average_sp_o2_value",
+                "averageSpo2Value",
+                "averageSpO2Value",
+                "avgSleepSpO2",
+            ],
         ),
         "lowest_spo2": _garmin_first_float(
             data,
-            ["lowest_spo2", "lowestSpo2", "minSpo2", "lowest_sp_o2_value", "lowestSpo2Value"],
+            [
+                "lowest_spo2",
+                "lowestSpo2",
+                "minSpo2",
+                "lowest_sp_o2_value",
+                "lowestSpo2Value",
+                "lowestSpO2Value",
+                "lowestSpO2",
+            ],
         ),
         "average_respiration_rate": _garmin_first_float(
             data,
@@ -1347,6 +1364,7 @@ class GarminClient:
                     }
                     result.update(_extract_sleep_detail_metrics(metrics))
                     if any(v is not None for k, v in result.items() if k != 'date'):
+                        result = await self._enrich_sleep_details_from_wellness(date_str, username, result)
                         logger.info(f"Hentet søvndata (usersummary) for {date_str}")
                         return result
             except GarminReauthRequiredError:
@@ -1412,6 +1430,47 @@ class GarminClient:
         except Exception as e:
             logger.error(f"Feil ved henting av søvndata for {date_str}: {e}")
             return None
+
+    async def _enrich_sleep_details_from_wellness(
+        self,
+        date_str: str,
+        username: str,
+        result: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Fyll manglende søvndetaljer fra dailySleepData når usersummary er tynn."""
+        needed = (
+            "average_spo2",
+            "lowest_spo2",
+            "average_respiration_rate",
+            "average_heart_rate",
+            "heart_rate_variability",
+            "bedtime",
+            "wake_time",
+        )
+        if all(result.get(key) is not None for key in needed):
+            return result
+        try:
+            data = await self._connect_api(
+                f"/wellness-service/wellness/dailySleepData/{username}",
+                params={"date": date_str},
+            )
+        except GarminReauthRequiredError:
+            raise
+        except Exception as exc:
+            logger.debug("Kunne ikke berike søvndetaljer for %s: %s", date_str, exc)
+            return result
+        if not isinstance(data, dict):
+            return result
+        summary = data.get("dailySleepDTO") or data.get("summary") or data
+        if not isinstance(summary, dict):
+            return result
+        details = _extract_sleep_detail_metrics(summary)
+        for key, value in details.items():
+            if result.get(key) is None and value is not None:
+                result[key] = value
+        if result.get("detailed_sleep_data") is None:
+            result["detailed_sleep_data"] = details.get("detailed_sleep_data")
+        return result
 
     async def get_sleep_range(self, start_date: datetime, end_date: datetime) -> List[Dict[str, Any]]:
         """Henter søvndata for en datoperiode."""

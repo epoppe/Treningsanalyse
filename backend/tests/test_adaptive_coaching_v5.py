@@ -82,7 +82,9 @@ class AdaptiveCoachingV5Tests(unittest.TestCase):
         self.ledger = RecommendationLedgerService(self.db)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _activity(self, activity_id, day, *, type_obj=None, duration=3300, hr=160, name="Run", te=3.0, tss=70):

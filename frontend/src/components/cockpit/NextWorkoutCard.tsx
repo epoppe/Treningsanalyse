@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { TodayDashboardPayload } from "@/types/today";
 import { EvidenceBadge } from "@/components/analysis/ui";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
   evidenceBand,
   formatHrRange,
@@ -20,11 +21,14 @@ const INTENSITY_LABELS: Record<string, string> = {
   rpe_fallback: "opplevd anstrengelse",
 };
 
-function TargetRow({ label, value }: { label: string; value: string | null }) {
+function TargetRow({ label, value, metric }: { label: string; value: string | null; metric?: string }) {
   if (!value) return null;
   return (
     <div className="flex items-center justify-between gap-3 text-sm">
-      <span className="text-slate-500">{label}</span>
+      <span className="text-slate-500">
+        {label}
+        {metric ? <InfoTooltip metric={metric} /> : null}
+      </span>
       <span className="font-medium tabular-nums text-slate-900">{value}</span>
     </div>
   );
@@ -94,6 +98,7 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
         {!isAbstain ? (
           <>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
+            <InfoTooltip metric="next_workout" />
             {!isRest && mainSummary ? (
               <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-slate-200">{mainSummary}</pre>
             ) : null}
@@ -121,9 +126,9 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
         {!isAbstain && !isRest ? (
           <>
             <div className="space-y-1.5">
-              <TargetRow label="Puls" value={hr} />
-              <TargetRow label="Tempo" value={pace} />
-              <TargetRow label="Anstrengelse" value={rpe} />
+              <TargetRow label="Puls" value={hr} metric="activity_hr" />
+              <TargetRow label="Tempo" value={pace} metric="activity_pace" />
+              <TargetRow label="Anstrengelse" value={rpe} metric="rpe" />
             </div>
             {prescription && !pace ? (
               <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
@@ -140,6 +145,7 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
         {rec?.evidence_strength != null || advice?.confidence_reduced ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             {rec?.evidence_strength != null ? <EvidenceBadge evidence={evidenceBand(rec.evidence_strength)} /> : null}
+            <InfoTooltip metric="decision_confidence" />
             {advice?.confidence_reduced ? "Redusert sikkerhet i rådet" : null}
           </div>
         ) : null}

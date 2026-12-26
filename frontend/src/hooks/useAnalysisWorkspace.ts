@@ -8,7 +8,11 @@ const ANALYSIS_QUERY_DEFAULTS = {
   staleTime: ANALYSIS_STALE_MS,
   placeholderData: keepPreviousData,
   refetchOnWindowFocus: false,
-  retry: 1,
+  retry: (failureCount: number, error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    if (/500|Internal Server Error/i.test(message)) return false;
+    return failureCount < 1;
+  },
 } as const;
 
 export function useAnalysisCatalog() {
@@ -25,10 +29,12 @@ export function useDevelopment(
   period: string,
   multiHorizon = true,
   range?: AnalysisRangeOpts,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ["analysis", "development", period, multiHorizon, range?.startDate, range?.endDate],
-    queryFn: () => analysisApi.development(period, multiHorizon, range),
+    queryFn: ({ signal }) => analysisApi.development(period, multiHorizon, range, signal),
+    enabled,
     ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
@@ -136,10 +142,11 @@ export function useWeekExplorer(weekDate?: string) {
   });
 }
 
-export function useHighlights(period = "1y") {
+export function useHighlights(period = "1y", enabled = true) {
   return useQuery({
     queryKey: ["analysis", "highlights", period],
-    queryFn: () => analysisApi.highlights(period),
+    queryFn: ({ signal }) => analysisApi.highlights(period, signal),
+    enabled,
     ...ANALYSIS_QUERY_DEFAULTS,
   });
 }

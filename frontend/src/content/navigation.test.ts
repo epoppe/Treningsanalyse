@@ -13,6 +13,8 @@ describe("navigasjonsmodell", () => {
     expect(resolveNavArea("/avspilling/123")).toBe("activities");
     expect(resolveNavArea("/analyse")).toBe("analyse");
     expect(resolveNavArea("/analyse?tab=datakvalitet")).toBe("analyse");
+    expect(resolveNavArea("/analyse/lopsokonomi")).toBe("analyse");
+    expect(resolveNavArea("/ukesanalyse")).toBe("more");
     expect(resolveNavArea("/rekorder")).toBe("more");
     expect(resolveNavArea("/segmenter")).toBe("more");
     expect(resolveNavArea("/formutvikling")).toBe("more");

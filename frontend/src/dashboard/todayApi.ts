@@ -1,4 +1,4 @@
-import type { TodayDashboardPayload } from "@/types/today";
+import type { DataQualityOverview, PlannedSession, TodayDashboardPayload } from "@/types/today";
 import type {
   ComparableSessionsPayload,
   HistoricalSupportPayload,
@@ -6,37 +6,65 @@ import type {
   RecommendationHistoryPayload,
   WhatChangedPayload,
 } from "@/types/dashboard";
+import { readApiError } from "@/utils/apiError";
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+async function getJson<T>(url: string, fallback: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { headers: { Accept: "application/json" }, signal });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(text || `HTTP ${res.status}`);
+    throw await readApiError(res, fallback);
   }
   return res.json() as Promise<T>;
 }
 
 export const todayApi = {
-  today: (date?: string, persist = false) => {
+  today: (date?: string, persist = false, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (date) params.set("target_date", date);
     if (persist) params.set("persist", "true");
     const q = params.toString();
-    return getJson<TodayDashboardPayload>(`/api/dashboard/today${q ? `?${q}` : ""}`);
+    return getJson<TodayDashboardPayload>(
+      `/api/dashboard/today${q ? `?${q}` : ""}`,
+      "Kunne ikke hente dagens anbefaling.",
+      signal,
+    );
   },
-  whatChanged: (refresh = true) =>
+  week: (date?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (date) params.set("target_date", date);
+    const q = params.toString();
+    return getJson<{ week_objective?: string; sessions?: PlannedSession[]; status?: string }>(
+      `/api/dashboard/today/week${q ? `?${q}` : ""}`,
+      "Kunne ikke hente ukeplanen.",
+      signal,
+    );
+  },
+  dataQuality: (date?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (date) params.set("target_date", date);
+    const q = params.toString();
+    return getJson<DataQualityOverview>(
+      `/api/dashboard/data-quality${q ? `?${q}` : ""}`,
+      "Kunne ikke hente datakvalitet.",
+      signal,
+    );
+  },
+  whatChanged: (refresh = true, wait = false, signal?: AbortSignal) =>
     getJson<WhatChangedPayload>(
-      `/api/dashboard/what-changed?refresh=${refresh ? "true" : "false"}`,
+      `/api/dashboard/what-changed?refresh=${refresh ? "true" : "false"}&wait=${wait ? "true" : "false"}`,
+      "Kunne ikke hente endringer siden sist.",
+      signal,
     ),
   postSyncSummary: (activityId: string) =>
     getJson<PostSyncSummaryPayload>(
       `/api/dashboard/post-sync-summary?activity_id=${encodeURIComponent(activityId)}`,
+      "Kunne ikke hente øktoppsummeringen.",
     ),
   recommendationHistory: (limit = 30, execution?: string) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (execution && execution !== "all") params.set("execution", execution);
     return getJson<RecommendationHistoryPayload>(
       `/api/dashboard/recommendation-history?${params.toString()}`,
+      "Kunne ikke hente anbefalingshistorikken.",
     );
   },
   decisionHistoricalSupport: (workoutType?: string, date?: string) => {
@@ -46,10 +74,12 @@ export const todayApi = {
     const q = params.toString();
     return getJson<HistoricalSupportPayload>(
       `/api/dashboard/decision-historical-support${q ? `?${q}` : ""}`,
+      "Kunne ikke hente sammenligningsgrunnlaget.",
     );
   },
   comparableSessions: (activityId: string) =>
     getJson<ComparableSessionsPayload>(
       `/api/dashboard/comparable-sessions?activity_id=${encodeURIComponent(activityId)}`,
+      "Kunne ikke hente sammenlignbare økter.",
     ),
 };

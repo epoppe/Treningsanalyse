@@ -13,6 +13,14 @@ export interface MetricExplanation {
   title: string;
   text: string;
   source: MetricSourceKind;
+  shortText?: string;
+  method?: string;
+  interpretation?: string;
+  limitations?: string;
+  dataRequirements?: string;
+  unit?: string;
+  relatedMetrics?: string[];
+  documentationLink?: string;
 }
 
 export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
@@ -62,7 +70,11 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     id: "hrv_night",
     title: "Nattlig HRV",
     text: "Variasjon i tidsintervallet mellom hjerteslag, registrert gjennom natten og oppgitt i millisekunder.",
+    method: "Verdien kommer fra Garmin-nattmålingen. 7-dagers HRV i analysen er gjennomsnittet av tilgjengelige nattverdier.",
+    interpretation: "Sammenlign mot ditt eget normalområde, ikke mot andres verdier.",
+    limitations: "Klokkemåling påvirkes av passform, bevegelse og manglende netter.",
     source: "garmin",
+    unit: "ms",
   },
   steps: {
     id: "steps",
@@ -164,12 +176,15 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     id: "ctl",
     title: "CTL",
     text: "Lokalt beregnet langtidsbelastning: 42-dagers eksponentielt glidende snitt av daglig TSS. Høyere verdi betyr mer vedvarende treningsmengde.",
+    method: "CTL beregnes lokalt fra daglig TSS med 42 dagers eksponentielt snitt i lastserien.",
+    interpretation: "Brukes som form-/belastningsnivå over tid, ikke som dagsform alene.",
     source: "computed",
   },
   atl: {
     id: "atl",
     title: "ATL",
     text: "Lokalt beregnet korttidsbelastning: 7-dagers eksponentielt glidende snitt av daglig TSS. Verdien reagerer raskt på nylige økter.",
+    method: "ATL beregnes lokalt fra daglig TSS med 7 dagers eksponentielt snitt.",
     source: "computed",
   },
   tsb: {
@@ -742,6 +757,16 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     text: "Andelen av den analyserte aktiviteten hvor modellen kan beregne en gyldig justering.",
     source: "computed",
   },
+  data_repair: {
+    id: "data_repair",
+    title: "Oppdater og reparer data",
+    text: "Kontrollerer manglende verdier, gjenfinner det som allerede finnes lokalt, henter bare nødvendige Garmin-data og beregner avledede verdier på nytt.",
+    source: "computed",
+    shortText: "Fyller hull uten å overskrive gyldige målinger.",
+    method: "Lokal gjenfinning først, deretter målrettet Garmin-etterfylling og rekalkulering av berørte verdier.",
+    interpretation: "Dekning viser andelen forventede observasjoner som faktisk finnes.",
+    limitations: "Manglende klokkebruk eller målinger Garmin ikke leverer kan ikke repareres.",
+  },
   data_coverage: {
     id: "data_coverage",
     title: "Datadekning",
@@ -789,6 +814,152 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
     title: "Midlertidig feil",
     text: "Hentingen feilet midlertidig. Dette er en teknisk feil, ikke et målt nullresultat.",
     source: "unknown",
+  },
+  next_workout: {
+    id: "next_workout",
+    title: "Dagens anbefaling",
+    text: "Forslaget bygger på lagret coachingberegning for valgt dato og datagrunnlag.",
+    source: "computed",
+  },
+  decision_confidence: {
+    id: "decision_confidence",
+    title: "Beslutningssikkerhet",
+    text: "Hvor sterkt datagrunnlaget støtter anbefalingen. Lav sikkerhet betyr mer usikkerhet, ikke at økten er feil.",
+    source: "computed",
+  },
+  weekly_plan: {
+    id: "weekly_plan",
+    title: "Ukeplan",
+    text: "Gjeldende lagrede ukeplan med planlagte økter og ukens mål.",
+    source: "computed",
+  },
+  rpe: {
+    id: "rpe",
+    title: "Opplevd anstrengelse",
+    text: "Anbefalt opplevd anstrengelse når puls eller tempo er usikkert.",
+    source: "computed",
+  },
+  last_activity: {
+    id: "last_activity",
+    title: "Siste aktivitet",
+    text: "Den sist registrerte økten i den lokale databasen.",
+    source: "observed",
+  },
+  activity_distance: {
+    id: "activity_distance",
+    title: "Distanse",
+    text: "Registrert distanse for økten, vist i kilometer eller meter.",
+    source: "garmin",
+    unit: "km",
+  },
+  activity_duration: {
+    id: "activity_duration",
+    title: "Varighet",
+    text: "Registrert varighet for økten.",
+    source: "garmin",
+  },
+  activity_pace: {
+    id: "activity_pace",
+    title: "Tempo",
+    text: "Gjennomsnittstempo beregnet fra varighet og distanse.",
+    method: "Tempo = varighet delt på distanse. Avrunding skjer først ved visning.",
+    source: "computed",
+    unit: "/km",
+  },
+  activity_hr: {
+    id: "activity_hr",
+    title: "Puls",
+    text: "Gjennomsnittspuls for økten når pulsmåling finnes.",
+    source: "garmin",
+    unit: "bpm",
+  },
+  training_phase: {
+    id: "training_phase",
+    title: "Treningsfase",
+    text: "Gjeldende fase i treningsplanen, for eksempel grunnlag eller oppbygging.",
+    source: "computed",
+  },
+  sleep_score: {
+    id: "sleep_score",
+    title: "Søvnscore",
+    text: "Garmins søvnscore for natten. Dette er en leverandørscore, ikke en medisinsk vurdering.",
+    limitations: "Scoren avhenger av klokkens søvnregistrering og kan påvirkes av manglende bruk.",
+    source: "garmin",
+  },
+  sleep_duration: {
+    id: "sleep_duration",
+    title: "Søvnvarighet",
+    text: "Registrert søvntid for natten.",
+    source: "garmin",
+  },
+  sleep_deep: {
+    id: "sleep_deep",
+    title: "Dyp søvn",
+    text: "Estimert tid i dyp søvn fra klokken.",
+    limitations: "Søvnfaser fra klokke er estimater og skal ikke brukes som diagnose.",
+    source: "estimated",
+  },
+  sleep_light: {
+    id: "sleep_light",
+    title: "Lett søvn",
+    text: "Estimert tid i lett søvn fra klokken.",
+    source: "estimated",
+  },
+  sleep_rem: {
+    id: "sleep_rem",
+    title: "REM-søvn",
+    text: "Estimert tid i REM-søvn fra klokken.",
+    source: "estimated",
+  },
+  sleep_awake: {
+    id: "sleep_awake",
+    title: "Våken tid",
+    text: "Registrert våken tid i søvnperioden.",
+    source: "garmin",
+  },
+  stress_avg: {
+    id: "stress_avg",
+    title: "Gjennomsnittlig stress",
+    text: "Gjennomsnitt av Garmins stressnivå i valgt periode.",
+    limitations: "Stressestimatet er proprietært og påvirkes av puls, bevegelse og manglende målinger.",
+    source: "garmin",
+  },
+  stress_max: {
+    id: "stress_max",
+    title: "Høyeste stress",
+    text: "Høyeste registrerte stressnivå i perioden.",
+    source: "garmin",
+  },
+  stress_rest: {
+    id: "stress_rest",
+    title: "Hviletid",
+    text: "Tid Garmin klassifiserer som hvile.",
+    source: "garmin",
+  },
+  stress_high: {
+    id: "stress_high",
+    title: "Høy stress",
+    text: "Tid med høyt Garmin-stress.",
+    source: "garmin",
+  },
+  trend_direction: {
+    id: "trend_direction",
+    title: "Trendretning",
+    text: "Retningen sammenligner utviklingen i valgt vindu mot personlig støyterskel.",
+    method: "Beregningen bruker den lagrede trendtjenesten for valgt metrikk og vindu.",
+    source: "statistical",
+  },
+  relative_change: {
+    id: "relative_change",
+    title: "Relativ endring",
+    text: "Prosentvis endring i perioden. Mangler verdi vises ikke som null.",
+    source: "computed",
+  },
+  sample_count: {
+    id: "sample_count",
+    title: "Antall observasjoner",
+    text: "Antall gyldige observasjoner som inngår i vurderingen.",
+    source: "computed",
   },
 };
 

@@ -14,67 +14,75 @@ import { InsightFeed } from "@/components/cockpit/InsightFeed";
 import { ConnectionStatus } from "@/components/cockpit/ConnectionStatus";
 import { useWhatChanged } from "@/hooks/useDashboard";
 import { useHighlights } from "@/hooks/useAnalysisWorkspace";
-import { useTodayDashboard } from "@/hooks/useTodayDashboard";
+import { useTodayDashboard, useTodayDataQuality, useTodayWeek } from "@/hooks/useTodayDashboard";
 import { RecentAchievements } from "@/components/records/RecentAchievements";
 import { ExpandableSection, MetricCard, MetricGrid } from "@/components/ui/PagePrimitives";
+import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useLatestActivity } from "@/hooks/useActivityQueries";
+import { activityDisplayName } from "@/utils/activityType";
 import { formatDateNb, formatDistance, formatDuration, formatHeartRate, formatPaceFromElapsed } from "@/utils/displayFormat";
+import type { TodayDashboardPayload } from "@/types/today";
 
 function LastActivityCard() {
   const query = useLatestActivity();
   const activity = query.data;
   if (query.isLoading) return <p className="text-sm text-slate-600" role="status">Laster siste aktivitet…</p>;
-  if (query.isError) return <p className="text-sm text-rose-700">Kunne ikke hente siste aktivitet.</p>;
-  if (!activity) return null;
+  if (query.isError) {
+    return (
+      <AnalysisError
+        title="Kunne ikke hente siste aktivitet."
+        onRetry={() => query.refetch()}
+      />
+    );
+  }
+  if (!activity) return <p className="text-sm text-slate-600">Ingen aktivitet er registrert ennå.</p>;
   return (
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">Siste aktivitet</h2>
+        <h2 className="text-sm font-semibold text-slate-900">
+          Siste aktivitet
+          <InfoTooltip metric="last_activity" />
+        </h2>
         <Link href={`/activities/${activity.activityId}`} className="text-sm underline">Åpne aktivitet</Link>
       </div>
       <p className="mt-1 text-sm text-slate-600">
-        {formatDateNb(activity.startTimeLocal)} · {activity.activityName || activity.activityType?.typeKey || "Økt"}
+        {formatDateNb(activity.startTimeLocal)} · {activityDisplayName(activity.activityName, activity.activityType?.typeKey)}
       </p>
       <MetricGrid>
-        <MetricCard label="Distanse" value={formatDistance(activity.distance)} />
-        <MetricCard label="Varighet" value={formatDuration(activity.duration)} />
-        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} />
-        <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} />
+        <MetricCard label="Distanse" value={formatDistance(activity.distance)} hint={<InfoTooltip metric="activity_distance" />} />
+        <MetricCard label="Varighet" value={formatDuration(activity.duration)} hint={<InfoTooltip metric="activity_duration" />} />
+        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} hint={<InfoTooltip metric="activity_pace" />} />
+        <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} hint={<InfoTooltip metric="activity_hr" />} />
       </MetricGrid>
     </section>
   );
 }
 
+function coachingMessage(data?: TodayDashboardPayload) {
+  const status = data?.coaching_status;
+  if (status === "REFRESHING" || status === "MISSING" || status === "pending") {
+    return "Treningsanbefalingen oppdateres.";
+  }
+  if (status === "STALE") {
+    return "Viser siste beregning mens anbefalingen oppdateres.";
+  }
+  if (status === "FAILED") {
+    return "Kunne ikke hente dagens anbefaling. De øvrige treningsdataene er tilgjengelige.";
+  }
+  return null;
+}
+
 export default function TodayCockpitPage() {
   const query = useTodayDashboard();
+  const weekQuery = useTodayWeek();
+  const qualityQuery = useTodayDataQuality();
   const whatChangedQuery = useWhatChanged(false);
   const highlights = useHighlights("1y");
   const { lastWhatChanged, postSyncSummary } = useCockpitSync();
   const data = query.data;
   const whatChanged = lastWhatChanged || whatChangedQuery.data;
-
-  if (query.isLoading) {
-    return (
-      <div className="space-y-4">
-        <AnalysisSkeleton className="h-8 w-48" />
-        <AnalysisSkeleton className="h-28 w-full" />
-        <AnalysisSkeleton className="h-64 w-full" />
-        <AnalysisSkeleton className="h-48 w-full" />
-      </div>
-    );
-  }
-
-  if (query.isError || !data) {
-    return (
-      <AnalysisError
-        title="Treningsanalyse-serveren er ikke tilgjengelig."
-        description={query.error instanceof Error ? query.error.message : undefined}
-        onRetry={() => query.refetch()}
-      />
-    );
-  }
-
-  const quality = data.data_quality_overview;
+  const quality = qualityQuery.data || data?.data_quality_overview;
   const qualityNeedsAttention = Boolean(
     quality && (
       quality.latest_sync?.status === "failed"
@@ -84,6 +92,12 @@ export default function TodayCockpitPage() {
       || quality.activity.unverified_dates.length > 0
     ),
   );
+  const asOf = data?.as_of || new Date().toISOString().slice(0, 10);
+  const pendingText = coachingMessage(data);
+  const recommendationReady = Boolean(
+    (data?.coaching_status === "READY" || data?.coaching_status === "STALE" || !data?.coaching_status)
+    && (data?.recommendation?.workout_type || data?.athlete_state),
+  );
 
   return (
     <div className="space-y-4">
@@ -92,38 +106,63 @@ export default function TodayCockpitPage() {
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
             I dag
           </p>
-          <ConnectionStatus online={!query.isError} asOf={data.as_of} />
+          <ConnectionStatus online={!weekQuery.isError || Boolean(weekQuery.data) || !query.isError} asOf={asOf} />
         </div>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900 capitalize">
-          {formatNorwegianDate(data.as_of)}
+          {formatNorwegianDate(asOf)}
         </h1>
-        {data.training_phase?.phase ? (
+        {data?.training_phase?.phase ? (
           <p className="text-sm text-slate-600">
             Fase: {phaseLabel(String(data.training_phase.phase))}
             {data.goal?.target_event ? ` · Mål: ${String(data.goal.target_event)}` : ""}
+            <InfoTooltip metric="training_phase" />
           </p>
         ) : null}
       </header>
 
-      <AthleteStateCard state={data.athlete_state} />
+      <SectionErrorBoundary title="Siste aktivitet kunne ikke vises.">
+        <LastActivityCard />
+      </SectionErrorBoundary>
 
-      {query.isFetching && !query.isLoading ? (
-        <p className="text-xs text-slate-500" role="status">Oppdaterer dagens oversikt i bakgrunnen…</p>
-      ) : null}
+      <SectionErrorBoundary title="Dagsstatus kunne ikke vises.">
+        {query.isLoading ? <AnalysisSkeleton className="h-28 w-full" /> : null}
+        {data?.athlete_state ? <AthleteStateCard state={data.athlete_state} /> : null}
+        {!query.isLoading && !data?.athlete_state && pendingText ? (
+          <p className="text-sm text-slate-600" role="status">{pendingText}</p>
+        ) : null}
+      </SectionErrorBoundary>
 
-      <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <NextWorkoutCard data={data} />
-        <ExpandableSection title="Hvorfor denne økten?">
-          <WhyThisWorkout
-            explanation={data.decision_explanation}
-            fallbackReasons={data.why}
-            workoutType={data.recommendation?.workout_type}
-            asOfDate={data.as_of}
+      <SectionErrorBoundary title="Anbefalingen kunne ikke vises.">
+        {query.isError ? (
+          <AnalysisError
+            title="Kunne ikke hente dagens anbefaling."
+            description="De øvrige treningsdataene er tilgjengelige."
+            onRetry={() => query.refetch()}
           />
-        </ExpandableSection>
-      </div>
+        ) : null}
+        {query.isLoading ? <AnalysisSkeleton className="h-64 w-full" /> : null}
+        {pendingText && !query.isError ? (
+          <p className="text-sm text-slate-600" role="status">
+            {pendingText}
+            {data?.last_successful_at ? ` Siste vellykkede beregning: ${formatDateNb(data.last_successful_at)}.` : ""}
+          </p>
+        ) : null}
+        {recommendationReady && data ? (
+          <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+            <NextWorkoutCard data={data} />
+            <ExpandableSection title="Hvorfor denne økten?">
+              <WhyThisWorkout
+                explanation={data.decision_explanation}
+                fallbackReasons={data.why}
+                workoutType={data.recommendation?.workout_type}
+                asOfDate={data.as_of}
+              />
+            </ExpandableSection>
+          </div>
+        ) : null}
+      </SectionErrorBoundary>
 
-      {data.warnings && data.warnings.length > 0 ? (
+      {data?.warnings && data.warnings.length > 0 ? (
         <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {data.warnings.slice(0, 3).map((warning) => (
             <p key={warning}>{warningLabel(warning)}</p>
@@ -131,18 +170,31 @@ export default function TodayCockpitPage() {
         </section>
       ) : null}
 
-      {qualityNeedsAttention && quality ? <DataQualityCard overview={quality} forceOpen /> : null}
+      <SectionErrorBoundary title="Ukeplanen kunne ikke vises.">
+        {weekQuery.isLoading ? <AnalysisSkeleton className="h-32 w-full" /> : null}
+        {weekQuery.isError ? (
+          <AnalysisError title="Kunne ikke hente ukeplanen." onRetry={() => weekQuery.refetch()} />
+        ) : null}
+        {weekQuery.data ? (
+          <WeeklyPlanStrip data={{ as_of: asOf, weekly_plan: weekQuery.data }} />
+        ) : data ? (
+          <WeeklyPlanStrip data={data} />
+        ) : null}
+      </SectionErrorBoundary>
 
-      <LastActivityCard />
+      {qualityQuery.isLoading ? <p className="text-sm text-slate-600" role="status">Laster datakvalitet…</p> : null}
+      {qualityNeedsAttention && quality ? <DataQualityCard overview={quality} forceOpen /> : null}
 
       <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
       <RecentAchievements />
 
-      <WeeklyPlanStrip data={data} />
       <InsightFeed data={highlights.data} />
-      <DevelopmentStrip data={data} />
+      {data ? <DevelopmentStrip data={data} /> : null}
 
       {!qualityNeedsAttention && quality ? <DataQualityCard overview={quality} /> : null}
+      {qualityQuery.isError ? (
+        <AnalysisError title="Kunne ikke hente datakvalitet." onRetry={() => qualityQuery.refetch()} />
+      ) : null}
 
       <div className="flex flex-wrap gap-3 text-sm">
         <Link href="/analyse" className="font-medium text-slate-900 underline">

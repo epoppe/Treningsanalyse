@@ -39,7 +39,9 @@ class AdaptiveThresholdServiceTests(unittest.TestCase):
         self.service = AdaptiveThresholdService(self.db, None)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_fallback_lt2_multiplier_when_no_stable_runs(self):
@@ -78,7 +80,9 @@ class NextBestWorkoutServiceTests(unittest.TestCase):
         self.service = NextBestWorkoutService(self.db, None, self.ppap)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_recommends_rest_when_readiness_very_low(self):
@@ -133,7 +137,9 @@ class CoachingBacktestServiceTests(unittest.TestCase):
         self.service = CoachingBacktestService(self.db, None)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_evaluate_period_structure(self):

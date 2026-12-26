@@ -56,6 +56,8 @@ På `/activities/278014698` ble sammendrag, kartgeometri, klassifisering og pres
 
 ## Produksjonsbygg etter endring
 
+Tallene under er 7B.14-bygget. 7B.15-bygget er dokumentert i `docs/END_TO_END_PERFORMANCE.md`.
+
 | Rute | First Load JS |
 | --- | --- |
 | `/` | 136 kB |
@@ -66,6 +68,10 @@ På `/activities/278014698` ble sammendrag, kartgeometri, klassifisering og pres
 | `/segmenter` | 130 kB |
 
 Delt first load er 88,4 kB.
+
+## 7B.15
+
+Etter dynamisk lasting av tunge analysepaneler og `DevelopmentTimeline` ble `/analyse` målt til 137 kB First Load JS. Forsiden `/` ble 150 kB. Initial Analyse-visning hentet catalog, timeseries og development. Periodesammenligning ble hentet først da panelet ble åpnet.
 
 ## Cache-strategi
 

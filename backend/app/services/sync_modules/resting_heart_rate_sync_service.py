@@ -29,12 +29,16 @@ class RestingHeartRateSyncService:
     ) -> None:
         rhr_state = self.sync_service.db.query(SyncState).filter_by(key="resting_heart_rate").first()
         rhr_start_date = start_date
+        floor = datetime.combine(date(2021, 1, 1), datetime.min.time(), tzinfo=timezone.utc)
+        if rhr_start_date < floor:
+            rhr_start_date = floor
         if rhr_state and rhr_state.last_synced_date and not force_refresh_recent:
-            rhr_start_date = max(
-                rhr_start_date,
-                datetime.combine(rhr_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
-                + timedelta(days=1),
-            )
+            if start_date.date() > rhr_state.last_synced_date:
+                rhr_start_date = max(
+                    rhr_start_date,
+                    datetime.combine(rhr_state.last_synced_date, datetime.min.time(), tzinfo=timezone.utc)
+                    + timedelta(days=1),
+                )
 
         existing_rhr_dates = {
             row.measurement_date
@@ -135,12 +139,18 @@ class RestingHeartRateSyncService:
                 if not sync_state_blocked and processed_successfully:
                     last_synced_candidate = current_date.date()
             current_date += timedelta(days=1)
+            if saved > 0 and saved % 25 == 0:
+                try:
+                    self.sync_service.db.commit()
+                except Exception as exc:
+                    self.sync_service.db.rollback()
+                    logger.warning("Kunne ikke mellomlagre hvilepuls: %s", exc)
 
         if last_synced_candidate >= rhr_start_date.date():
             if not rhr_state:
                 rhr_state = SyncState(key="resting_heart_rate")
                 self.sync_service.db.add(rhr_state)
-            if rhr_state.last_synced_date != last_synced_candidate:
+            if rhr_state.last_synced_date is None or last_synced_candidate > rhr_state.last_synced_date:
                 rhr_state.last_synced_date = last_synced_candidate
                 rhr_state.last_synced_at = datetime.now(timezone.utc)
 

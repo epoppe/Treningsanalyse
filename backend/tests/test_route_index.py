@@ -29,7 +29,9 @@ class RouteIndexTests(unittest.TestCase):
         self.service = RouteIndexService(self.storage)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def add_run(self, activity_id, points, distance=5000):

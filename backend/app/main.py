@@ -15,6 +15,7 @@ from .database.migrations import get_schema_version, run_migrations
 from .dependencies import get_db, get_garmin_client, get_data_storage
 from .services.sync_service import SyncService
 from .middleware.cache_headers import CacheHeadersMiddleware
+from .middleware.request_logging import RequestLoggingMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
 
 # Konfigurer logging 
@@ -90,7 +91,18 @@ async def lifespan(app: FastAPI):
         logger.error("Database-migrasjon feilet: %s", exc)
         raise
 
+    repair_task = None
+    try:
+        import asyncio
+        from .services.data_repair.repair_scheduler import maintenance_loop
+
+        repair_task = asyncio.create_task(maintenance_loop(app))
+    except Exception:
+        logger.exception("Kunne ikke starte planlagt datareparasjon")
+
     yield
+    if repair_task is not None:
+        repair_task.cancel()
     logger.info("Stopper applikasjonen...")
 
 # Opprett FastAPI app
@@ -108,6 +120,7 @@ app.add_middleware(
 # Sikkerhetsheaders + HTTP Cache Headers
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(CacheHeadersMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
 
 _allowed_hosts = settings.allowed_host_list()
 if _allowed_hosts:

@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models.activity import Activity, ActivityType
 from .training_effect_values import (
@@ -243,48 +243,97 @@ def recover_training_effect_from_local_sources(
     *,
     data_dir: Optional[Path] = None,
     limit: Optional[int] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    activity_ids: Optional[list[str]] = None,
+    selected_metrics: Optional[list[str]] = None,
+    missing_only: bool = True,
+    batch_size: int = 100,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    query = db.query(Activity).options(joinedload(Activity.activity_type)).order_by(Activity.start_time.asc())
-    activities = query.all()
+    from datetime import datetime, timedelta
+
+    selected = set(selected_metrics or ["aerobic_te", "anaerobic_te", "garmin_training_load", "explicit_epoc"])
+    query = (
+        db.query(Activity)
+        .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+        .order_by(Activity.start_time.asc())
+    )
+    if activity_ids:
+        query = query.filter(Activity.activity_id.in_(list(activity_ids)))
+    if start_date is not None:
+        query = query.filter(Activity.start_time >= datetime.combine(start_date, datetime.min.time()) - timedelta(days=1))
+    if end_date is not None:
+        query = query.filter(Activity.start_time <= datetime.combine(end_date, datetime.max.time()) + timedelta(days=1))
     examined = 0
     recovered_local = 0
     recovered_fit = 0
-    for activity in activities:
-        needs = (
-            parse_training_effect(activity.total_training_effect) is None
-            or parse_training_effect(activity.total_anaerobic_training_effect) is None
-        )
-        if not needs:
+    preview_recoverable = 0
+    loaded_detailed = 0
+    loaded_fit = 0
+    for activity in query.yield_per(max(1, batch_size)):
+        day = activity.local_start_date or (activity.start_time.date() if activity.start_time else None)
+        if start_date is not None and day is not None and day < start_date:
+            continue
+        if end_date is not None and day is not None and day > end_date:
+            continue
+        needs = False
+        if "aerobic_te" in selected and parse_training_effect(activity.total_training_effect) is None:
+            needs = True
+        if "anaerobic_te" in selected and parse_training_effect(activity.total_anaerobic_training_effect) is None:
+            needs = True
+        if "garmin_training_load" in selected and activity.garmin_training_load is None:
+            needs = True
+        if "explicit_epoc" in selected and activity.epoc is None:
+            needs = True
+        if missing_only and not needs:
             continue
         examined += 1
+        loaded_detailed += 1
         local = inspect_local_activity_sources(activity)
+        if dry_run:
+            if any(local.get(key) is not None for key in ("aerobic", "anaerobic", "epoc", "training_load")):
+                preview_recoverable += 1
+            if limit is not None and examined >= limit:
+                break
+            continue
         changed = apply_recovered_activity_metrics(
             activity,
-            aerobic=local["aerobic"],
-            anaerobic=local["anaerobic"],
-            epoc=local["epoc"],
-            training_load=local["training_load"],
+            aerobic=local["aerobic"] if "aerobic_te" in selected else None,
+            anaerobic=local["anaerobic"] if "anaerobic_te" in selected else None,
+            epoc=local["epoc"] if "explicit_epoc" in selected else None,
+            training_load=local["training_load"] if "garmin_training_load" in selected else None,
         )
         if any(changed.values()):
             recovered_local += 1
         elif data_dir is not None:
             for fit_path in local_fit_candidates(str(activity.activity_id), data_dir):
+                loaded_fit += 1
                 fit = inspect_fit_session(fit_path)
                 changed = apply_recovered_activity_metrics(
                     activity,
-                    aerobic=fit["aerobic"],
-                    anaerobic=fit["anaerobic"],
-                    epoc=fit["epoc"],
-                    training_load=fit["training_load"],
+                    aerobic=fit["aerobic"] if "aerobic_te" in selected else None,
+                    anaerobic=fit["anaerobic"] if "anaerobic_te" in selected else None,
+                    epoc=fit["epoc"] if "explicit_epoc" in selected else None,
+                    training_load=fit["training_load"] if "garmin_training_load" in selected else None,
                 )
                 if any(changed.values()):
                     recovered_fit += 1
                     break
         if limit is not None and examined >= limit:
             break
-    db.commit()
-    coverage = build_training_effect_coverage(db)
+        if examined % max(1, batch_size) == 0:
+            db.flush()
+    if not dry_run:
+        db.commit()
+    bounded = start_date is not None or end_date is not None or bool(activity_ids)
+    coverage = {"total_activity_count": examined, "bounded": True} if bounded else build_training_effect_coverage(db)
     coverage["recovered_from_local_data_count"] = recovered_local
     coverage["recovered_from_fit_count"] = recovered_fit
     coverage["examined_missing_count"] = examined
+    coverage["preview_recoverable_count"] = preview_recoverable
+    coverage["loaded_detailed_metrics_count"] = loaded_detailed
+    coverage["loaded_fit_count"] = loaded_fit
+    coverage["dry_run"] = dry_run
+    coverage["garmin_calls"] = 0
     return coverage

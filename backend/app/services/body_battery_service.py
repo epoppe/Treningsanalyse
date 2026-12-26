@@ -28,9 +28,40 @@ class BodyBatteryService:
             end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
             
             logger.info(f"Synkroniserer Body Battery-data fra {start_date} til {end_date}")
-            
-            # Hent Body Battery-data fra Garmin
-            body_battery_data = await self.garmin_client.get_body_battery_range(start_dt, end_dt)
+
+            existing_dates = {
+                row[0]
+                for row in db.query(BodyBattery.date)
+                .filter(BodyBattery.date >= start_dt, BodyBattery.date <= end_dt)
+                .all()
+            }
+            missing_days = []
+            cursor = start_dt
+            while cursor <= end_dt:
+                if cursor not in existing_dates:
+                    missing_days.append(cursor)
+                cursor += timedelta(days=1)
+            logger.info(
+                "Body Battery hopper over %s lokale dager og henter %s manglende dager",
+                len(existing_dates),
+                len(missing_days),
+            )
+            if not missing_days:
+                return {
+                    "message": "Body Battery-synkronisering fullført",
+                    "synced_records": 0,
+                    "updated_records": 0,
+                    "skipped_records": len(existing_dates),
+                    "total_processed": 0,
+                }
+
+            body_battery_data = []
+            for day in missing_days:
+                data = await self.garmin_client.get_body_battery_data(
+                    datetime.combine(day, datetime.min.time())
+                )
+                if data:
+                    body_battery_data.append(data)
             
             if not body_battery_data:
                 logger.warning("Ingen Body Battery-data funnet fra Garmin")
@@ -127,6 +158,8 @@ class BodyBatteryService:
                         )
                         db.add(new_record)
                         synced_count += 1
+                    if (synced_count + updated_count) > 0 and (synced_count + updated_count) % 25 == 0:
+                        db.commit()
                     
                 except Exception as e:
                     logger.error(f"Feil ved synkronisering av Body Battery-data for {day_data.get('date', 'ukjent dato')}: {e}")

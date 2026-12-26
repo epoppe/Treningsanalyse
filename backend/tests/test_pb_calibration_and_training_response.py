@@ -30,7 +30,9 @@ class PbProbabilityCalibrationTests(unittest.TestCase):
         self.decision = CoachingDecisionMetricsService(self.db, self.ppap)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _race(self, activity_id: str, day: date, duration_s: float, distance_m: float, name: str = "5k race"):

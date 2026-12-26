@@ -7,7 +7,7 @@ from statistics import mean, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..database.models import HRV
 from ..database.models.activity import Activity
@@ -46,28 +46,28 @@ class CoachingDecisionMetricsService:
         self.db = db
         self._ppap = ppap
 
-    def get_consistency_score(self, day: date, window_days: int = CONSISTENCY_WINDOW_DAYS) -> Optional[float]:
-        start = day - timedelta(days=window_days - 1)
-        rows = (
-            self.db.query(func.date(Activity.start_time))
+    def running_training_dates(self, start: date, end: date) -> set[date]:
+        activities = (
+            self.db.query(Activity)
+            .options(joinedload(Activity.activity_type))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= day,
+                    func.date(Activity.start_time) <= end,
                 )
             )
-            .distinct()
             .all()
         )
-        training_days = 0
-        for row in rows:
-            activities = (
-                self.db.query(Activity)
-                .filter(func.date(Activity.start_time) == row[0])
-                .all()
-            )
-            if any(is_running_activity(a) for a in activities):
-                training_days += 1
+        training_dates: set[date] = set()
+        for activity in activities:
+            if not is_running_activity(activity) or activity.start_time is None:
+                continue
+            training_dates.add(activity.start_time.date())
+        return training_dates
+
+    def get_consistency_score(self, day: date, window_days: int = CONSISTENCY_WINDOW_DAYS) -> Optional[float]:
+        start = day - timedelta(days=window_days - 1)
+        training_days = len(self.running_training_dates(start, day))
         return round(training_days / window_days * 100.0, 1)
 
     def get_fitness_gain_rate(self, day: date) -> Optional[float]:

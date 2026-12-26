@@ -250,6 +250,7 @@ def get_development(
         trends = TrendAnalysisService(db, storage).analyze_all(
             end_date=end,
             windows=windows,
+            metrics=[spec["metric"] for spec in DOMAIN_METRICS],
         )
         metrics = trends.get("metrics") or {}
         domains: List[Dict[str, Any]] = []
@@ -1267,7 +1268,9 @@ def get_change_aligned(
     }.get(metric, metric)
     try:
         trends = TrendAnalysisService(db, storage).analyze_all(
-            end_date=end, windows=(window_days,)
+            end_date=end,
+            windows=(window_days,),
+            metrics=[legacy] if legacy in METRIC_FETCHERS else None,
         )
         block = ((trends.get("metrics") or {}).get(legacy) or {}).get(window) or {}
         change = block.get("change_point") or {}
@@ -1345,6 +1348,7 @@ def get_highlights(
         trends = TrendAnalysisService(db, storage).analyze_all(
             end_date=end,
             windows=(window_days,),
+            metrics=[spec["metric"] for spec in DOMAIN_METRICS],
         )
         highlights: List[Dict[str, Any]] = []
         for metric, windows in (trends.get("metrics") or {}).items():

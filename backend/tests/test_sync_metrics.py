@@ -57,7 +57,9 @@ class RefreshMetricsAfterTeSyncTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     @patch.object(SyncMetricsService, "_recalculate_performance_snapshots_once")
@@ -117,7 +119,9 @@ class TreadmillDerivedMetricsTests(unittest.TestCase):
         self.metrics = SyncMetricsService(self.sync_service)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _seed_treadmill_activity(self, activity_id: str = "9001"):

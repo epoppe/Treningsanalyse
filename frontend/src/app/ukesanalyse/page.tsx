@@ -47,7 +47,9 @@ const TIME_FILTERS: Array<{ id: string; label: string }> = [
   { id: '6m', label: 'Siste 6 mnd' },
   { id: 'ytd', label: 'År til dato' },
   { id: '12m', label: 'Siste 12 mnd' },
-  { id: '3y', label: 'Siste 3 år' },
+  { id: '24m', label: 'Siste 24 mnd' },
+  { id: 'year', label: 'Kalenderår' },
+  { id: 'custom', label: 'Egendefinert' },
   { id: 'all', label: 'All historikk' },
 ];
 
@@ -55,45 +57,47 @@ export default function RunningEconomyPage() {
   const dispatch = useDispatch<AppDispatch>();
   const activities = useSelector(selectAllActivities);
   const status = useSelector(selectActivitiesStatus);
-  const [timeFilter, setTimeFilter] = useState('all');
+  const [timeFilter, setTimeFilter] = useState('12m');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
 
   // Callback for å oppdatere data når synkronisering er fullført
   const handleSyncComplete = useCallback(() => {
-    console.log('[RunningEconomy] Synkronisering fullført, henter aktiviteter fra 2010...');
     const end = new Date();
+    const start = new Date();
+    start.setFullYear(end.getFullYear() - 1);
     dispatch(fetchActivitiesByDateRange({
-      startDate: '2010-01-01',
+      startDate: timeFilter === 'all' ? '2010-01-01' : start.toISOString().split('T')[0],
       endDate: end.toISOString().split('T')[0],
       forceRefresh: true,
     }));
-  }, [dispatch]);
+  }, [dispatch, timeFilter]);
 
-  // Lytter etter synkroniseringshendelser
   useSyncListener(handleSyncComplete);
 
-  // Hent aktiviteter fra 2010 for løpsøkonomi-visualisering
   useEffect(() => {
-    const loadActivities = () => {
-      const end = new Date();
-      const endStr = end.toISOString().split('T')[0];
-      console.log('[RunningEconomy] Henter aktiviteter fra 2010-01-01 til', endStr);
+    const end = new Date();
+    const start = new Date();
+    if (timeFilter === '3m') start.setMonth(end.getMonth() - 3);
+    else if (timeFilter === '6m') start.setMonth(end.getMonth() - 6);
+    else if (timeFilter === '24m' || timeFilter === '3y') start.setFullYear(end.getFullYear() - (timeFilter === '24m' ? 2 : 3));
+    else if (timeFilter === 'ytd' || timeFilter === 'year') start.setMonth(0, 1);
+    else if (timeFilter === 'all') start.setFullYear(2010, 0, 1);
+    else if (timeFilter === 'custom' && customFrom && customTo) {
       dispatch(fetchActivitiesByDateRange({
-        startDate: '2010-01-01',
-        endDate: endStr,
+        startDate: customFrom,
+        endDate: customTo,
         forceRefresh: false,
       }));
-    };
+      return;
+    } else start.setFullYear(end.getFullYear() - 1);
 
-    loadActivities();
-
-    const handleFocus = () => {
-      console.log('[RunningEconomy] Side fikk fokus, oppdaterer aktiviteter fra 2010...');
-      loadActivities();
-    };
-
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [dispatch]);
+    dispatch(fetchActivitiesByDateRange({
+      startDate: start.toISOString().split('T')[0],
+      endDate: end.toISOString().split('T')[0],
+      forceRefresh: false,
+    }));
+  }, [dispatch, timeFilter, customFrom, customTo]);
 
   const filteredActivities = useMemo(() => {
     const now = new Date();
@@ -112,8 +116,17 @@ export default function RunningEconomyPage() {
       case '12m':
         startDate.setFullYear(now.getFullYear() - 1);
         break;
+      case '24m':
+        startDate.setFullYear(now.getFullYear() - 2);
+        break;
       case '3y':
         startDate.setFullYear(now.getFullYear() - 3);
+        break;
+      case 'year':
+        startDate = new Date(now.getFullYear(), 0, 1);
+        break;
+      case 'custom':
+        startDate = customFrom ? new Date(customFrom) : startDate;
         break;
       case 'all':
         startDate = new Date(0); // Epoch
@@ -123,7 +136,7 @@ export default function RunningEconomyPage() {
     }
     
     return activities.filter(a => new Date(a.startTimeLocal) >= startDate && a.activityType?.typeKey?.includes('running'));
-  }, [activities, timeFilter]);
+  }, [activities, timeFilter, customFrom]);
 
   if (status === 'loading') {
     return <PageContainer>Laster inn data...</PageContainer>;
@@ -151,6 +164,12 @@ export default function RunningEconomyPage() {
             {filter.label}
           </LegacyChartToggle>
         ))}
+        {timeFilter === 'custom' ? (
+          <>
+            <input type="date" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} aria-label="Fra dato" />
+            <input type="date" value={customTo} onChange={(event) => setCustomTo(event.target.value)} aria-label="Til dato" />
+          </>
+        ) : null}
       </ButtonContainer>
 
       {runningActivities.length === 0 ? (

@@ -349,6 +349,55 @@ async def _finalize_sync_job(
             "label": "Delvis fullført" if outcome["sync_status"] == "PARTIAL_SUCCESS" else "Fullført",
         } if ok else None,
     })
+    if ok:
+        asyncio.create_task(_schedule_post_sync_repair(activity_ids, start_date, end_date, storage))
+
+
+async def _schedule_post_sync_repair(activity_ids, start_date, end_date, storage) -> None:
+    """Lokal reparasjon etter synk. Starter ikke en ny reparasjon hvis én allerede kjører."""
+    from ..services.data_repair.repair_repository import active_job
+    from ..services.data_repair.repair_service import DataRepairService
+
+    db = SessionLocal()
+    try:
+        if active_job(db) is not None:
+            return
+        from ..main import app
+        from ..services.sync_lock_service import GLOBAL_SYNC_LOCK, is_locked
+
+        garmin_client = getattr(app.state, "garmin_client", None)
+        lock_held = is_locked(db, GLOBAL_SYNC_LOCK)
+        service = DataRepairService(db, garmin_client=None if lock_held else garmin_client, storage=storage)
+        started = service.start({
+            "start_date": start_date.date().isoformat() if hasattr(start_date, "date") else str(start_date)[:10],
+            "end_date": end_date.date().isoformat() if hasattr(end_date, "date") else str(end_date)[:10],
+            "activity_ids": activity_ids or None,
+            "local_only": lock_held or garmin_client is None,
+            "allow_garmin": not lock_held and garmin_client is not None,
+            "max_garmin_calls": 20,
+            "recalculate": True,
+            "mode": "post_sync",
+        })
+        if not started.get("reused"):
+            job_id = started["job_id"]
+
+            def _run() -> None:
+                worker = SessionLocal()
+                try:
+                    worker_service = DataRepairService(
+                        worker,
+                        garmin_client=None if lock_held else garmin_client,
+                        storage=storage,
+                    )
+                    asyncio.run(worker_service.execute_job(job_id))
+                finally:
+                    worker.close()
+
+            await asyncio.to_thread(_run)
+    except Exception:
+        logger.exception("Etterfølgende datareparasjon feilet")
+    finally:
+        db.close()
 
 
 @router.get("/garmin-status")
@@ -1672,7 +1721,12 @@ async def run_garmin_history_backfill(
             resume=bool(payload.get("resume")),
             progress_callback=_progress,
         )
-        status = "failed" if result.get("status") == "failed" else "completed"
+        if result.get("status") == "failed":
+            status = "failed"
+        elif result.get("status") == "stopped":
+            status = "stopped"
+        else:
+            status = "completed"
         sync_jobs[job_id].update({
             "status": status,
             "message": result.get("stopped_reason") or "Historisk etterfylling fullført",

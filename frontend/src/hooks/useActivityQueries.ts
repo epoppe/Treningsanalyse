@@ -5,6 +5,8 @@ import type { Activity } from "@/types";
 import type { AsyncLoadState } from "@/utils/metricState";
 
 export const activityKeys = {
+  all: ["activity"] as const,
+  latest: () => ["activity", "latest"] as const,
   summary: (id: string) => ["activity", id, "summary"] as const,
   details: (id: string) => ["activity", id, "details"] as const,
   list: (params: string) => ["activity", "list", params] as const,
@@ -70,9 +72,9 @@ export function useActivitySearch(query: string, enabled = true) {
 
 export function useLatestActivity() {
   return useQuery({
-    queryKey: ["activity", "latest"],
-    queryFn: async () => {
-      const response = await fetch("/api/activities?limit=1&offset=0");
+    queryKey: activityKeys.latest(),
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/activities?limit=1&offset=0", { signal });
       if (!response.ok) throw new Error("Kunne ikke hente siste aktivitet");
       const data = await response.json();
       return Array.isArray(data) && data[0] ? (data[0] as Activity) : null;

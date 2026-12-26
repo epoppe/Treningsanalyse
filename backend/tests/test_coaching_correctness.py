@@ -46,7 +46,9 @@ class CoachingCorrectnessTests(unittest.TestCase):
         self.day = date(2026, 5, 1)
 
     def tearDown(self):
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _activity(self, aid: str, day: date, *, speed=3.2, hr=140, tss=50.0, ascent=10.0, distance=8000.0):

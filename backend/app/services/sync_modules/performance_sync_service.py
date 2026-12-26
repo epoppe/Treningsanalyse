@@ -115,6 +115,8 @@ class PerformanceSyncService:
         """Utled grade-adjusted speed fra FIT når Garmin summary mangler feltet."""
         if activity.avg_grade_adjusted_speed is not None:
             return False
+        if self.analysis_service is None:
+            return False
         try:
             result = self.analysis_service.calculate_grade_adjusted_speed(
                 int(activity.activity_id),
@@ -225,6 +227,8 @@ class PerformanceSyncService:
                 failed_count += 1
 
             current_day += timedelta(days=1)
+            if updated_count > 0 and updated_count % 25 == 0:
+                self.db.commit()
 
         self.db.commit()
         try:

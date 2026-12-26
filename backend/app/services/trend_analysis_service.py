@@ -19,9 +19,19 @@ from .temporal_metric_contract import (
     contract_for_trend,
     effective_sample_count,
     personal_noise_threshold,
+    present_value,
 )
+from .phase_timing import measure_phase
+
+_TREND_RESULT_CACHE: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 
 TrendDirection = str  # improving|stable|declining|uncertain
+
+
+def json_copy(payload: Dict[str, Any]) -> Dict[str, Any]:
+    import copy
+
+    return copy.deepcopy(payload)
 
 TREND_WINDOWS_DAYS = (7, 28, 90, 365)
 
@@ -61,6 +71,7 @@ class TrendAnalysisService:
         self.storage = storage
         self._derived = derived or McpDerivedMetricsService(db, storage)
         self._ppap = self._derived._ppap
+        self._series_cache: Dict[Tuple[str, date, date], List[Tuple[date, float]]] = {}
 
     def analyze_metric(
         self,
@@ -79,24 +90,48 @@ class TrendAnalysisService:
         *,
         end_date: Optional[date] = None,
         windows: Tuple[int, ...] = TREND_WINDOWS_DAYS,
+        metrics: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         end = end_date or date.today()
-        trends: Dict[str, Dict[str, Any]] = {}
-        for metric in METRIC_FETCHERS:
-            trends[metric] = {}
-            for window in windows:
-                if not self._window_applicable(metric, window):
+        selected = list(metrics) if metrics else list(METRIC_FETCHERS)
+        stamp = self._trend_data_stamp()
+        cache_key = (end.isoformat(), tuple(windows), tuple(selected), stamp if stamp != "unknown" else str(id(self.db)))
+        cached = _TREND_RESULT_CACHE.get(cache_key)
+        if cached is not None:
+            return json_copy(cached)
+        with measure_phase("TrendAnalysisService.analyze_all"):
+            longest = max(windows) if windows else 28
+            self._ppap.prime_load_series(end - timedelta(days=longest - 1), end)
+            trends: Dict[str, Dict[str, Any]] = {}
+            for metric in selected:
+                trends[metric] = {}
+                applicable = [window for window in windows if self._window_applicable(metric, window)]
+                if not applicable:
                     continue
-                trends[metric][f"{window}d"] = self.analyze_metric(
-                    metric,
-                    end_date=end,
-                    window_days=window,
-                )
-        return {
-            "end_date": end.isoformat(),
-            "windows_days": list(windows),
-            "metrics": trends,
-        }
+                longest_metric = max(applicable)
+                full_start = end - timedelta(days=longest_metric - 1)
+                series = self._fetch_series(metric, full_start, end)
+                for window in applicable:
+                    start = end - timedelta(days=window - 1)
+                    sliced = [(day, value) for day, value in series if start <= day <= end]
+                    trends[metric][f"{window}d"] = self._compute_trend(metric, sliced, start, end, window)
+            payload = {
+                "end_date": end.isoformat(),
+                "windows_days": list(windows),
+                "metrics": trends,
+            }
+        _TREND_RESULT_CACHE[cache_key] = payload
+        if len(_TREND_RESULT_CACHE) > 32:
+            _TREND_RESULT_CACHE.pop(next(iter(_TREND_RESULT_CACHE)))
+        return json_copy(payload)
+
+    def _trend_data_stamp(self) -> str:
+        try:
+            from .dashboard_data_version import collect_versions
+
+            return collect_versions(self.db)["data_version"]
+        except Exception:
+            return "unknown"
 
     def series_for_metric(
         self,
@@ -122,6 +157,10 @@ class TrendAnalysisService:
         start: date,
         end: date,
     ) -> List[Tuple[date, float]]:
+        cache_key = (metric, start, end)
+        cached = self._series_cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
         custom = {
             "durability": self._durability_series,
             "lactate_threshold_hr": lambda s, e: self._lt_series(s, e, "hr"),
@@ -130,15 +169,22 @@ class TrendAnalysisService:
             "sleep_score": self._sleep_score_series,
         }
         if metric in custom:
-            return custom[metric](start, end)
+            points = custom[metric](start, end)
+            self._series_cache[cache_key] = list(points)
+            return points
 
         metric_key = METRIC_FETCHERS.get(metric)
         if not metric_key or metric_key.startswith("__custom"):
             return []
 
         definition = self._derived.metric_definition(metric_key)
-        if definition and definition.get("scope") == "snapshot":
-            return self._daily_value_series(metric_key, start, end)
+        if definition and definition.get("scope") in {"snapshot", "daily"}:
+            points = self._batched_snapshot_series(metric_key, start, end)
+            if points is None and definition.get("scope") == "snapshot":
+                points = self._daily_value_series(metric_key, start, end)
+            if points is not None:
+                self._series_cache[cache_key] = list(points)
+                return points
 
         result = self._derived.query_timeseries(
             metric_key,
@@ -158,6 +204,112 @@ class TrendAnalysisService:
             except (TypeError, ValueError):
                 continue
         points.sort(key=lambda item: item[0])
+        self._series_cache[cache_key] = list(points)
+        return points
+
+    def _batched_snapshot_series(
+        self,
+        metric_key: str,
+        start: date,
+        end: date,
+    ) -> Optional[List[Tuple[date, float]]]:
+        if metric_key in {"fitness.ctl", "fitness.atl", "fitness.tsb", "fitness.form"}:
+            self._ppap.prime_load_series(start, end)
+            getter = {
+                "fitness.ctl": self._ppap.get_ctl,
+                "fitness.atl": self._ppap.get_atl,
+                "fitness.tsb": self._ppap.get_tsb,
+                "fitness.form": self._ppap.get_tsb,
+            }[metric_key]
+            points: List[Tuple[date, float]] = []
+            current = start
+            while current <= end:
+                value = getter(current)
+                if value is not None:
+                    points.append((current, float(value)))
+                current += timedelta(days=1)
+            return points
+        if metric_key in {"fitness.ef_30d", "fitness.ef_60d", "fitness.ef_90d"}:
+            window = int(metric_key.rsplit("_", 1)[-1].replace("d", ""))
+            return self._rolling_activity_median(start, end, window)
+        if metric_key in {"cardio.hrv_7d", "cardio.hrv_30d", "cardio.hrv_90d"}:
+            window = int(metric_key.rsplit("_", 1)[-1].replace("d", ""))
+            return self._rolling_hrv_mean(start, end, window)
+        if metric_key == "running.critical_speed":
+            return self._critical_speed_series(start, end)
+        if metric_key == "consistency.score":
+            return self._consistency_series(start, end)
+        return None
+
+    def _rolling_activity_median(self, start: date, end: date, window: int) -> List[Tuple[date, float]]:
+        from sqlalchemy import and_, func
+
+        from ..database.models.activity import Activity
+
+        lookback = start - timedelta(days=window - 1)
+        rows = (
+            self.db.query(func.date(Activity.start_time), Activity.avg_efficiency_factor)
+            .filter(
+                and_(
+                    func.date(Activity.start_time) >= lookback,
+                    func.date(Activity.start_time) <= end,
+                    Activity.avg_efficiency_factor.isnot(None),
+                )
+            )
+            .all()
+        )
+        by_day: Dict[date, List[float]] = {}
+        for day_raw, value in rows:
+            if day_raw is None or value is None:
+                continue
+            day = day_raw if isinstance(day_raw, date) else date.fromisoformat(str(day_raw)[:10])
+            by_day.setdefault(day, []).append(float(value))
+        points: List[Tuple[date, float]] = []
+        current = start
+        while current <= end:
+            values: List[float] = []
+            cursor = current - timedelta(days=window - 1)
+            while cursor <= current:
+                values.extend(by_day.get(cursor, []))
+                cursor += timedelta(days=1)
+            if values:
+                points.append((current, round(median(values), 6)))
+            current += timedelta(days=1)
+        return points
+
+    def _rolling_hrv_mean(self, start: date, end: date, window: int) -> List[Tuple[date, float]]:
+        from sqlalchemy import and_
+
+        from ..database.models import HRV
+
+        lookback = start - timedelta(days=window - 1)
+        rows = (
+            self.db.query(HRV.measurement_date, HRV.rmssd)
+            .filter(
+                and_(
+                    HRV.measurement_date >= lookback,
+                    HRV.measurement_date <= end,
+                    HRV.rmssd.isnot(None),
+                )
+            )
+            .all()
+        )
+        by_day: Dict[date, List[float]] = {}
+        for row in rows:
+            if row.rmssd is None or row.measurement_date is None:
+                continue
+            by_day.setdefault(row.measurement_date, []).append(float(row.rmssd))
+        points: List[Tuple[date, float]] = []
+        current = start
+        while current <= end:
+            values: List[float] = []
+            cursor = current - timedelta(days=window - 1)
+            while cursor <= current:
+                values.extend(by_day.get(cursor, []))
+                cursor += timedelta(days=1)
+            if values:
+                points.append((current, round(sum(values) / len(values), 1)))
+            current += timedelta(days=1)
         return points
 
     def _daily_value_series(
@@ -212,14 +364,74 @@ class TrendAnalysisService:
                 points.append((row.sleep_date, float(score)))
         return points
 
-    def _durability_series(self, start: date, end: date) -> List[Tuple[date, float]]:
+    def _critical_speed_series(self, start: date, end: date) -> List[Tuple[date, float]]:
+        if self.storage is None:
+            return []
+        points: List[Tuple[date, float]] = []
+        for day, cs, w_prime in self._ppap._perf_service().critical_speed_series(start, end):
+            self._ppap._critical_speed_cache[day] = (None, None) if cs is None else (cs, w_prime)
+            value = present_value("running.critical_speed", cs)
+            if value is not None:
+                points.append((day, float(value)))
+        return points
+
+    def _consistency_series(self, start: date, end: date) -> List[Tuple[date, float]]:
+        from .coaching_decision_metrics_service import CONSISTENCY_WINDOW_DAYS
+
         coaching = CoachingDecisionMetricsService(self.db, self._ppap)
+        lookback = start - timedelta(days=CONSISTENCY_WINDOW_DAYS - 1)
+        training_dates = coaching.running_training_dates(lookback, end)
         points: List[Tuple[date, float]] = []
         current = start
         while current <= end:
-            value = coaching.get_durability_score(current)
-            if value is not None:
-                points.append((current, float(value)))
+            window_start = current - timedelta(days=CONSISTENCY_WINDOW_DAYS - 1)
+            training_days = sum(1 for day in training_dates if window_start <= day <= current)
+            points.append((current, round(training_days / CONSISTENCY_WINDOW_DAYS * 100.0, 1)))
+            current += timedelta(days=1)
+        return points
+
+    def _durability_series(self, start: date, end: date) -> List[Tuple[date, float]]:
+        from sqlalchemy import and_, func
+
+        from ..database.models.activity import Activity
+        from ..utils.activity_filters import is_running_activity
+        from .coaching_decision_metrics_service import LONG_RUN_MIN_DURATION_S
+
+        coaching = CoachingDecisionMetricsService(self.db, self._ppap)
+        activities = (
+            self.db.query(Activity)
+            .filter(
+                and_(
+                    func.date(Activity.start_time) >= start - timedelta(days=90),
+                    func.date(Activity.start_time) <= end,
+                    Activity.duration.isnot(None),
+                    Activity.duration >= LONG_RUN_MIN_DURATION_S,
+                )
+            )
+            .order_by(Activity.start_time.desc())
+            .all()
+        )
+        long_runs = [activity for activity in activities if is_running_activity(activity)]
+        points: List[Tuple[date, float]] = []
+        current = start
+        while current <= end:
+            window_start = current - timedelta(days=90)
+            runs = [
+                activity
+                for activity in long_runs
+                if activity.start_time is not None
+                and window_start <= activity.start_time.date() <= current
+            ]
+            components: List[float] = []
+            for activity in runs[:5]:
+                if activity.fatigue_resistance_score is not None:
+                    components.append(float(activity.fatigue_resistance_score))
+                    continue
+                quality = coaching.compute_long_run_quality(activity)
+                if quality is not None:
+                    components.append(quality)
+            if components:
+                points.append((current, round(sum(components) / len(components), 1)))
             current += timedelta(days=7)
         return points
 

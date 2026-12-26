@@ -32,6 +32,7 @@ from .coaching_health_service import CoachingHealthService
 from .plan_stability import PlanRobustnessService, PlanStabilityService
 from .personalization_evidence_policy import PersonalizationEvidencePolicy
 from .evidence_quality_propagation import apply_data_quality_to_evidence
+from .phase_timing import measure_phase
 
 
 def latest_execution_on_or_before(db: Session, day: date):
@@ -164,23 +165,26 @@ class CoachingOrchestrator:
         detail_level = coerce_enum(DetailLevel, detail, DetailLevel.CONCISE)
         key = cache_key(as_of_date=day, include_treadmill=include_treadmill, goal=goal)
 
-        health = get_or_set(
-            "model_health",
-            key,
-            lambda: CoachingModelHealthService(self.db, self.storage).assess(day),
-        )
-        state = get_or_set(
-            "athlete_state",
-            key,
-            lambda: AthleteStateService(self.db, self.storage, self._ppap).build_state(day),
-        )
+        with measure_phase("CoachingModelHealthService.assess"):
+            health = get_or_set(
+                "model_health",
+                key,
+                lambda: CoachingModelHealthService(self.db, self.storage).assess(day),
+            )
+        with measure_phase("AthleteStateService.build_state"):
+            state = get_or_set(
+                "athlete_state",
+                key,
+                lambda: AthleteStateService(self.db, self.storage, self._ppap).build_state(day),
+            )
         next_svc = NextBestWorkoutService(self.db, self.storage, self._ppap, goal=goal)
-        recommendation = next_svc.recommend(
-            day,
-            include_treadmill=include_treadmill,
-            goal=goal,
-            model_health=health.get("status"),
-        )
+        with measure_phase("NextBestWorkoutService.recommend"):
+            recommendation = next_svc.recommend(
+                day,
+                include_treadmill=include_treadmill,
+                goal=goal,
+                model_health=health.get("status"),
+            )
         # Separate uncertainty semantics
         data_quality = self._data_quality(state, health, recommendation)
         evidence_strength = float(recommendation.get("evidence_strength") or 0.0)
@@ -190,11 +194,12 @@ class CoachingOrchestrator:
             or recommendation.get("confidence")
             or 0.0
         )
-        system_health = get_or_set(
-            "system_health",
-            key,
-            lambda: CoachingHealthService(self.db, self._ppap).report(day),
-        )
+        with measure_phase("CoachingHealthService.report"):
+            system_health = get_or_set(
+                "system_health",
+                key,
+                lambda: CoachingHealthService(self.db, self._ppap).report(day),
+            )
         freshness = (system_health.get("checks") or {}).get("data_freshness") or {}
         quality_adj = apply_data_quality_to_evidence(
             evidence_strength,
@@ -222,20 +227,22 @@ class CoachingOrchestrator:
         if persist and update_calibration:
             CalibrationSnapshotService(self.db).update_from_calibration(as_of_date=day, commit=commit)
 
-        weekly = WeeklyPlanService(self.db, self.storage, self._ppap, goal=goal).build(
-            day,
-            goal=goal,
-            include_treadmill=include_treadmill,
-            persist=persist,
-            next_rec=recommendation,
-            commit=commit,
-        )
-        adaptation = PlanAdaptationService(self.db, self.storage, self._ppap, goal=goal).assess(
-            day,
-            plan=weekly,
-            persist=persist,
-            commit=commit,
-        )
+        with measure_phase("WeeklyPlanService.build"):
+            weekly = WeeklyPlanService(self.db, self.storage, self._ppap, goal=goal).build(
+                day,
+                goal=goal,
+                include_treadmill=include_treadmill,
+                persist=persist,
+                next_rec=recommendation,
+                commit=commit,
+            )
+        with measure_phase("PlanAdaptationService.assess"):
+            adaptation = PlanAdaptationService(self.db, self.storage, self._ppap, goal=goal).assess(
+                day,
+                plan=weekly,
+                persist=persist,
+                commit=commit,
+            )
 
         ledger = RecommendationLedgerService(self.db)
         recorded = None
@@ -287,33 +294,37 @@ class CoachingOrchestrator:
         projected = ProjectedAthleteStateService(self.db, self.storage, self._ppap).project(
             day, day + timedelta(days=6), planned_sessions=weekly.get("sessions") or []
         )
-        stability = PersonalizationStabilityService(self.db).assess(as_of_date=day)
+        with measure_phase("PersonalizationStabilityService.assess"):
+            stability = PersonalizationStabilityService(self.db).assess(as_of_date=day)
         registry = CoachingModelRegistry(self.db).get_active("ranker")
-        explanation = DecisionExplanationService().build(
-            recommendation,
-            context={
-                "tsb": (recommendation.get("context_summary") or {}).get("tsb"),
-                "readiness": (recommendation.get("context_summary") or {}).get("readiness"),
-                "hrv_delta_pct": (recommendation.get("context_summary") or {}).get("hrv_delta_pct"),
-                "as_of_date": day,
-                "metric_ages": {},
-                "data_freshness": freshness,
-                "data_quality": data_quality,
-                "evidence_strength": evidence_strength,
-                "decision_confidence": decision_confidence,
-            },
-            as_of=day.isoformat(),
-        )
+        with measure_phase("DecisionExplanationService.build"):
+            explanation = DecisionExplanationService().build(
+                recommendation,
+                context={
+                    "tsb": (recommendation.get("context_summary") or {}).get("tsb"),
+                    "readiness": (recommendation.get("context_summary") or {}).get("readiness"),
+                    "hrv_delta_pct": (recommendation.get("context_summary") or {}).get("hrv_delta_pct"),
+                    "as_of_date": day,
+                    "metric_ages": {},
+                    "data_freshness": freshness,
+                    "data_quality": data_quality,
+                    "evidence_strength": evidence_strength,
+                    "decision_confidence": decision_confidence,
+                },
+                as_of=day.isoformat(),
+            )
         robustness = PlanRobustnessService().score(weekly.get("sessions") or [])
         plan_stability = PlanStabilityService().from_history(self.db, as_of=day)
 
         load_var = None
         trends = None
         if detail_level in {DetailLevel.STANDARD, DetailLevel.DIAGNOSTIC}:
-            load_var = LoadVariabilityService(self.db, self.storage, self._ppap).analyze(day)
-            trends = ContextAdjustedTrendService(self.db, self.storage).analyze_performance_bundle(
-                end_date=day
-            )
+            with measure_phase("LoadVariabilityService.analyze"):
+                load_var = LoadVariabilityService(self.db, self.storage, self._ppap).analyze(day)
+            with measure_phase("ContextAdjustedTrendService.analyze_performance_bundle"):
+                trends = ContextAdjustedTrendService(self.db, self.storage).analyze_performance_bundle(
+                    end_date=day
+                )
 
         from ..database.models.coaching_v5 import RecommendationExecution, RecommendationRecord
         from .athlete_feedback_service import AthleteFeedbackService

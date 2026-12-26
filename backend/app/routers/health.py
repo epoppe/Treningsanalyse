@@ -183,10 +183,6 @@ async def get_hrv_range_endpoint(
         end_date,
         fill_gaps,
     )
-    if start_date.year < 2023:
-        start_date = date(2023, 1, 1)
-        logger.info("HRV-startdato justert til 2023-01-01 (HRV-data kun tilgjengelig fra 2023)")
-    
     try:
         # 1. Sjekk hvilke datoer som finnes i database
         existing_hrv = db.query(HRV).filter(
@@ -459,8 +455,6 @@ async def get_hrv_data_endpoint(
     storage: DataStorage = Depends(get_data_storage),
 ):
     logger.info("HRV enkelt-dag forespørsel for %s", request_date)
-    if request_date.year < 2023:
-        raise HTTPException(status_code=400, detail=f"HRV-data er ikke tilgjengelig for {request_date}. HRV-data er kun tilgjengelig fra 2023 og fremover.")
     try:
         local = local_hrv_fetch_result(request_date, db=db, storage=storage)
         if local:

@@ -71,7 +71,9 @@ class CoachingEvidenceApiTests(unittest.TestCase):
         from app.main import app
 
         app.dependency_overrides.clear()
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def _counts(self) -> dict:
@@ -408,7 +410,9 @@ class ActivityFeedbackApiTests(unittest.TestCase):
         from app.main import app
 
         app.dependency_overrides.clear()
+        bind = self.db.get_bind()
         self.db.close()
+        bind.dispose()
         self.tmpdir.cleanup()
 
     def test_put_is_idempotent_and_rejects_ranges(self):

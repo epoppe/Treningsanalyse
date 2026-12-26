@@ -22,6 +22,7 @@ import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartSh
 import { axisLabelProps } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
 import { api } from '../../utils/api';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
 
@@ -391,11 +392,11 @@ export default function StressPage() {
             <>
               <StatCard>
                 <StatValue>{statistics.average_stress_level.toFixed(1)}</StatValue>
-                <StatLabel>Gjennomsnittlig stress-nivå</StatLabel>
+                <StatLabel>Gjennomsnittlig stress-nivå <InfoTooltip metric="stress_avg" /></StatLabel>
               </StatCard>
               <StatCard>
                 <StatValue>{statistics.max_stress_level?.toFixed(0)}</StatValue>
-                <StatLabel>Høyeste stress-nivå</StatLabel>
+                <StatLabel>Høyeste stress-nivå <InfoTooltip metric="stress_max" /></StatLabel>
               </StatCard>
               <StatCard>
                 <StatValue>{statistics.min_stress_level?.toFixed(0)}</StatValue>
@@ -413,11 +414,11 @@ export default function StressPage() {
           </StatCard>
           <StatCard>
             <StatValue>{formatTime(statistics.average_rest)}</StatValue>
-            <StatLabel>Gjennomsnittlig hviletid/dag</StatLabel>
+            <StatLabel>Gjennomsnittlig hviletid/dag <InfoTooltip metric="stress_rest" /></StatLabel>
           </StatCard>
           <StatCard>
             <StatValue>{formatTime(statistics.average_high_stress)}</StatValue>
-            <StatLabel>Gjennomsnittlig høy stress/dag</StatLabel>
+            <StatLabel>Gjennomsnittlig høy stress/dag <InfoTooltip metric="stress_high" /></StatLabel>
           </StatCard>
         </StatsContainer>
       )}

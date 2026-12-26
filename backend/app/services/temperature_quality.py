@@ -42,7 +42,7 @@ FLAG_SOURCE_MISMATCH = "TEMPERATURE_SOURCE_MISMATCH"
 FLAG_PERIOD_DIFFERENCE = "TEMPERATURE_DIFFERENCE"
 
 GARMIN_LIST_MARKER = "garmin_list"
-VERIFIED_WEATHER_SOURCES = frozenset({"met_frost", "met_locationforecast"})
+VERIFIED_WEATHER_SOURCES = frozenset({"met_frost", "met_locationforecast", "open_meteo"})
 
 
 def finite_temperature(value: Any) -> Optional[float]:

@@ -116,11 +116,18 @@ def extract_sleep_fields_from_detailed_data(data: Mapping[str, Any]) -> Dict[str
         result["average_respiration_rate"] = respiration
 
     for target, keys in (
-        ("average_spo2", ("average_sp_o2_value", "averageSpo2Value", "average_spo2", "averageSpo2", "avgSpo2")),
-        ("lowest_spo2", ("lowest_sp_o2_value", "lowestSpo2Value", "lowest_spo2", "lowestSpo2", "minSpo2")),
+        ("average_spo2", ("average_sp_o2_value", "averageSpo2Value", "averageSpO2Value", "average_spo2", "averageSpo2", "avgSpo2", "avgSleepSpO2")),
+        ("lowest_spo2", ("lowest_sp_o2_value", "lowestSpo2Value", "lowestSpO2Value", "lowest_spo2", "lowestSpo2", "lowestSpO2", "minSpo2")),
         (
             "average_heart_rate",
-            ("average_sp_o2_hr_sleep", "averageSpO2HrSleep", "average_heart_rate", "averageHeartRate", "avgHeartRate"),
+            (
+                "average_sp_o2_hr_sleep",
+                "averageSpO2HrSleep",
+                "averageSpO2HRSleep",
+                "average_heart_rate",
+                "averageHeartRate",
+                "avgHeartRate",
+            ),
         ),
         ("lowest_heart_rate", ("lowest_heart_rate", "lowestHeartRate", "minHeartRate")),
         ("highest_heart_rate", ("highest_heart_rate", "highestHeartRate", "maxHeartRate")),

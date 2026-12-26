@@ -135,11 +135,6 @@ class HRVService:
 
             activity_date = activity.start_time.date()
 
-            # Sjekk om datoen er før 2023
-            if activity_date.year < 2023:
-                logger.info(f"HRV-data ikke tilgjengelig for datoen {activity_date} (før 2023)")
-                return None
-
             # Hent HRV-data fra databasen
             hrv_record = db.query(HRV).filter(
                 HRV.measurement_date == activity_date

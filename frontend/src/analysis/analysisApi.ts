@@ -103,8 +103,8 @@ function withRange(base: string, opts?: AnalysisRangeOpts): string {
   return `${url.pathname}${url.search}`;
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { headers: { Accept: "application/json" }, signal });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(text || `HTTP ${res.status}`);
@@ -114,12 +114,13 @@ async function getJson<T>(url: string): Promise<T> {
 
 export const analysisApi = {
   catalog: () => getJson<AnalysisCatalogPayload>(`/api/analysis/catalog`),
-  development: (period: string, multiHorizon = false, range?: AnalysisRangeOpts) =>
+  development: (period: string, multiHorizon = false, range?: AnalysisRangeOpts, signal?: AbortSignal) =>
     getJson<DevelopmentPayload>(
       withRange(
         `/api/analysis/development?period=${encodeURIComponent(period)}&multi_horizon=${multiHorizon ? "true" : "false"}`,
         range,
       ),
+      signal,
     ),
   timeseries: (period: string, metrics: string[], range?: AnalysisRangeOpts) =>
     getJson<TimeseriesPayload>(
@@ -175,8 +176,8 @@ export const analysisApi = {
     ),
   week: (weekDate: string) =>
     getJson<WeekExplorerPayload>(`/api/analysis/week/${encodeURIComponent(weekDate)}`),
-  highlights: (period = "1y") =>
-    getJson<HighlightsPayload>(`/api/analysis/highlights?period=${encodeURIComponent(period)}`),
+  highlights: (period = "1y", signal?: AbortSignal) =>
+    getJson<HighlightsPayload>(`/api/analysis/highlights?period=${encodeURIComponent(period)}`, signal),
   relationshipLag: (stimulus: string, outcome: string, period: string) =>
     getJson<RelationshipLagPayload>(
       `/api/analysis/relationship-lag?stimulus=${encodeURIComponent(stimulus)}&outcome=${encodeURIComponent(outcome)}&period=${encodeURIComponent(period)}`,

@@ -81,9 +81,9 @@ class DashboardApiTests(unittest.TestCase):
             "evidence": {"confidence_reduced": True, "quality_factors": ["aging_lt2"]},
         }
         with (
-            patch("app.routers.dashboard.CoachingOrchestrator") as orch,
-            patch("app.routers.dashboard.RecommendationLedgerService") as ledger,
-            patch("app.routers.dashboard.dashboard_data_quality", return_value={
+            patch("app.services.dashboard_snapshot_service.CoachingOrchestrator") as orch,
+            patch("app.services.dashboard_snapshot_service.RecommendationLedgerService") as ledger,
+            patch("app.services.dashboard_snapshot_service.dashboard_data_quality", return_value={
                 "window_days": 28, "derived": {"status": "fresh"}, "activity": {"unverified_dates": []},
             }),
         ):
@@ -122,8 +122,10 @@ class DashboardApiTests(unittest.TestCase):
         with patch("app.routers.dashboard.RecommendationLedgerService") as ledger_cls:
             ledger = ledger_cls.return_value
             ledger.get_latest_active_recommendation.side_effect = [before, after]
-            with patch("app.routers.dashboard.CoachingOrchestrator") as orch:
-                orch.return_value.generate_live_decision.return_value = {"status": "ok"}
+            with patch(
+                "app.services.dashboard_snapshot_service.DashboardSnapshotService.wait_for_result",
+                return_value={},
+            ):
                 client = TestClient(app)
                 res = client.get("/api/dashboard/what-changed", params={"refresh": "true"})
         self.assertEqual(res.status_code, 200)
