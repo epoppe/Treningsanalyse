@@ -13,6 +13,7 @@ export interface Activity {
   totalAscent?: number | null;
   averageRunningCadenceInStepsPerMinute?: number;
   averageSpeed?: number;
+  avgGradeAdjustedSpeed?: number | null;
   avgStrideLength?: number;
   calories?: number;
   distance?: number;

@@ -181,6 +181,12 @@ export default function RunningEconomyPage() {
             title="Løpsøkonomi"
             timeFilter={timeFilter}
           />
+          <RunningEconomyChart
+            activities={runningActivities}
+            title="Løpsøkonomi justert for stigning og temperatur"
+            timeFilter={timeFilter}
+            adjustment="grade-temperature"
+          />
           <PowerPerHeartRateChart
             activities={runningActivities}
             title="Kraft per hjertefrekvens"

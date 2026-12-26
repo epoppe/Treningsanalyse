@@ -31,6 +31,9 @@ class ActivityListPayloadTests(unittest.TestCase):
                 duration=1800,
                 distance=5000,
                 average_power=240,
+                avg_grade_adjusted_speed=3.1,
+                total_ascent=42,
+                temperature=11,
                 activity_type_id=1,
                 detailed_metrics={"samples": [{"t": 1}]},
                 description="Skal ikke lastes i listen",
@@ -74,3 +77,12 @@ class ActivityListPayloadTests(unittest.TestCase):
         missing = [row for row in response.json() if row["activityId"] == "run-0"]
         self.assertEqual(len(missing), 1)
         self.assertIsNone(missing[0]["averagePowerWatts"])
+
+    def test_date_range_includes_grade_adjusted_speed(self):
+        rows = self.client.get(
+            "/api/activities/date-range?start_date=2026-06-01&end_date=2026-06-01"
+        ).json()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["avgGradeAdjustedSpeed"], 3.1)
+        self.assertEqual(rows[0]["totalAscent"], 42)
+        self.assertEqual(rows[0]["temperature"], 11)

@@ -16,12 +16,17 @@ import {
   ThemedXAxis,
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
-import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartShell';
+import { LegacyChartFrame, LegacyChartToggle, LegacyInfoPanel } from '@/components/charts/ChartShell';
 import { Activity } from '../types';
 import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, differenceInYears, parseISO, eachWeekOfInterval, eachMonthOfInterval } from 'date-fns';
 import { useState } from 'react';
-import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
+import { axisLabelProps } from '@/lib/chartFormatters';
+import { economyChartSummary } from '@/lib/runningEconomyChartSummary';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
+import {
+  gradeAndTemperatureAdjustedEconomy,
+  observedRunningEconomy,
+} from '@/lib/adjustedRunningEconomy';
 
 const economyDef = getMetricDefinition('runningEconomy');
 
@@ -29,6 +34,7 @@ interface RunningEconomyChartProps {
   activities: Activity[];
   title: string;
   timeFilter: string;
+  adjustment?: 'observed' | 'grade-temperature';
 }
 
 const CustomAxisTick = ({ x, y, payload, data }: any) => {
@@ -69,8 +75,13 @@ export default function RunningEconomyChart({
   activities,
   title,
   timeFilter,
+  adjustment = 'observed',
 }: RunningEconomyChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const adjusted = adjustment === 'grade-temperature';
+  const seriesName = adjusted ? 'Justert løpsøkonomi' : economyDef.displayName;
+  const economyFor = (activity: Activity) =>
+    adjusted ? gradeAndTemperatureAdjustedEconomy(activity) : observedRunningEconomy(activity);
 
   if (activities.length === 0) {
     return (
@@ -87,7 +98,7 @@ export default function RunningEconomyChart({
         a.activityType.typeKey.includes("running") &&
         !a.activityType.typeKey.includes("treadmill")
     )
-    .filter((a) => a.averageHR && a.averageSpeed && a.distance && a.distance > 1)
+    .filter((a) => a.distance && a.distance > 1 && economyFor(a) !== null)
     .sort(
       (a, b) =>
         new Date(a.startTimeLocal).getTime() - new Date(b.startTimeLocal).getTime()
@@ -96,7 +107,11 @@ export default function RunningEconomyChart({
   if (runningActivities.length === 0) {
     return (
       <LegacyChartFrame title={title}>
-        <p className="text-sm text-slate-500">Ingen relevante løpedata for å kalkulere løpsøkonomi.</p>
+        <p className="text-sm text-slate-500">
+          {adjusted
+            ? 'Ingen løpeøkter med både stigningsjustert fart og temperatur i denne perioden.'
+            : 'Ingen relevante løpedata for å kalkulere løpsøkonomi.'}
+        </p>
       </LegacyChartFrame>
     );
   }
@@ -106,11 +121,8 @@ export default function RunningEconomyChart({
 
   const processGroup = (activities: Activity[]) => {
     const economyValues = activities
-      .map((a) => {
-        const speedInKmh = a.averageSpeed! * 3.6; // Konverter fra m/s til km/t
-        return (speedInKmh / a.averageHR!) * 100;
-      })
-      .filter((e) => isFinite(e));
+      .map((a) => economyFor(a))
+      .filter((e): e is number => e !== null && isFinite(e));
 
     if (economyValues.length === 0) return null;
     return economyValues.reduce((a, b) => a + b, 0) / economyValues.length;
@@ -118,18 +130,11 @@ export default function RunningEconomyChart({
 
   if (timeFilter === '3m') {
     groupingTitle = '(per aktivitet)';
-    chartData = runningActivities.map((a) => {
-      const speedInKmh = a.averageSpeed! * 3.6;
-      const economy =
-        isFinite(speedInKmh) && a.averageHR! > 0
-          ? (speedInKmh / a.averageHR!) * 100
-          : null;
-      return {
-        date: format(parseISO(a.startTimeLocal), 'dd.MM.yy'),
-        economy,
-        name: a.activityName,
-      };
-    });
+    chartData = runningActivities.map((a) => ({
+      date: format(parseISO(a.startTimeLocal), 'dd.MM.yy'),
+      economy: economyFor(a),
+      name: a.activityName,
+    }));
   } else {
     const dates = runningActivities.map((a) => parseISO(a.startTimeLocal));
     const timestamps = dates.map(d => d.getTime());
@@ -222,6 +227,11 @@ export default function RunningEconomyChart({
 
   const movingAveragePeriod = timeFilter === '3m' ? 10 : 24;
   const dataWithMovingAverage = calculateMovingAverage(chartData, movingAveragePeriod);
+  const summary = economyChartSummary(dataWithMovingAverage);
+  const formatSummary = (value: number | null | undefined) =>
+    value == null
+      ? '—'
+      : new Intl.NumberFormat('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 
   const yAxisDomain = () => {
     const allValues = dataWithMovingAverage
@@ -240,6 +250,11 @@ export default function RunningEconomyChart({
   return (
     <LegacyChartFrame
       title={`${title} ${groupingTitle}`}
+      subtitle={
+        adjusted
+          ? 'Farten er stigningsjustert. Over 18 °C er varmetapet lagt tilbake med 1 % per grad, maks 15 %. Økter uten stigningsjustert fart eller temperatur, eller med urimelig fartsavvik, er utelatt.'
+          : undefined
+      }
       height="400px"
       controls={
         <LegacyChartToggle active={showTrend} onClick={() => setShowTrend(!showTrend)}>
@@ -247,13 +262,29 @@ export default function RunningEconomyChart({
         </LegacyChartToggle>
       }
     >
+      <LegacyInfoPanel>
+        <div className="flex flex-wrap gap-x-6 gap-y-1">
+          <span>
+            Min: <strong>{formatSummary(summary.min?.value)}</strong>
+            {summary.min ? ` (${summary.min.date})` : ''}
+          </span>
+          <span>
+            Maks: <strong>{formatSummary(summary.max?.value)}</strong>
+            {summary.max ? ` (${summary.max.date})` : ''}
+          </span>
+          <span>
+            Siste trend: <strong>{formatSummary(summary.latestTrend?.value)}</strong>
+            {summary.latestTrend ? ` (${summary.latestTrend.date})` : ''}
+          </span>
+        </div>
+      </LegacyInfoPanel>
       <div className="h-[320px]">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={dataWithMovingAverage}>
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis dataKey="date" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
           <ThemedYAxis
-            label={axisLabelProps(economyDef.axisLabel)}
+            label={axisLabelProps(economyDef.displayName)}
             domain={yAxisDomain()}
             tickFormatter={(tick) => tick.toFixed(2)}
           />
@@ -263,10 +294,10 @@ export default function RunningEconomyChart({
                 name === 'movingAverage' ||
                 name === SERIES_LABELS.trend6m ||
                 String(name).includes('Trend');
-              const formattedName = isTrend ? SERIES_LABELS.trend6m : economyDef.displayName;
+              const formattedName = isTrend ? SERIES_LABELS.trend6m : seriesName;
               return [
                 typeof value === 'number'
-                  ? formatWithUnit(value, economyDef.unit, 2)
+                  ? new Intl.NumberFormat('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
                   : value,
                 formattedName,
               ];
@@ -287,14 +318,14 @@ export default function RunningEconomyChart({
             formatter={(value) =>
               value === 'movingAverage' || value === SERIES_LABELS.trend6m
                 ? SERIES_LABELS.trend6m
-                : economyDef.displayName
+                : seriesName
             }
           />
           <Line
             type="monotone"
             dataKey="economy"
             stroke={chartColor(0)}
-            name="Løpsøkonomi"
+            name={seriesName}
             connectNulls
           />
           {showTrend && (

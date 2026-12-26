@@ -53,6 +53,7 @@ class ActivityResponse(BaseModel):
     maxHR: Optional[float] = Field(None, description="Maximum heart rate in bpm")
     averageSpeed: Optional[float]
     averagePace: Optional[float]
+    avgGradeAdjustedSpeed: Optional[float] = Field(None, description="Grade-adjusted speed in m/s")
     totalAscent: Optional[float] = Field(None, description="Total ascent in meters")
     averageRunningCadenceInStepsPerMinute: Optional[float]
     vO2MaxValue: Optional[float]
@@ -151,6 +152,8 @@ def get_activities_by_date_range(
                 "averageHR": act.average_heart_rate,
                 "averageSpeed": act.average_speed,
                 "averagePace": act.average_pace,
+                "avgGradeAdjustedSpeed": act.avg_grade_adjusted_speed,
+                "totalAscent": act.total_ascent,
                 "averageRunningCadenceInStepsPerMinute": act.average_running_cadence,
                 "vO2MaxValue": act.vo2_max,
                 "vO2MaxPreciseValue": resolve_vo2_max_precise(act, vo2_precise_lookup),
@@ -317,6 +320,7 @@ def get_activities(
                     "maxHR": act.max_heart_rate,
                     "averageSpeed": act.average_speed,
                     "averagePace": act.average_pace,
+                    "avgGradeAdjustedSpeed": act.avg_grade_adjusted_speed,
                     "averageRunningCadenceInStepsPerMinute": act.average_running_cadence,
                     "totalAscent": act.total_ascent,
                     "vO2MaxValue": act.vo2_max,
@@ -422,6 +426,8 @@ def get_new_activities(
                 "averageHR": act.average_heart_rate,
                 "averageSpeed": act.average_speed,
                 "averagePace": act.average_pace,
+                "avgGradeAdjustedSpeed": act.avg_grade_adjusted_speed,
+                "totalAscent": act.total_ascent,
                 "averageRunningCadenceInStepsPerMinute": act.average_running_cadence,
                 "vO2MaxValue": act.vo2_max,
                 "vO2MaxPreciseValue": resolve_vo2_max_precise(act, vo2_precise_lookup),
