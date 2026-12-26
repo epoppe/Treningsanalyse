@@ -186,7 +186,9 @@ const activitiesSlice = createSlice({
     builder
       // fetchActivities
       .addCase(fetchActivities.pending, (state) => {
-        state.status = 'loading';
+        if (state.items.length === 0) {
+          state.status = 'loading';
+        }
         state.error = null;
       })
       .addCase(fetchActivities.fulfilled, (state, action: PayloadAction<Activity[]>) => {
@@ -196,7 +198,9 @@ const activitiesSlice = createSlice({
         state.lastSync = new Date().toISOString();
       })
       .addCase(fetchActivities.rejected, (state, action) => {
-        state.status = 'failed';
+        if (state.items.length === 0) {
+          state.status = 'failed';
+        }
         state.error = action.payload as string || 'Kunne ikke hente aktiviteter';
       })
       // mergeSyncedActivities
@@ -218,7 +222,9 @@ const activitiesSlice = createSlice({
       })
       // fetchMoreActivities
       .addCase(fetchMoreActivities.pending, (state) => {
-        state.status = 'loading';
+        if (state.items.length === 0) {
+          state.status = 'loading';
+        }
         state.error = null;
       })
       .addCase(fetchMoreActivities.fulfilled, (state, action: PayloadAction<Activity[]>) => {
@@ -238,7 +244,11 @@ const activitiesSlice = createSlice({
         state.loadedCount = combinedActivities.length;
       })
       .addCase(fetchMoreActivities.rejected, (state, action) => {
-        state.status = 'failed';
+        if (state.items.length === 0) {
+          state.status = 'failed';
+        } else {
+          state.status = 'succeeded';
+        }
         state.error = action.payload as string || 'Kunne ikke hente flere aktiviteter';
       })
       // fetchActivityCount
@@ -286,7 +296,9 @@ const activitiesSlice = createSlice({
       })
       // fetchNewActivities
       .addCase(fetchNewActivities.pending, (state) => {
-        state.status = 'loading';
+        if (state.items.length === 0) {
+          state.status = 'loading';
+        }
         state.error = null;
       })
       .addCase(fetchNewActivities.fulfilled, (state, action: PayloadAction<Activity[]>) => {
@@ -305,7 +317,11 @@ const activitiesSlice = createSlice({
         state.lastSync = new Date().toISOString();
       })
       .addCase(fetchNewActivities.rejected, (state, action) => {
-        state.status = 'failed';
+        if (state.items.length === 0) {
+          state.status = 'failed';
+        } else {
+          state.status = 'succeeded';
+        }
         state.error = action.payload as string || 'Kunne ikke hente nye aktiviteter';
       });
   },

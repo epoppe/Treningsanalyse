@@ -19,6 +19,9 @@ const SYNC_TRIGGER_TIMEOUT_MS = 120_000;
 /** Løpeanalyse kan trigge tung FIT-beregning ved recalculate=true. */
 const ANALYTICS_TIMEOUT_MS = 120_000;
 
+/** Full aktivitetsliste er stor, men skal komme fra lokale sammendrag. */
+const ACTIVITIES_LIST_TIMEOUT_MS = 60_000;
+
 async function apiCall<T>(method: string, url: string, options: any = {}): Promise<T> {
   try {
     const lower = method.toLowerCase();
@@ -91,7 +94,7 @@ export const activitiesApi = {
       const queryString = params.toString();
       const url = `/activities${queryString ? '?' + queryString : ''}`;
 
-      const response = await apiClient.get<Activity[]>(url);
+      const response = await apiClient.get<Activity[]>(url, { timeout: ACTIVITIES_LIST_TIMEOUT_MS });
       return response.data;
     } catch (error: any) {
       throw error;
@@ -103,7 +106,7 @@ export const activitiesApi = {
     const params = new URLSearchParams();
     params.append('activity_ids', activityIds.join(','));
     if (forceRefresh) params.append('force_refresh', 'true');
-    const response = await apiClient.get<Activity[]>(`/activities?${params.toString()}`);
+    const response = await apiClient.get<Activity[]>(`/activities?${params.toString()}`, { timeout: ACTIVITIES_LIST_TIMEOUT_MS });
     return response.data;
   },
 
@@ -118,7 +121,7 @@ export const activitiesApi = {
       const queryString = params.toString();
       const url = `/activities${queryString ? '?' + queryString : ''}`;
 
-      const response = await apiClient.get<Activity[]>(url);
+      const response = await apiClient.get<Activity[]>(url, { timeout: ACTIVITIES_LIST_TIMEOUT_MS });
       return response.data;
     } catch (error: any) {
       throw error;
@@ -135,7 +138,7 @@ export const activitiesApi = {
       const queryString = params.toString();
       const url = `/activities/new?${queryString}`;
 
-      const response = await apiClient.get<Activity[]>(url);
+      const response = await apiClient.get<Activity[]>(url, { timeout: ACTIVITIES_LIST_TIMEOUT_MS });
       return response.data;
     } catch (error: any) {
       throw error;
@@ -174,7 +177,7 @@ export const activitiesApi = {
       const queryString = params.toString();
       const url = `/activities/date-range?${queryString}`;
 
-      const response = await apiClient.get<Activity[]>(url);
+      const response = await apiClient.get<Activity[]>(url, { timeout: ACTIVITIES_LIST_TIMEOUT_MS });
       return { activities: response.data };
     } catch (error: any) {
       throw error;
@@ -756,6 +759,11 @@ export const errorHandler = (error: any) => {
     return {
       error: error.response.data.detail || 'En feil oppstod på serveren',
       status: error.response.status
+    };
+  } else if (error.code === 'ECONNABORTED') {
+    return {
+      error: 'Forespørselen tok for lang tid. Prøv igjen.',
+      status: 0
     };
   } else if (error.request) {
     // Ingen respons mottatt

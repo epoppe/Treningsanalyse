@@ -149,12 +149,8 @@ export default function ActivityExplorer() {
     // Håndter visibilitychange for å oppdatere når brukeren navigerer tilbake til fanen
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && hasRestoredFromStorage) {
-        console.log('[Home] Side ble synlig, tvinger full oppdatering...');
-        dispatch(fetchActivities({ forceRefresh: true, limit: 50 }));
-        dispatch(fetchActivityCount());
-        setTimeout(() => {
-          dispatch(fetchMoreActivities({ forceRefresh: true, limit: 5000, offset: 50 }));
-        }, 500);
+        console.log('[Home] Side ble synlig, sjekker for nye aktiviteter...');
+        checkForNewActivities();
       }
     };
 
@@ -333,13 +329,13 @@ export default function ActivityExplorer() {
       clearTimeout(syncRefreshTimeout.current);
     }
 
-    console.log('[Home] Refresh: Tvinger full oppdatering av aktivitetslisten');
-    dispatch(fetchActivities({ forceRefresh: true, limit: 50 }));
+    console.log('[Home] Refresh: Henter aktivitetslisten fra lokale data');
+    dispatch(fetchActivities({ limit: 50 }));
     dispatch(fetchActivityCount());
 
     syncRefreshTimeout.current = setTimeout(() => {
       // Øk limit til 5000 for å sikre at vi får alle aktiviteter
-      dispatch(fetchMoreActivities({ forceRefresh: true, limit: 5000, offset: 50 }));
+      dispatch(fetchMoreActivities({ limit: 5000, offset: 50 }));
       syncRefreshTimeout.current = null;
     }, 500);
     

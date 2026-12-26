@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, Query
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, selectinload
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
@@ -21,6 +21,22 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Listen viser sammendrag. Store JSON-felt lastes bare på detaljsiden.
+LIST_POWER_CALC_LIMIT = 100
+
+
+def _activity_list_options():
+    return (
+        selectinload(Activity.activity_type),
+        defer(Activity.detailed_metrics),
+        defer(Activity.description),
+    )
+
+
+def _allow_list_power_calc(force_refresh: Optional[str], activity_count: int) -> bool:
+    """FIT-power på listen er bare for små oppdateringer, ikke hele historikken."""
+    return force_refresh == "true" and activity_count <= LIST_POWER_CALC_LIMIT
 
 class ActivityTypeResponse(BaseModel):
     typeKey: Optional[str] = None
@@ -78,7 +94,7 @@ def get_activities_by_date_range(
         
         # Hent aktiviteter i perioden med eager loading av activity_type
         activities = db.query(Activity).options(
-            joinedload(Activity.activity_type)
+            *_activity_list_options()
         ).filter(
             Activity.start_time >= start_dt,
             Activity.start_time < end_dt  # Bruk < i stedet for <= for å unngå å inkludere neste dag
@@ -111,8 +127,8 @@ def get_activities_by_date_range(
                 # Bruk lagret power fra database hvis tilgjengelig
                 if act.average_power is not None:
                     average_power_watts = act.average_power
-                elif force_refresh == 'true':
-                    # Beregn power kun hvis force_refresh er true og power ikke er lagret
+                elif _allow_list_power_calc(force_refresh, len(activities)):
+                    # Beregn power kun for små lister når lagret verdi mangler
                     if storage is None:
                         storage = DataStorage(settings.DATA_DIR)
                         power_service = PowerService(storage)
@@ -197,7 +213,7 @@ def get_activities(
         # Bygg query med optimized loading
         from sqlalchemy.orm import selectinload
         query = db.query(Activity).options(
-            selectinload(Activity.activity_type),  # Bedre enn joinedload for one-to-many
+            *_activity_list_options(),
         )
 
         if id_list:
@@ -276,8 +292,8 @@ def get_activities(
                     # Bruk lagret power fra database hvis tilgjengelig
                     if act.average_power is not None:
                         average_power_watts = act.average_power
-                    elif force_refresh == 'true':
-                        # Beregn power kun hvis force_refresh er true og power ikke er lagret
+                    elif _allow_list_power_calc(force_refresh, len(activities)):
+                        # Beregn power kun for små lister når lagret verdi mangler
                         if storage is None:
                             storage = DataStorage(settings.DATA_DIR)
                             power_service = PowerService(storage)
@@ -351,7 +367,7 @@ def get_new_activities(
         since_date = datetime.strptime(since, "%Y-%m-%d")
         
         # Hent kun nye aktiviteter
-        activities = db.query(Activity).options(joinedload(Activity.activity_type)).filter(
+        activities = db.query(Activity).options(*_activity_list_options()).filter(
             Activity.start_time >= since_date
         ).order_by(Activity.start_time.desc()).all()
         
@@ -383,8 +399,8 @@ def get_new_activities(
                 # Bruk lagret power fra database hvis tilgjengelig
                 if act.average_power is not None:
                     average_power_watts = act.average_power
-                elif force_refresh == 'true':
-                    # Beregn power kun hvis force_refresh er true og power ikke er lagret
+                elif _allow_list_power_calc(force_refresh, len(activities)):
+                    # Beregn power kun for små lister når lagret verdi mangler
                     if storage is None:
                         storage = DataStorage(settings.DATA_DIR)
                         power_service = PowerService(storage)
@@ -425,7 +441,6 @@ def get_new_activities(
                 "windDirection": act.wind_direction,
                 "humidity": act.humidity,
                 "weatherCondition": act.weather_condition,
-                "details": act.detailed_metrics
             })
             
         logger.info(f"Returnerer {len(response_data)} nye aktiviteter til frontend")
