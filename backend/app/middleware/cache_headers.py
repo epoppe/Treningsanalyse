@@ -113,6 +113,7 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
                 "/api/sync/",
                 "/api/training-stress/",
                 "/api/activities",
+                "/api/segments",
                 "/api/analysis/personal/",
             ))
             or path.endswith("/feedback")

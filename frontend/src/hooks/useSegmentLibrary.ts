@@ -34,7 +34,7 @@ export interface SegmentLibraryPayload {
 }
 
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  const response = await fetch(path, { cache: "no-store", ...init });
   if (!response.ok) {
     const detail = await response.text();
     throw new Error(detail || `API-feil (${response.status})`);
@@ -42,11 +42,45 @@ async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export interface SegmentDiscoveryStatus {
+  status: string;
+  phase?: string | null;
+  total?: number;
+  processed?: number;
+  validGps?: number;
+  segmentCount?: number;
+  effortCount?: number;
+  errors?: number;
+  message?: string | null;
+}
+
 export function useSegmentLibrary(params: string) {
   return useQuery({
     queryKey: ["segment-library", params],
     queryFn: () => readJson<SegmentLibraryPayload>(`/api/segments?${params}`),
   });
+}
+
+export function useSegmentDiscoveryStatus(enabled = true) {
+  return useQuery({
+    queryKey: ["segment-discovery-status"],
+    queryFn: () => readJson<SegmentDiscoveryStatus>("/api/segments/discovery/status"),
+    enabled,
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2000 : false),
+  });
+}
+
+export function segmentDiscoveryPhaseLabel(phase?: string | null): string {
+  if (phase === "cells") return "leser GPS-spor";
+  if (phase === "discover") return "finner gjentatte strekninger";
+  if (phase === "match") return "kobler passeringer";
+  if (phase === "done") return "ferdig";
+  return "oppdaterer";
+}
+
+export async function startSegmentDiscovery(): Promise<SegmentDiscoveryStatus> {
+  return readJson<SegmentDiscoveryStatus>("/api/segments/discover", { method: "POST" });
 }
 
 export function useSegmentDetail(segmentId: string) {

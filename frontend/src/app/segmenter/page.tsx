@@ -1,14 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { parseEnum, useUrlState } from "@/hooks/useUrlState";
 import { LoadingState } from "@/components/ui/PagePrimitives";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SegmentMap } from "@/components/segments/SegmentMap";
 import { SegmentQualityBadge } from "@/components/segments/SegmentQualityBadge";
 import { formatDistance, formatDuration, formatGrade } from "@/components/segments/segmentFormat";
-import { useSegmentGeometry, useSegmentLibrary } from "@/hooks/useSegmentLibrary";
+import {
+  segmentDiscoveryPhaseLabel,
+  startSegmentDiscovery,
+  useSegmentDiscoveryStatus,
+  useSegmentGeometry,
+  useSegmentLibrary,
+} from "@/hooks/useSegmentLibrary";
 
 const FILTERS = [
   ["all", "Alle segmenter"],
@@ -36,12 +43,35 @@ function SegmentLibraryInner() {
     return search.toString();
   }, [filter, sort, query]);
   const library = useSegmentLibrary(params);
+  const discovery = useSegmentDiscoveryStatus();
+  const queryClient = useQueryClient();
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
   const firstId = library.data?.segments[0]?.segmentId || "";
   const geometry = useSegmentGeometry(view === "map" ? firstId : "");
+  const discoveryRunning = discovery.data?.status === "running";
+
+  useEffect(() => {
+    if (discovery.data?.status === "completed" || discovery.data?.status === "interrupted") {
+      void queryClient.invalidateQueries({ queryKey: ["segment-library"] });
+    }
+  }, [discovery.data?.status, discovery.data?.segmentCount, discovery.data?.effortCount, queryClient]);
+
+  useEffect(() => {
+    if (!discoveryRunning) return undefined;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: ["segment-library"] });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [discoveryRunning, queryClient]);
 
   const discover = async () => {
-    await fetch("/api/segments/discover", { method: "POST" });
-    void library.refetch();
+    setDiscoverError(null);
+    try {
+      await startSegmentDiscovery();
+      await discovery.refetch();
+    } catch {
+      setDiscoverError("Kunne ikke starte oppdateringen av biblioteket.");
+    }
   };
 
   return (
@@ -57,8 +87,13 @@ function SegmentLibraryInner() {
         </div>
         <div className="flex gap-2">
           <Link href="/segmenter/validering" className="rounded-md border border-slate-300 px-3 py-2 text-sm">Validering</Link>
-          <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => void discover()}>
-            Oppdater bibliotek
+          <button
+            type="button"
+            className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60"
+            onClick={() => void discover()}
+            disabled={discoveryRunning}
+          >
+            {discoveryRunning ? "Oppdaterer …" : "Oppdater bibliotek"}
           </button>
         </div>
       </header>
@@ -102,6 +137,24 @@ function SegmentLibraryInner() {
 
       {library.isLoading ? <p role="status">Henter segmenter…</p> : null}
       {library.isError ? <p role="alert">Kunne ikke hente segmentbiblioteket.</p> : null}
+      {discoverError ? <p role="alert">{discoverError}</p> : null}
+      {discoveryRunning ? (
+        <p role="status">
+          Oppdaterer bibliotek: {segmentDiscoveryPhaseLabel(discovery.data?.phase)}
+          {(discovery.data?.phase === "cells" || discovery.data?.phase === "discover") && discovery.data.total
+            ? ` (${discovery.data.processed ?? 0} av ${discovery.data.total})`
+            : ""}
+          . {library.data?.segments.length
+            ? "Segmentene vises etter hvert som de blir klare."
+            : "Segmentene vises når oppdateringen er ferdig."}
+        </p>
+      ) : null}
+      {discovery.data?.status === "interrupted" ? (
+        <p role="alert">
+          Oppdateringen stoppet før biblioteket ble ferdig
+          {discovery.data.message ? `: ${discovery.data.message}` : "."}
+        </p>
+      ) : null}
 
       {view === "map" ? <SegmentMap points={geometry.data?.points || []} /> : null}
 
@@ -150,7 +203,13 @@ function SegmentLibraryInner() {
               ))}
             </tbody>
           </table>
-          {library.data.segments.length === 0 ? <p className="mt-3 text-sm text-slate-600">Biblioteket er tomt. Kjør oppdagelse når GPS-spor finnes.</p> : null}
+          {library.data.segments.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-600">
+              {discoveryRunning
+                ? "Biblioteket oppdateres. Segmentene vises når gjennomgangen er ferdig."
+                : "Biblioteket er tomt. Kjør oppdagelse når GPS-spor finnes."}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </main>

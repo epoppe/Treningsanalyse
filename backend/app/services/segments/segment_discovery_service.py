@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from ..routes.geo import haversine_m
 from .config import DEFAULT_CONFIG, SegmentConfig
@@ -74,38 +74,124 @@ def _path_length(points: list[tuple[float, float, Optional[float]]], start: int,
     return distance
 
 
+def _point_index(
+    points: list[tuple[float, float, Optional[float]]],
+    cell_m: float,
+) -> dict[tuple[int, int], list[int]]:
+    index: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for point_index, (lat, lon, _alt) in enumerate(points):
+        index[cell_of(lat, lon, cell_m)].append(point_index)
+    return index
+
+
+def _search_radius(tolerance_m: float, cell_m: float) -> int:
+    # cell_of bruker en lokal meterprojeksjon. To celler dekker toleransen med margin.
+    return max(1, int(math.ceil(tolerance_m / max(cell_m, 1.0))) + 1)
+
+
+def _first_near_index(
+    lat: float,
+    lon: float,
+    other: list[tuple[float, float, Optional[float]]],
+    point_index: dict[tuple[int, int], list[int]],
+    cursor: int,
+    tolerance_m: float,
+    cell_m: float,
+) -> Optional[int]:
+    origin = cell_of(lat, lon, cell_m)
+    radius = _search_radius(tolerance_m, cell_m)
+    found = None
+    for dx in range(-radius, radius + 1):
+        for dy in range(-radius, radius + 1):
+            for other_index in point_index.get((origin[0] + dx, origin[1] + dy), ()):
+                if other_index < cursor:
+                    continue
+                if found is not None and other_index >= found:
+                    break
+                dist = haversine_m(lat, lon, other[other_index][0], other[other_index][1])
+                if dist <= tolerance_m:
+                    found = other_index
+                    break
+    return found
+
+
+def _scan_follow_point(
+    lat: float,
+    lon: float,
+    other: list[tuple[float, float, Optional[float]]],
+    cursor: int,
+    tolerance_m: float,
+) -> Optional[int]:
+    best = None
+    best_d = tolerance_m
+    for other_index in range(cursor, len(other)):
+        dist = haversine_m(lat, lon, other[other_index][0], other[other_index][1])
+        if dist <= best_d:
+            best_d = dist
+            best = other_index
+            if dist <= tolerance_m * 0.5:
+                break
+        elif best is not None and other_index > best + 8:
+            break
+    return best
+
+
+def _match_follow_point(
+    lat: float,
+    lon: float,
+    other: list[tuple[float, float, Optional[float]]],
+    cursor: int,
+    tolerance_m: float,
+    point_index: Optional[dict[tuple[int, int], list[int]]],
+    cell_m: float,
+) -> Optional[int]:
+    search_from = cursor
+    if point_index is not None:
+        first = _first_near_index(lat, lon, other, point_index, cursor, tolerance_m, cell_m)
+        if first is None:
+            return None
+        # Punkter før første treff ligger utenfor toleransen og kan ikke bli beste treff.
+        search_from = first
+    return _scan_follow_point(lat, lon, other, search_from, tolerance_m)
+
+
+def _follow_state(
+    seed: list[tuple[float, float, Optional[float]]],
+    other: list[tuple[float, float, Optional[float]]],
+    start: int,
+    end: int,
+    tolerance_m: float,
+    point_index: Optional[dict[tuple[int, int], list[int]]] = None,
+    cell_m: float = DEFAULT_CONFIG.cell_m,
+) -> tuple[int, int]:
+    if end < start or len(other) < 2:
+        return 0, 0
+    cursor = 0
+    matched = 0
+    for index in range(start, end + 1):
+        lat, lon, _alt = seed[index]
+        best = _match_follow_point(lat, lon, other, cursor, tolerance_m, point_index, cell_m)
+        if best is None:
+            continue
+        matched += 1
+        cursor = best
+    return matched, cursor
+
+
 def _follows(
     seed: list[tuple[float, float, Optional[float]]],
     other: list[tuple[float, float, Optional[float]]],
     start: int,
     end: int,
     tolerance_m: float,
+    point_index: Optional[dict[tuple[int, int], list[int]]] = None,
+    cell_m: float = DEFAULT_CONFIG.cell_m,
 ) -> bool:
     """Sjekk at det andre sporet følger frøstrekket i samme rekkefølge."""
     if end - start < 2 or len(other) < 2:
         return False
-    cursor = 0
-    matched = 0
-    needed = end - start + 1
-    for index in range(start, end + 1):
-        lat, lon, _alt = seed[index]
-        best = None
-        best_d = tolerance_m
-        search_from = cursor
-        for other_index in range(search_from, len(other)):
-            dist = haversine_m(lat, lon, other[other_index][0], other[other_index][1])
-            if dist <= best_d:
-                best_d = dist
-                best = other_index
-                if dist <= tolerance_m * 0.5:
-                    break
-            elif best is not None and other_index > best + 8:
-                break
-        if best is None:
-            continue
-        matched += 1
-        cursor = best
-    return matched / needed >= 0.9
+    matched, _cursor = _follow_state(seed, other, start, end, tolerance_m, point_index, cell_m)
+    return matched / (end - start + 1) >= 0.9
 
 
 def discover_from_sequences(
@@ -113,6 +199,7 @@ def discover_from_sequences(
     coordinates: dict[str, list[tuple[float, float, Optional[float]]]],
     days: dict[str, str],
     config: SegmentConfig = DEFAULT_CONFIG,
+    progress: Optional[Callable[[int, int], None]] = None,
 ) -> list[DiscoveredSegment]:
     """Finn felles korridorer med cellekandidater og geografisk seed-and-extend.
 
@@ -121,12 +208,20 @@ def discover_from_sequences(
     identiske celler selv når løperne følger samme vei.
     """
     cell_index: dict[tuple[int, int], set[str]] = defaultdict(set)
+    activity_cells: dict[str, set[tuple[int, int]]] = {}
+    point_indexes = {
+        activity_id: _point_index(points, config.cell_m) for activity_id, points in coordinates.items()
+    }
     for activity_id, cells in sequences.items():
+        activity_cells[activity_id] = set(cells)
         for cell in cells:
             cell_index[cell].add(activity_id)
 
     discovered: list[DiscoveredSegment] = []
-    for seed_id, seed_cells in sequences.items():
+    seed_total = len(sequences)
+    for seed_number, (seed_id, seed_cells) in enumerate(sequences.items(), start=1):
+        if progress is not None and (seed_number == 1 or seed_number % 5 == 0 or seed_number == seed_total):
+            progress(seed_number, seed_total)
         seed = coordinates.get(seed_id) or []
         if len(seed) < 4:
             continue
@@ -137,23 +232,53 @@ def discover_from_sequences(
                 end += 1
             if _path_length(seed, index, end) < config.min_auto_length_m:
                 break
-            supporters = _supporters(seed_id, seed, index, end, sequences, coordinates, cell_index, config)
+            states = _window_states(
+                seed_id, seed, index, end, sequences, coordinates, cell_index, activity_cells, point_indexes, config
+            )
+            supporters = _passing_supporters(seed_id, states, end - index + 1)
             dayset = {_day_key(activity_id, days) for activity_id in supporters}
             if len(supporters) < config.min_activities or len(dayset) < config.min_activity_days:
-                index += 1
+                # Nabovinduer overlapper nesten helt. Hopp ett punkt, og la utvidelsen finne starten igjen.
+                index += 2
                 continue
             # Utvid så lenge minst to andre aktiviteter fortsatt følger strekket.
             while end + 1 < len(seed):
-                nxt = _supporters(seed_id, seed, index, end + 1, sequences, coordinates, cell_index, config)
+                states = _extend_window_states(
+                    seed_id,
+                    seed,
+                    index,
+                    end,
+                    states,
+                    sequences,
+                    coordinates,
+                    cell_index,
+                    activity_cells,
+                    point_indexes,
+                    config,
+                )
+                nxt = _passing_supporters(seed_id, states, end - index + 2)
                 if len(nxt) < config.min_activities:
                     break
                 supporters = nxt
                 end += 1
             while index > 0:
-                prev = _supporters(seed_id, seed, index - 1, end, sequences, coordinates, cell_index, config)
+                prev_states = _window_states(
+                    seed_id,
+                    seed,
+                    index - 1,
+                    end,
+                    sequences,
+                    coordinates,
+                    cell_index,
+                    activity_cells,
+                    point_indexes,
+                    config,
+                )
+                prev = _passing_supporters(seed_id, prev_states, end - index + 2)
                 if len(prev) < config.min_activities:
                     break
                 supporters = prev
+                states = prev_states
                 index -= 1
             dayset = {_day_key(activity_id, days) for activity_id in supporters}
             points = [[lat, lon] for lat, lon, _alt in seed[index : end + 1]]
@@ -176,6 +301,130 @@ def discover_from_sequences(
     return discovered
 
 
+def _near_cell(cells: set[tuple[int, int]], cell: tuple[int, int], radius: int = 2) -> bool:
+    x, y = cell
+    for dx in range(-radius, radius + 1):
+        for dy in range(-radius, radius + 1):
+            if (x + dx, y + dy) in cells:
+                return True
+    return False
+
+
+def _window_candidates(
+    seed_id: str,
+    start: int,
+    end: int,
+    sequences: dict[str, list[tuple[int, int]]],
+    cell_index: dict[tuple[int, int], set[str]],
+    activity_cells: dict[str, set[tuple[int, int]]],
+) -> set[str]:
+    seed_cells = sequences.get(seed_id) or []
+    if start >= len(seed_cells) or end >= len(seed_cells) or start < 0:
+        return set()
+    start_cell = seed_cells[start]
+    end_cell = seed_cells[end]
+    candidates: set[str] = set()
+    for cell in seed_cells[start : end + 1]:
+        for neighbor in _neighbors(cell):
+            candidates.update(cell_index.get(neighbor, ()))
+    eligible: set[str] = set()
+    for activity_id in candidates:
+        if activity_id == seed_id:
+            continue
+        cells = activity_cells.get(activity_id) or set()
+        # En passering må være nær både start og slutt. Det kutter løp som bare krysser strekket.
+        if not _near_cell(cells, start_cell) or not _near_cell(cells, end_cell):
+            continue
+        eligible.add(activity_id)
+    return eligible
+
+
+def _window_states(
+    seed_id: str,
+    seed: list[tuple[float, float, Optional[float]]],
+    start: int,
+    end: int,
+    sequences: dict[str, list[tuple[int, int]]],
+    coordinates: dict[str, list[tuple[float, float, Optional[float]]]],
+    cell_index: dict[tuple[int, int], set[str]],
+    activity_cells: dict[str, set[tuple[int, int]]],
+    point_indexes: dict[str, dict[tuple[int, int], list[int]]],
+    config: SegmentConfig,
+) -> dict[str, tuple[int, int]]:
+    states: dict[str, tuple[int, int]] = {}
+    if end - start < 2:
+        return states
+    for activity_id in _window_candidates(seed_id, start, end, sequences, cell_index, activity_cells):
+        other = coordinates.get(activity_id) or []
+        states[activity_id] = _follow_state(
+            seed,
+            other,
+            start,
+            end,
+            config.extended_tolerance_m,
+            point_indexes.get(activity_id),
+            config.cell_m,
+        )
+    return states
+
+
+def _extend_window_states(
+    seed_id: str,
+    seed: list[tuple[float, float, Optional[float]]],
+    start: int,
+    end: int,
+    states: dict[str, tuple[int, int]],
+    sequences: dict[str, list[tuple[int, int]]],
+    coordinates: dict[str, list[tuple[float, float, Optional[float]]]],
+    cell_index: dict[tuple[int, int], set[str]],
+    activity_cells: dict[str, set[tuple[int, int]]],
+    point_indexes: dict[str, dict[tuple[int, int], list[int]]],
+    config: SegmentConfig,
+) -> dict[str, tuple[int, int]]:
+    new_end = end + 1
+    extended: dict[str, tuple[int, int]] = {}
+    lat, lon, _alt = seed[new_end]
+    for activity_id in _window_candidates(seed_id, start, new_end, sequences, cell_index, activity_cells):
+        other = coordinates.get(activity_id) or []
+        previous = states.get(activity_id)
+        if previous is None or len(other) < 2:
+            extended[activity_id] = _follow_state(
+                seed,
+                other,
+                start,
+                new_end,
+                config.extended_tolerance_m,
+                point_indexes.get(activity_id),
+                config.cell_m,
+            )
+            continue
+        matched, cursor = previous
+        best = _match_follow_point(
+            lat,
+            lon,
+            other,
+            cursor,
+            config.extended_tolerance_m,
+            point_indexes.get(activity_id),
+            config.cell_m,
+        )
+        if best is not None:
+            matched += 1
+            cursor = best
+        extended[activity_id] = (matched, cursor)
+    return extended
+
+
+def _passing_supporters(seed_id: str, states: dict[str, tuple[int, int]], needed: int) -> set[str]:
+    supporters = {seed_id}
+    if needed <= 0:
+        return supporters
+    for activity_id, (matched, _cursor) in states.items():
+        if matched / needed >= 0.9:
+            supporters.add(activity_id)
+    return supporters
+
+
 def _supporters(
     seed_id: str,
     seed: list[tuple[float, float, Optional[float]]],
@@ -184,21 +433,14 @@ def _supporters(
     sequences: dict[str, list[tuple[int, int]]],
     coordinates: dict[str, list[tuple[float, float, Optional[float]]]],
     cell_index: dict[tuple[int, int], set[str]],
+    activity_cells: dict[str, set[tuple[int, int]]],
+    point_indexes: dict[str, dict[tuple[int, int], list[int]]],
     config: SegmentConfig,
 ) -> set[str]:
-    seed_cells = sequences.get(seed_id) or []
-    candidates: set[str] = set()
-    for cell in seed_cells[start : end + 1]:
-        for neighbor in _neighbors(cell):
-            candidates.update(cell_index.get(neighbor, ()))
-    supporters = {seed_id}
-    for activity_id in candidates:
-        if activity_id == seed_id:
-            continue
-        other = coordinates.get(activity_id) or []
-        if _follows(seed, other, start, end, config.extended_tolerance_m):
-            supporters.add(activity_id)
-    return supporters
+    states = _window_states(
+        seed_id, seed, start, end, sequences, coordinates, cell_index, activity_cells, point_indexes, config
+    )
+    return _passing_supporters(seed_id, states, end - start + 1)
 
 
 def _chain_support(chain, sequences, days) -> dict:

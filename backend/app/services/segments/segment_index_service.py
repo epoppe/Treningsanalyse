@@ -291,54 +291,71 @@ class SegmentIndexService:
             .all()
         )
         job.total = len(activities)
-        cursor = job.cursor_activity_id if resume and job.phase == "cells" else None
+        resume_phase = job.phase if resume else "cells"
+        indexed_activities = db.query(func.count(func.distinct(SegmentTrackCell.activity_id))).scalar() or 0
+        # Når cellesøket allerede er ferdig, skal en ny start fortsette med korridorsøket.
+        skip_cells = bool(resume and resume_phase in {"discover", "match"} and indexed_activities > 0)
         valid = 0
-        for activity in activities:
-            if cursor and activity.activity_id <= cursor:
-                state = db.query(SegmentActivityState).filter_by(activity_id=activity.activity_id).first()
-                if state and state.status in {"matched", "missing_gps", "celled"}:
-                    valid += 1 if state.status != "missing_gps" else 0
-                    continue
-            try:
-                track = self.load_track(activity)
-                if not track.usable:
-                    self.remove_activity(activity.activity_id, db, keep_state=True)
-                    db.merge(
-                        SegmentActivityState(
-                            activity_id=activity.activity_id,
-                            source_data_hash=track.source_hash,
-                            algorithm_version=ALGORITHM_VERSION,
-                            status="missing_gps",
-                            updated_at=_now(),
+        if skip_cells:
+            valid = (
+                db.query(SegmentActivityState)
+                .filter(SegmentActivityState.status.in_(("celled", "matched")))
+                .count()
+            )
+            job.processed = 0
+            job.valid_gps = valid
+            job.phase = "discover"
+            job.updated_at = _now()
+            db.commit()
+        else:
+            job.processed = 0
+            cursor = job.cursor_activity_id if resume and resume_phase == "cells" else None
+            for activity in activities:
+                if cursor and activity.activity_id <= cursor:
+                    state = db.query(SegmentActivityState).filter_by(activity_id=activity.activity_id).first()
+                    if state and state.status in {"matched", "missing_gps", "celled"}:
+                        valid += 1 if state.status != "missing_gps" else 0
+                        continue
+                try:
+                    track = self.load_track(activity)
+                    if not track.usable:
+                        self.remove_activity(activity.activity_id, db, keep_state=True)
+                        db.merge(
+                            SegmentActivityState(
+                                activity_id=activity.activity_id,
+                                source_data_hash=track.source_hash,
+                                algorithm_version=ALGORITHM_VERSION,
+                                status="missing_gps",
+                                updated_at=_now(),
+                            )
                         )
-                    )
-                else:
-                    self.index_cells(activity, track, db)
-                    db.merge(
-                        SegmentActivityState(
-                            activity_id=activity.activity_id,
-                            source_data_hash=track.source_hash,
-                            algorithm_version=ALGORITHM_VERSION,
-                            status="celled",
-                            updated_at=_now(),
+                    else:
+                        self.index_cells(activity, track, db)
+                        db.merge(
+                            SegmentActivityState(
+                                activity_id=activity.activity_id,
+                                source_data_hash=track.source_hash,
+                                algorithm_version=ALGORITHM_VERSION,
+                                status="celled",
+                                updated_at=_now(),
+                            )
                         )
-                    )
-                    valid += 1
-                job.processed += 1
-                job.valid_gps = valid
-                job.cursor_activity_id = activity.activity_id
-                job.updated_at = _now()
-                db.commit()
-            except Exception as exc:
-                db.rollback()
-                job = db.query(SegmentDiscoveryJob).order_by(SegmentDiscoveryJob.id.desc()).first()
-                job.errors += 1
-                job.message = str(exc)
-                job.updated_at = _now()
-                db.commit()
+                        valid += 1
+                    job.processed += 1
+                    job.valid_gps = valid
+                    job.cursor_activity_id = activity.activity_id
+                    job.updated_at = _now()
+                    db.commit()
+                except Exception as exc:
+                    db.rollback()
+                    job = db.query(SegmentDiscoveryJob).order_by(SegmentDiscoveryJob.id.desc()).first()
+                    job.errors += 1
+                    job.message = str(exc)
+                    job.updated_at = _now()
+                    db.commit()
 
-        job.phase = "discover"
-        db.commit()
+            job.phase = "discover"
+            db.commit()
         sequences: dict[str, list[tuple[int, int]]] = {}
         coordinates: dict[str, list[tuple[float, float, Optional[float]]]] = {}
         days: dict[str, str] = {}
@@ -354,7 +371,16 @@ class SegmentIndexService:
             else:
                 days[activity.activity_id] = activity.activity_id
 
-        discovered = discover_from_sequences(sequences, coordinates, days)
+        def _discover_progress(done: int, total: int) -> None:
+            current = db.query(SegmentDiscoveryJob).order_by(SegmentDiscoveryJob.id.desc()).first()
+            if current is None:
+                return
+            current.processed = done
+            current.total = total
+            current.updated_at = _now()
+            db.commit()
+
+        discovered = discover_from_sequences(sequences, coordinates, days, progress=_discover_progress)
         job.candidate_count = len(discovered)
         kept, duplicates = deduplicate(discovered)
         job.duplicate_count = duplicates
