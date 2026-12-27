@@ -17,6 +17,10 @@ interface PlotlyChartProps {
   traceMode?: "lines+markers" | "markers" | "lines";
   textKey?: string;
   highlight?: { start: string; end: string } | null;
+  lineKeys?: string[];
+  showLegend?: boolean;
+  traceNames?: Record<string, string>;
+  extraTraces?: Record<string, unknown>[];
 }
 
 const PlotlyChart = ({
@@ -29,6 +33,10 @@ const PlotlyChart = ({
   traceMode = "lines+markers",
   textKey,
   highlight,
+  lineKeys,
+  showLegend = false,
+  traceNames,
+  extraTraces = [],
 }: PlotlyChartProps) => {
   if (!data || data.length === 0) {
     return (
@@ -46,10 +54,12 @@ const PlotlyChart = ({
     textKey,
     xAxisTitle,
     yAxisTitle,
+    lineKeys,
+    traceNames,
   });
 
   const layout = {
-    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle }),
+    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle, showLegend }),
     shapes: highlight
       ? [
           {
@@ -69,7 +79,7 @@ const PlotlyChart = ({
 
   return (
     <Plot
-      data={traces}
+      data={[...traces, ...extraTraces]}
       layout={layout}
       style={{ width: "100%", height: "100%" }}
       useResizeHandler

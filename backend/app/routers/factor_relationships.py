@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload, load_only
 
 from ..database.session import get_db
 from ..database.models.activity import Activity, ActivityType
-from ..database.models.sleep import HRV, Sleep
+from ..database.models.sleep import HRV, RestingHeartRate, Sleep
 from ..database.models.body_battery import BodyBattery
 from ..database.models.stress import Stress
 from ..services.training_stress_service import activity_tss
@@ -39,6 +39,26 @@ METRICS: Dict[str, Dict[str, str]] = {
     "hrv": {"source": "health", "label": "HRV", "unit": "ms"},
     "body_battery": {"source": "health", "label": "Body Battery", "unit": "score"},
     "stress_avg": {"source": "health", "label": "Stress", "unit": "score"},
+    "average_speed": {"source": "activity", "label": "Snitthastighet", "unit": "km/t"},
+    "grade_adjusted_speed": {"source": "activity", "label": "Stigningsjustert fart", "unit": "km/t"},
+    "max_speed": {"source": "activity", "label": "Makshastighet", "unit": "km/t"},
+    "total_ascent": {"source": "activity", "label": "Stigning", "unit": "m"},
+    "total_descent": {"source": "activity", "label": "Nedstigning", "unit": "m"},
+    "average_cadence": {"source": "activity", "label": "Kadens", "unit": "spm"},
+    "stride_length": {"source": "activity", "label": "Steglengde", "unit": "m"},
+    "ground_contact_time": {"source": "activity", "label": "Bakkekontakttid", "unit": "ms"},
+    "vertical_oscillation": {"source": "activity", "label": "Vertikal oscillasjon", "unit": "cm"},
+    "steady_state_ef": {"source": "activity", "label": "Efficiency Factor", "unit": "m/s per bpm"},
+    "fatigue_resistance": {"source": "activity", "label": "Fatigue resistance", "unit": "score"},
+    "vo2_max": {"source": "activity", "label": "VO2max", "unit": "ml/kg/min"},
+    "garmin_training_load": {"source": "activity", "label": "Garmin treningsbelastning", "unit": "load"},
+    "intensity_factor": {"source": "activity", "label": "Intensitetsfaktor", "unit": "ratio"},
+    "temperature": {"source": "activity", "label": "Temperatur", "unit": "°C"},
+    "humidity": {"source": "activity", "label": "Luftfuktighet", "unit": "%"},
+    "wind_speed": {"source": "activity", "label": "Vind", "unit": "m/s"},
+    "resting_hr": {"source": "health", "label": "Hvilepuls", "unit": "bpm"},
+    "respiration": {"source": "health", "label": "Respirasjon", "unit": "pust/min"},
+    "spo2": {"source": "health", "label": "SpO2", "unit": "%"},
 }
 
 FACTOR_METRIC_AVAILABILITY: Dict[str, Dict[str, Any]] = {
@@ -109,8 +129,76 @@ FACTOR_METRIC_AVAILABILITY: Dict[str, Dict[str, Any]] = {
     "stress_avg": {
         "candidates": [{"model": Stress, "column": Stress.stress_level}],
     },
+    "average_speed": {
+        "candidates": [{"model": Activity, "column": Activity.average_speed}],
+    },
+    "grade_adjusted_speed": {
+        "candidates": [{"model": Activity, "column": Activity.avg_grade_adjusted_speed}],
+    },
+    "max_speed": {
+        "candidates": [{"model": Activity, "column": Activity.max_speed}],
+    },
+    "total_ascent": {
+        "candidates": [{"model": Activity, "column": Activity.total_ascent}],
+    },
+    "total_descent": {
+        "candidates": [{"model": Activity, "column": Activity.total_descent}],
+    },
+    "average_cadence": {
+        "candidates": [{"model": Activity, "column": Activity.average_running_cadence}],
+    },
+    "stride_length": {
+        "candidates": [{"model": Activity, "column": Activity.stride_length}],
+    },
+    "ground_contact_time": {
+        "candidates": [{"model": Activity, "column": Activity.ground_contact_time}],
+    },
+    "vertical_oscillation": {
+        "candidates": [{"model": Activity, "column": Activity.vertical_oscillation}],
+    },
+    "steady_state_ef": {
+        "candidates": [
+            {"model": Activity, "column": Activity.steady_state_efficiency_factor},
+            {"model": Activity, "column": Activity.avg_efficiency_factor},
+        ],
+    },
+    "fatigue_resistance": {
+        "candidates": [{"model": Activity, "column": Activity.fatigue_resistance_score}],
+    },
+    "vo2_max": {
+        "candidates": [
+            {"model": Activity, "column": Activity.vo2_max_precise},
+            {"model": Activity, "column": Activity.vo2_max},
+        ],
+    },
+    "garmin_training_load": {
+        "candidates": [{"model": Activity, "column": Activity.garmin_training_load}],
+    },
+    "intensity_factor": {
+        "candidates": [{"model": Activity, "column": Activity.intensity_factor}],
+    },
+    "temperature": {
+        "candidates": [{"model": Activity, "column": Activity.temperature}],
+    },
+    "humidity": {
+        "candidates": [{"model": Activity, "column": Activity.humidity}],
+    },
+    "wind_speed": {
+        "candidates": [{"model": Activity, "column": Activity.wind_speed}],
+    },
+    "resting_hr": {
+        "candidates": [{"model": RestingHeartRate, "column": RestingHeartRate.resting_heart_rate}],
+    },
+    "respiration": {
+        "candidates": [{"model": Sleep, "column": Sleep.average_respiration_rate}],
+    },
+    "spo2": {
+        "candidates": [{"model": Sleep, "column": Sleep.average_spo2}],
+    },
 }
 
+MIN_PERIOD_DAYS = 14
+MAX_PERIOD_DAYS = 2000
 METRIC_AVAILABILITY_CACHE_TTL_SECONDS = 60
 _metric_availability_cache: Dict[str, Any] = {
     "expires_at": 0.0,
@@ -123,7 +211,14 @@ ACTIVITY_METRIC_COLUMNS: Dict[str, Tuple[Any, ...]] = {
     "duration": (Activity.duration,),
     "average_hr": (Activity.average_heart_rate,),
     "average_power": (Activity.average_power,),
-    "training_stress_score": (Activity.training_stress_score,),
+    "training_stress_score": (
+        Activity.training_stress_score,
+        Activity.original_tss,
+        Activity.intensity_factor,
+        Activity.duration,
+        Activity.average_heart_rate,
+        Activity.lactate_threshold_heart_rate,
+    ),
     "epoc": (Activity.epoc,),
     "total_training_effect": (Activity.total_training_effect,),
     "total_anaerobic_training_effect": (Activity.total_anaerobic_training_effect,),
@@ -131,6 +226,23 @@ ACTIVITY_METRIC_COLUMNS: Dict[str, Tuple[Any, ...]] = {
     "decoupling_percent": (Activity.decoupling_percent,),
     "training_readiness_score": (Activity.training_readiness_score,),
     "body_battery_start": (Activity.body_battery_start,),
+    "average_speed": (Activity.average_speed,),
+    "grade_adjusted_speed": (Activity.avg_grade_adjusted_speed,),
+    "max_speed": (Activity.max_speed,),
+    "total_ascent": (Activity.total_ascent,),
+    "total_descent": (Activity.total_descent,),
+    "average_cadence": (Activity.average_running_cadence,),
+    "stride_length": (Activity.stride_length,),
+    "ground_contact_time": (Activity.ground_contact_time,),
+    "vertical_oscillation": (Activity.vertical_oscillation,),
+    "steady_state_ef": (Activity.steady_state_efficiency_factor, Activity.avg_efficiency_factor),
+    "fatigue_resistance": (Activity.fatigue_resistance_score,),
+    "vo2_max": (Activity.vo2_max_precise, Activity.vo2_max),
+    "garmin_training_load": (Activity.garmin_training_load,),
+    "intensity_factor": (Activity.intensity_factor,),
+    "temperature": (Activity.temperature,),
+    "humidity": (Activity.humidity,),
+    "wind_speed": (Activity.wind_speed,),
 }
 
 
@@ -161,6 +273,13 @@ def _activity_load_columns(x_metric: str, y_metric: str) -> List[Any]:
         if extra:
             cols.update(extra)
     return list(cols)
+
+
+def _speed_to_kmh(value: Any) -> Optional[float]:
+    speed_mps = _safe_float(value)
+    if speed_mps is None:
+        return None
+    return speed_mps * 3.6
 
 
 def _safe_float(value: Any) -> Optional[float]:
@@ -317,7 +436,7 @@ def _build_available_metrics(db: Session) -> Dict[str, Dict[str, Any]]:
 def get_factor_relationships(
     x_metric: str = Query("sleep_score"),
     y_metric: str = Query("training_stress_score"),
-    days: int = Query(90, ge=14, le=365),
+    days: int = Query(90, ge=MIN_PERIOD_DAYS, le=MAX_PERIOD_DAYS),
     activity_type: Optional[str] = Query(None),
     min_distance_km: float = Query(0.0, ge=0.0),
     db: Session = Depends(get_db),
@@ -337,10 +456,11 @@ def get_factor_relationships(
     lookback_day = start_dt.date() - timedelta(days=1)
 
     active_metrics = {x_metric, y_metric}
-    need_sleep = bool(active_metrics & {"sleep_score", "sleep_time", "hrv"})
+    need_sleep = bool(active_metrics & {"sleep_score", "sleep_time", "hrv", "respiration", "spo2"})
     need_hrv = "hrv" in active_metrics
     need_body_battery = "body_battery" in active_metrics
     need_stress = "stress_avg" in active_metrics
+    need_resting_hr = "resting_hr" in active_metrics
 
     activity_cols = _activity_load_columns(x_metric, y_metric)
     activities_query = (
@@ -365,6 +485,10 @@ def get_factor_relationships(
             sleep_cols.append(Sleep.total_sleep_time)
         if "hrv" in active_metrics:
             sleep_cols.append(Sleep.heart_rate_variability)
+        if "respiration" in active_metrics:
+            sleep_cols.append(Sleep.average_respiration_rate)
+        if "spo2" in active_metrics:
+            sleep_cols.append(Sleep.average_spo2)
         sleep_cols = _unique_orm_columns(sleep_cols)
         sleep_rows = (
             db.query(Sleep)
@@ -418,6 +542,19 @@ def get_factor_relationships(
             if s_date is None:
                 continue
             stress_by_date[s_date] = SimpleNamespace(stress_level=level)
+
+    resting_hr_by_date: Dict[date, float] = {}
+    if need_resting_hr:
+        resting_rows = (
+            db.query(RestingHeartRate.measurement_date, RestingHeartRate.resting_heart_rate)
+            .filter(RestingHeartRate.measurement_date >= lookback_day)
+            .all()
+        )
+        for resting_date, resting_hr in resting_rows:
+            value = _safe_float(resting_hr)
+            if resting_date is None or value is None:
+                continue
+            resting_hr_by_date[resting_date] = value
 
     def metric_value(metric: str, activity: Activity) -> Optional[float]:
         activity_day = activity.start_time.date() if activity.start_time else None
@@ -493,6 +630,58 @@ def get_factor_relationships(
                     "min_body_battery",
                 ],
             )
+        if metric == "average_speed":
+            return _speed_to_kmh(activity.average_speed)
+        if metric == "grade_adjusted_speed":
+            return _speed_to_kmh(activity.avg_grade_adjusted_speed)
+        if metric == "max_speed":
+            return _speed_to_kmh(activity.max_speed)
+        if metric == "total_ascent":
+            return _safe_float(activity.total_ascent)
+        if metric == "total_descent":
+            return _safe_float(activity.total_descent)
+        if metric == "average_cadence":
+            return _safe_float(activity.average_running_cadence)
+        if metric == "stride_length":
+            return _safe_float(activity.stride_length)
+        if metric == "ground_contact_time":
+            return _safe_float(activity.ground_contact_time)
+        if metric == "vertical_oscillation":
+            return _safe_float(activity.vertical_oscillation)
+        if metric == "steady_state_ef":
+            return _first_present_float(
+                activity,
+                ["steady_state_efficiency_factor", "avg_efficiency_factor"],
+            )
+        if metric == "fatigue_resistance":
+            return _safe_float(activity.fatigue_resistance_score)
+        if metric == "vo2_max":
+            precise = _safe_float(activity.vo2_max_precise)
+            if precise is not None and precise > 0:
+                return precise
+            return _safe_float(activity.vo2_max)
+        if metric == "garmin_training_load":
+            return _safe_float(activity.garmin_training_load)
+        if metric == "intensity_factor":
+            return _safe_float(activity.intensity_factor)
+        if metric == "temperature":
+            return _safe_float(activity.temperature)
+        if metric == "humidity":
+            return _safe_float(activity.humidity)
+        if metric == "wind_speed":
+            return _safe_float(activity.wind_speed)
+        if metric == "resting_hr":
+            return resting_hr_by_date.get(prev_day)
+        if metric == "respiration":
+            row = sleep_by_date.get(prev_day)
+            if row is None:
+                return None
+            return _safe_float(getattr(row, "average_respiration_rate", None))
+        if metric == "spo2":
+            row = sleep_by_date.get(prev_day)
+            if row is None:
+                return None
+            return _safe_float(getattr(row, "average_spo2", None))
         if metric == "stress_avg":
             row = stress_by_date.get(prev_day)
             if row is None:

@@ -66,6 +66,8 @@ export function ThemedTooltip(props: ComponentProps<typeof Tooltip>) {
 export function ThemedLegend(props: Omit<ComponentProps<typeof Legend>, "ref">) {
   return <Legend wrapperStyle={CHART_LEGEND.wrapperStyle} {...props} />;
 }
+// Recharts finner Legend bare når displayName er "Legend".
+ThemedLegend.displayName = "Legend";
 
 /** Spreadable props for gradual legacy migration */
 export const themedGridProps = CHART_GRID;

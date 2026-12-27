@@ -156,7 +156,9 @@ export const PLOTLY_TRACE_LABELS: Record<string, string> = {
   speed: "Fart",
   altitude: "Høyde",
   steady_state_ef: "Steady-state EF",
+  ef_moving_average: "Glidende snitt (28 dager)",
   fatigue_resistance_score: "Utmattelsesmotstand",
+  fatigue_moving_average: "Glidende snitt (28 dager)",
 };
 
 export function getMetricDefinition(key: keyof typeof METRIC_DEFINITIONS): MetricDefinition {

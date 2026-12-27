@@ -21,6 +21,10 @@ import {
 } from '@/components/charts/ThemedRecharts';
 import PlotlyChart from '../../components/PlotlyChart';
 import {
+  TREND_WINDOW_DAYS,
+  trailingTimeMovingAverage,
+} from '../../lib/trailingMovingAverage';
+import {
   analyticsApi,
   CriticalSpeedPaceByYearResponse,
   CriticalSpeedResponse,
@@ -204,6 +208,11 @@ const SmallMeta = styled.div`
   color: #94a3b8;
   font-size: 0.85rem;
   margin-bottom: 0.75rem;
+`;
+
+const YearMeta = styled.span<{ $color: string }>`
+  color: ${(props) => props.$color};
+  font-weight: 600;
 `;
 
 type PeriodKey = '90' | '180' | '365' | 'all';
@@ -551,8 +560,8 @@ export default function AnalyticsPage() {
     [decoupling],
   );
 
-  const efChartData = useMemo(
-    () => [...efficiency]
+  const efChartData = useMemo(() => {
+    const sessions = [...efficiency]
       .filter((item) => item.steadyStateEfficiencyFactor != null || item.avgEfficiencyFactor != null)
       .sort((a, b) => new Date(a.startTimeLocal).getTime() - new Date(b.startTimeLocal).getTime())
       .map((item) => ({
@@ -561,12 +570,22 @@ export default function AnalyticsPage() {
         hover_label: item.activityName
           ? `${item.activityName} · ${formatDate(item.startTimeLocal)}`
           : formatDate(item.startTimeLocal),
+      }));
+    const averages = trailingTimeMovingAverage(
+      sessions.map((session) => ({
+        date: String(session.date),
+        value: session.steady_state_ef,
       })),
-    [efficiency],
-  );
+      TREND_WINDOW_DAYS,
+    );
+    return sessions.map((session, index) => ({
+      ...session,
+      ef_moving_average: averages[index],
+    }));
+  }, [efficiency]);
 
-  const fatigueChartData = useMemo(
-    () => [...fatigue]
+  const fatigueChartData = useMemo(() => {
+    const sessions = [...fatigue]
       .filter((item) => item.fatigueResistanceScore != null)
       .sort((a, b) => new Date(a.startTimeLocal).getTime() - new Date(b.startTimeLocal).getTime())
       .map((item) => ({
@@ -575,9 +594,19 @@ export default function AnalyticsPage() {
         hover_label: item.activityName
           ? `${item.activityName} · ${formatDate(item.startTimeLocal)}`
           : formatDate(item.startTimeLocal),
+      }));
+    const averages = trailingTimeMovingAverage(
+      sessions.map((session) => ({
+        date: String(session.date),
+        value: session.fatigue_resistance_score,
       })),
-    [fatigue],
-  );
+      TREND_WINDOW_DAYS,
+    );
+    return sessions.map((session, index) => ({
+      ...session,
+      fatigue_moving_average: averages[index],
+    }));
+  }, [fatigue]);
 
   const speedYearChartData = useMemo(() => {
     const series = speedYearComparison?.years ?? [];
@@ -807,9 +836,17 @@ export default function AnalyticsPage() {
               {speedYearChartData.rows.length > 0 && speedYearChartData.yearKeys.length > 0 ? (
                 <>
                   <SmallMeta>
-                    {speedYearComparison?.years
-                      .map((y) => `${y.year}: ${y.effort_count} effort`)
-                      .join(' · ')}
+                    {speedYearChartData.yearKeys.map((year, index) => {
+                      const yearSeries = speedYearComparison?.years.find((item) => item.year === year);
+                      const color = yearComparisonColors(speedYearChartData.yearKeys.length)[index];
+                      return (
+                        <span key={year}>
+                          {index > 0 ? ' · ' : null}
+                          <YearMeta $color={color}>{year}</YearMeta>
+                          {yearSeries ? `: ${yearSeries.effort_count} effort` : ''}
+                        </span>
+                      );
+                    })}
                     {speedYearComparison?.calculated_at
                       ? ` · beregnet ${formatDate(speedYearComparison.calculated_at)}`
                       : ''}
@@ -837,7 +874,7 @@ export default function AnalyticsPage() {
                           ]}
                           labelFormatter={(label) => `Varighet: ${label}`}
                         />
-                        <ThemedLegend />
+                        <ThemedLegend iconType="line" />
                         {speedYearChartData.yearKeys.map((year, index) => (
                           <Line
                             key={year}
@@ -918,11 +955,16 @@ export default function AnalyticsPage() {
               <SectionTitle>Efficiency Factor</SectionTitle>
               {efChartData.length > 0 ? (
                 <>
+                  <SmallMeta>
+                    Glidende snitt viser trenden som snittet av øktene de siste 28 dagene.
+                  </SmallMeta>
                   <ChartBox>
                     <PlotlyChart
                       data={efChartData}
                       xKey="date"
-                      yKeys={['steady_state_ef']}
+                      yKeys={['steady_state_ef', 'ef_moving_average']}
+                      lineKeys={['ef_moving_average']}
+                      showLegend
                       title="Steady-state EF over tid"
                       yAxisTitle="EF (m/s per bpm)"
                       textKey="hover_label"
@@ -1016,11 +1058,16 @@ export default function AnalyticsPage() {
               <SectionTitle>Fatigue resistance</SectionTitle>
               {fatigueChartData.length > 0 ? (
                 <>
+                  <SmallMeta>
+                    Glidende snitt viser trenden som snittet av øktene de siste 28 dagene.
+                  </SmallMeta>
                   <ChartBox>
                     <PlotlyChart
                       data={fatigueChartData}
                       xKey="date"
-                      yKeys={['fatigue_resistance_score']}
+                      yKeys={['fatigue_resistance_score', 'fatigue_moving_average']}
+                      lineKeys={['fatigue_moving_average']}
+                      showLegend
                       title="Fatigue resistance score over tid"
                       yAxisTitle="Score (0–100)"
                       textKey="hover_label"

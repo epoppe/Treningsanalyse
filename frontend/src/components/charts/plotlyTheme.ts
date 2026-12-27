@@ -11,11 +11,13 @@ export function buildPlotlyLayout({
   xAxisTitle = "Dato",
   yAxisTitle,
   height,
+  showLegend = false,
 }: {
   title: string;
   xAxisTitle?: string;
   yAxisTitle: string;
   height?: number;
+  showLegend?: boolean;
 }) {
   return {
     title: {
@@ -25,20 +27,28 @@ export function buildPlotlyLayout({
     paper_bgcolor: "#ffffff",
     plot_bgcolor: "#ffffff",
     font: { family: "inherit", color: "#475569", size: 11 },
+    ...(showLegend
+      ? {
+          showlegend: true,
+          legend: { orientation: "h" as const, y: -0.22, x: 0, font: { size: 11 } },
+        }
+      : {}),
     xaxis: {
-      title: xAxisTitle,
+      title: { text: xAxisTitle, font: { size: 12, color: "#475569" } },
       gridcolor: CHART_GRID.stroke,
       linecolor: CHART_AXIS.stroke,
       tickfont: { size: 10, color: CHART_AXIS.tick.fill },
+      automargin: true,
     },
     yaxis: {
-      title: yAxisTitle,
+      title: { text: yAxisTitle, font: { size: 12, color: "#475569" } },
       gridcolor: CHART_GRID.stroke,
       linecolor: CHART_AXIS.stroke,
       tickfont: { size: 10, color: CHART_AXIS.tick.fill },
+      automargin: true,
     },
     autosize: true,
-    margin: { l: 50, r: 24, b: 48, t: 48, pad: 4 },
+    margin: { l: 68, r: 24, b: showLegend ? 92 : 64, t: 48, pad: 4 },
     ...(height ? { height } : {}),
   };
 }
@@ -51,6 +61,8 @@ export function buildPlotlyTraces({
   textKey,
   xAxisTitle = "Dato",
   yAxisTitle,
+  lineKeys = [],
+  traceNames = {},
 }: {
   data: Record<string, unknown>[];
   xKey: string;
@@ -59,24 +71,33 @@ export function buildPlotlyTraces({
   textKey?: string;
   xAxisTitle?: string;
   yAxisTitle: string;
+  lineKeys?: string[];
+  traceNames?: Record<string, string>;
 }) {
   const hoverTemplate = textKey
     ? `%{text}<br>${xAxisTitle}: %{x}<br>${yAxisTitle}: %{y}<extra></extra>`
     : undefined;
+  const lineOnly = new Set(lineKeys);
 
-  return yKeys.map((yKey, index) => ({
-    x: data.map((item) => item[xKey]),
-    y: data.map((item) => item[yKey]),
-    name: humanizeTraceName(yKey),
-    type: "scatter" as const,
-    mode: traceMode,
-    line: { color: index === 0 ? CHART_PRIMARY : chartColor(index), width: 2 },
-    marker: { color: index === 0 ? CHART_PRIMARY : chartColor(index), size: 6 },
-    ...(textKey
-      ? {
-          text: data.map((item) => String(item[textKey] ?? "")),
-          hovertemplate: hoverTemplate,
-        }
-      : {}),
-  }));
+  return yKeys.map((yKey, index) => {
+    const isTrend = lineOnly.has(yKey);
+    return {
+      x: data.map((item) => item[xKey]),
+      y: data.map((item) => item[yKey]),
+      name: traceNames[yKey] || humanizeTraceName(yKey),
+      type: "scatter" as const,
+      mode: isTrend ? "lines" : traceMode,
+      line: {
+        color: index === 0 ? CHART_PRIMARY : chartColor(index),
+        width: isTrend ? 2.5 : 2,
+      },
+      marker: { color: index === 0 ? CHART_PRIMARY : chartColor(index), size: 6 },
+      ...(textKey && !isTrend
+        ? {
+            text: data.map((item) => String(item[textKey] ?? "")),
+            hovertemplate: hoverTemplate,
+          }
+        : {}),
+    };
+  });
 }

@@ -22,6 +22,9 @@ const ANALYTICS_TIMEOUT_MS = 120_000;
 /** Full aktivitetsliste er stor, men skal komme fra lokale sammendrag. */
 const ACTIVITIES_LIST_TIMEOUT_MS = 60_000;
 
+/** Korrelasjon over opptil 2000 dager kan ta lenger enn standard 15 s. */
+const FACTOR_RELATIONSHIPS_TIMEOUT_MS = 60_000;
+
 async function apiCall<T>(method: string, url: string, options: any = {}): Promise<T> {
   try {
     const lower = method.toLowerCase();
@@ -572,6 +575,7 @@ export const analysisApi = {
     try {
       const response = await apiClient.get<FactorRelationshipsResponse>(
         `/analysis/factor-relationships?${search.toString()}`,
+        { timeout: FACTOR_RELATIONSHIPS_TIMEOUT_MS },
       );
       return response.data;
     } catch (error: any) {

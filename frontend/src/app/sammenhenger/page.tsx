@@ -6,6 +6,11 @@ import { analysisApi, FactorRelationshipMetricMeta, FactorRelationshipsResponse 
 import PlotlyChart from '../../components/PlotlyChart';
 import { ChartShell } from '@/components/charts/ChartShell';
 import { FACTOR_RELATIONSHIP_METRICS } from './metricsCatalog';
+import { regressionLinePoints } from '../../lib/linearRegression';
+import { chartColor } from '@/components/charts/chartTheme';
+
+const MIN_PERIOD_DAYS = 14;
+const MAX_PERIOD_DAYS = 2000;
 
 const CORRELATION_STRENGTH_NB: Record<string, string> = {
   insufficient: 'For få datapunkter',
@@ -137,13 +142,28 @@ export default function SammenhengerPage() {
 
   const xMetricMeta = metricLookup.get(xMetric);
   const yMetricMeta = metricLookup.get(yMetric);
+  const regressionTrace = useMemo(() => {
+    const line = regressionLinePoints(
+      scatterData.map((point) => ({ x: Number(point.x), y: Number(point.y) })),
+    );
+    if (!line) return null;
+    return {
+      x: line.map((point) => point.x),
+      y: line.map((point) => point.y),
+      name: 'Regresjonslinje',
+      type: 'scatter',
+      mode: 'lines',
+      line: { color: chartColor(1), width: 2.5 },
+      hovertemplate: `${xAxisTitle}: %{x}<br>${yAxisTitle}: %{y}<extra>Regresjonslinje</extra>`,
+    };
+  }, [scatterData, xAxisTitle, yAxisTitle]);
 
   return (
     <Container>
       <Title>Sammenhenger mellom faktorer</Title>
       <Subtitle>
-        Helsemetrikker (søvn, HRV, body battery, stress) hentes fra dagen før aktivitetens startdato
-        (typisk natten før økta). Treningsmålinger (TSS, distanse, puls, …) kommer fra selve aktiviteten.
+        Helsemetrikker (søvn, HRV, hvilepuls, respirasjon, SpO2, body battery, stress) hentes fra dagen før aktivitetens startdato
+        (typisk natten før økta). Treningsmålinger (fart, TSS, distanse, puls, vær, …) kommer fra selve aktiviteten.
       </Subtitle>
 
       <Controls>
@@ -175,7 +195,21 @@ export default function SammenhengerPage() {
         </Card>
         <Card>
           <Label>Periode (dager)</Label>
-          <Input type="number" value={days} min={14} max={365} onChange={(e) => setDays(Number(e.target.value) || 90)} />
+          <Input
+            type="number"
+            value={days}
+            min={MIN_PERIOD_DAYS}
+            max={MAX_PERIOD_DAYS}
+            onChange={(e) => {
+              const parsed = Number(e.target.value);
+              if (!Number.isFinite(parsed) || parsed <= 0) {
+                setDays(90);
+                return;
+              }
+              setDays(Math.min(MAX_PERIOD_DAYS, parsed));
+            }}
+          />
+          <Small style={{ marginTop: '0.5rem' }}>Fra 14 til 2000 dager.</Small>
         </Card>
         <Card>
           <Label>Aktivitetstype</Label>
@@ -235,6 +269,9 @@ export default function SammenhengerPage() {
               xAxisTitle={xAxisTitle}
               traceMode="markers"
               textKey="hover_label"
+              traceNames={{ y: yAxisTitle }}
+              showLegend
+              extraTraces={regressionTrace ? [regressionTrace] : []}
             />
           </div>
         ) : null}
