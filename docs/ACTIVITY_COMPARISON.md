@@ -7,7 +7,7 @@ På aktivitetsdetaljsiden kan brukeren sammenligne den åpne løpeturen med én 
 - Valgte økter med dato, navn, distanse og farge. Hver økt beholder fargen sin når en annen økt fjernes.
 - Tabell med lagrede aktivitetsverdier. Ved to økter vises også differansen aktuell minus tidligere. Ved tre til fem økter vises én kolonne per økt, uten differansekolonner.
 - Puls og fart for de valgte øktene.
-- Valg mellom sammenligning etter forløpt tid og etter registrert distanse. Standard er tid.
+- Valg mellom sammenligning etter forløpt tid og etter registrert distanse. Standard er distanse når distansedata finnes.
 - Midlertidig skjuling av en økt i begge grafene. Skjuling fjerner ikke økten fra tabellen.
 
 Fargene følger valgrekkefølgen, ikke hvilken økt som er referanse. Den åpne økten er blå og heltrukket. De øvrige øktene bruker oransje, grønn, lilla og rosa, med ulike linjestiler. Tabelldifferansen ved to økter er fortsatt aktuell minus tidligere, og fargelegges ikke automatisk.
@@ -39,6 +39,7 @@ Manuelt valgte økter er ikke automatisk dokumentert som sammenlignbare. Matchin
 ## Data og enheter
 
 - Sammenlignbare økter kommer fra eksisterende `GET /api/dashboard/comparable-sessions`. Matchingen er uendret.
+- Fanen Sammenlign viser også segmenter fra den åpne økten som andre økter har passert med nøyaktig samme lengde. Listen kommer fra `GET /api/activities/{activity_id}/comparable-segments`. Passeringer som ikke dekker hele segmentlengden, er ikke med. Rangeringen går fra raskeste til tregeste tid over den faste lengden.
 - Lagrede aktivitetsverdier hentes med eksisterende `GET /api/activities?activity_ids=`.
 - Tidsserier hentes med eksisterende `GET /api/activities/{id}/details`.
 - FIT-fart og aktivitetens snittfart er lagret i m/s og vises som km/t.

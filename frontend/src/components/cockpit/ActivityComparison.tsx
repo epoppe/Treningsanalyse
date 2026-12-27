@@ -192,7 +192,7 @@ export function ActivityComparison({
   const comparisonIds = comparisons.map((item) => item.activityId);
   const aggregates = useComparisonAggregates(currentActivityId, comparisonIds);
   const detailQueries = useComparisonDetailsList(comparisonIds);
-  const [axisMode, setAxisMode] = useState<ComparisonAxisMode>("time");
+  const [axisMode, setAxisMode] = useState<ComparisonAxisMode>("distance");
   const [markerX, setMarkerX] = useState<number | null>(null);
   const [markerPinned, setMarkerPinned] = useState(false);
   const [xRange, setXRange] = useState<[number, number] | null>(null);
@@ -335,13 +335,6 @@ export function ActivityComparison({
     const ids = [currentActivityId, ...comparisonIds];
     if (!ids.includes(referenceId)) setReferenceId(currentActivityId);
   }, [comparisonIds, currentActivityId, referenceId]);
-
-  const detailsLoading = currentDetailsState === "loading" || detailQueries.some((query) => query.isLoading);
-  useEffect(() => {
-    if (axisMode === "distance" && !detailsLoading && !(distanceAvailable && visibleDistanceCount >= 2)) {
-      setAxisMode("time");
-    }
-  }, [axisMode, detailsLoading, distanceAvailable, visibleDistanceCount]);
 
   const lookupSets = prepared.map((points, index) => (
     activeMode === "distance" ? distanceLookupPoints(points) : points
@@ -576,7 +569,7 @@ export function ActivityComparison({
           Nullstill zoom
         </button>
       </div>
-      {!distanceAvailable && compared.every((item) => item.detailsState !== "loading") ? (
+      {!distanceAvailable && !loadingCharts ? (
         <p className="text-sm text-slate-600">{DISTANCE_FALLBACK}</p>
       ) : null}
       {omittedDistance.map((item) => (

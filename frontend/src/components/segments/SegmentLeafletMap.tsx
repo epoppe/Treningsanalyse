@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Polyline, TileLayer, useMap } from "react-leaflet";
+import { useMemo, useState } from "react";
+import { CircleMarker, MapContainer, Polyline, TileLayer } from "react-leaflet";
 import type { LatLngExpression } from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { FitLeafletBounds } from "@/components/maps/FitLeafletBounds";
 
 type BaseLayer = "satellite" | "osm";
 
@@ -11,15 +12,6 @@ function toLatLngs(points: number[][]): [number, number][] {
   return points
     .filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]))
     .map((point) => [point[0], point[1]]);
-}
-
-function FitRoute({ positions }: { positions: [number, number][] }) {
-  const map = useMap();
-  useEffect(() => {
-    if (positions.length < 2) return;
-    map.fitBounds(positions, { padding: [28, 28], maxZoom: 17 });
-  }, [map, positions]);
-  return null;
 }
 
 export default function SegmentLeafletMap({
@@ -62,6 +54,9 @@ export default function SegmentLeafletMap({
           scrollWheelZoom={false}
           className="h-full w-full"
           attributionControl
+          zoomAnimation={false}
+          fadeAnimation={false}
+          markerZoomAnimation={false}
         >
           {layer === "satellite" ? (
             <>
@@ -83,7 +78,7 @@ export default function SegmentLeafletMap({
               maxZoom={19}
             />
           )}
-          <FitRoute positions={fitPositions} />
+          <FitLeafletBounds positions={fitPositions} />
           {fullTrack.length > 1 ? (
             <Polyline positions={fullTrack} pathOptions={{ color: "#e2e8f0", weight: 4, opacity: 0.9 }} />
           ) : null}

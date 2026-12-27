@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Polyline, TileLayer, useMap } from "react-leaflet";
+import { useMemo, useState } from "react";
+import { CircleMarker, MapContainer, Polyline, TileLayer } from "react-leaflet";
 import type { LatLngExpression } from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { FitLeafletBounds } from "@/components/maps/FitLeafletBounds";
 
 type ViewMode = "reference" | "overlap" | "deviation";
 type BaseLayer = "satellite" | "osm";
@@ -20,15 +21,6 @@ function deviationColor(meters: number | undefined): string {
   if (meters < 30) return "#ca8a04";
   if (meters < 50) return "#ea580c";
   return "#dc2626";
-}
-
-function FitRoute({ positions }: { positions: [number, number][] }) {
-  const map = useMap();
-  useEffect(() => {
-    if (positions.length < 2) return;
-    map.fitBounds(positions, { padding: [28, 28], maxZoom: 17 });
-  }, [map, positions]);
-  return null;
 }
 
 export default function RoutePreviewLeafletMap({
@@ -70,7 +62,16 @@ export default function RoutePreviewLeafletMap({
         </button>
       </div>
       <div className="route-map h-80 overflow-hidden rounded-lg border border-slate-200">
-        <MapContainer center={center} zoom={14} scrollWheelZoom={false} className="h-full w-full" attributionControl>
+        <MapContainer
+          center={center}
+          zoom={14}
+          scrollWheelZoom={false}
+          zoomAnimation={false}
+          fadeAnimation={false}
+          markerZoomAnimation={false}
+          className="h-full w-full"
+          attributionControl
+        >
           {layer === "satellite" ? (
             <>
               <TileLayer
@@ -91,7 +92,7 @@ export default function RoutePreviewLeafletMap({
               maxZoom={19}
             />
           )}
-          <FitRoute positions={fitPositions} />
+          <FitLeafletBounds positions={fitPositions} />
           {mode !== "deviation" && referenceLine.length > 1 ? (
             <>
               <Polyline positions={referenceLine} pathOptions={{ color: "#ffffff", weight: 7, opacity: 0.85 }} />

@@ -12,8 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..routes.config import DEFAULT_CONFIG as ROUTE_CONFIG
-from ..routes.geo import haversine_m
-from ..routes.route_preprocessing import prepare_track
+from ..routes.geo import haversine_m, path_length_m
 from .config import DEFAULT_CONFIG, SegmentConfig
 
 
@@ -96,20 +95,88 @@ def _valid_coord(lat: Any, lon: Any) -> bool:
     return -90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0
 
 
+def _route_usable(records: pd.DataFrame | list[dict[str, Any]] | None) -> tuple[bool, Optional[str], str]:
+    """Samme brukbarhetsregel som ruteforbehandlingen, uten resampling."""
+    if records is None:
+        return False, "missing_gps", ""
+    frame = records if isinstance(records, pd.DataFrame) else pd.DataFrame(records)
+    if frame.empty or not {"latitude", "longitude"}.issubset(frame.columns):
+        return False, "missing_gps", ""
+    rows: list[tuple[Optional[datetime], float, float]] = []
+    for record in frame.itertuples(index=False):
+        lat = getattr(record, "latitude", None)
+        lon = getattr(record, "longitude", None)
+        if not _valid_coord(lat, lon):
+            continue
+        rows.append((_as_datetime(getattr(record, "timestamp", None)), float(lat), float(lon)))
+    rows.sort(key=lambda item: (item[0] is None, item[0] or datetime.min))
+    deduped: list[tuple[Optional[datetime], float, float]] = []
+    seen: set[datetime] = set()
+    for row in rows:
+        stamp = row[0]
+        if stamp is not None and stamp in seen:
+            continue
+        if stamp is not None:
+            seen.add(stamp)
+        if deduped and deduped[-1][1] == row[1] and deduped[-1][2] == row[2] and deduped[-1][0] == row[0]:
+            continue
+        deduped.append(row)
+    segments: list[list[tuple[float, float]]] = []
+    current: list[tuple[float, float]] = []
+    previous: Optional[tuple[Optional[datetime], float, float]] = None
+    hash_parts: list[str] = []
+    for stamp, lat, lon in deduped:
+        hash_parts.append(f"{stamp.isoformat() if stamp else ''}:{lat:.5f}:{lon:.5f}")
+        if previous is None:
+            current = [(lat, lon)]
+            previous = (stamp, lat, lon)
+            continue
+        prev_stamp, prev_lat, prev_lon = previous
+        distance = haversine_m(prev_lat, prev_lon, lat, lon)
+        dt = None if stamp is None or prev_stamp is None else (stamp - prev_stamp).total_seconds()
+        broken = False
+        if dt is not None and dt > ROUTE_CONFIG.gap_seconds:
+            broken = True
+        elif distance >= 300 or (
+            dt is not None
+            and 0 < dt <= 8
+            and distance >= ROUTE_CONFIG.jump_min_distance_m
+            and distance / dt > ROUTE_CONFIG.max_speed_mps
+        ):
+            broken = True
+        if broken:
+            if current:
+                segments.append(current)
+            current = [(lat, lon)]
+        else:
+            current.append((lat, lon))
+        previous = (stamp, lat, lon)
+    if current:
+        segments.append(current)
+    arrays = [np.asarray(segment, dtype=float) for segment in segments if len(segment) >= 1]
+    arrays = [segment for segment in arrays if len(segment) >= 2] or arrays
+    valid_count = sum(len(segment) for segment in arrays)
+    observed = sum(path_length_m(segment) for segment in arrays)
+    usable = valid_count >= ROUTE_CONFIG.min_gps_points and observed >= ROUTE_CONFIG.min_route_length_m
+    reason = None if usable else ("missing_gps" if valid_count == 0 else "insufficient_gps")
+    source_hash = hashlib.sha256("|".join(hash_parts).encode("utf-8")).hexdigest() if hash_parts else ""
+    return usable, reason, source_hash
+
+
 def load_segment_track(
     activity_id: str,
     records: pd.DataFrame | list[dict[str, Any]] | None,
     recorded_distance_m: Optional[float] = None,
     config: SegmentConfig = DEFAULT_CONFIG,
 ) -> SegmentTrack:
-    prepared = prepare_track(str(activity_id), records, recorded_distance_m)
+    route_usable, route_reason, route_hash = _route_usable(records)
     empty = SegmentTrack(
         activity_id=str(activity_id),
         points=[],
         breaks=[],
-        source_hash=prepared.source_hash,
+        source_hash=route_hash,
         usable=False,
-        reason=prepared.reason or "missing_gps",
+        reason=route_reason or "missing_gps",
     )
     if records is None:
         return empty
@@ -197,14 +264,14 @@ def load_segment_track(
         for point in kept
     ]
     source_hash = hashlib.sha256("|".join(hash_parts).encode("utf-8")).hexdigest()
-    usable = prepared.usable and len(kept) >= 2
+    usable = route_usable and len(kept) >= 2
     return SegmentTrack(
         activity_id=str(activity_id),
         points=kept,
         breaks=breaks,
-        source_hash=source_hash or prepared.source_hash,
+        source_hash=source_hash or route_hash,
         usable=usable,
-        reason=None if usable else (prepared.reason or "missing_gps"),
+        reason=None if usable else (route_reason or "missing_gps"),
         median_spacing_m=float(np.median(spacings)) if spacings else None,
         median_dt_s=float(np.median(deltas)) if deltas else None,
         observed_distance_m=observed,

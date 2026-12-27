@@ -55,6 +55,35 @@ export interface ActivitySegmentsPayload {
   message?: string;
 }
 
+export interface ComparableSegmentPassage {
+  effortId: string;
+  activityId: string;
+  activityName?: string | null;
+  date?: string | null;
+  passageNumber: number;
+  equalLengthSeconds: number;
+  distanceM: number;
+  pace?: number | null;
+  current: boolean;
+}
+
+export interface ComparableSegmentRow {
+  segmentId: string;
+  name: string;
+  distanceM: number;
+  currentEffortId: string;
+  currentEqualLengthSeconds: number;
+  passageCount: number;
+  passages: ComparableSegmentPassage[];
+}
+
+export interface ComparableSegmentsPayload {
+  status: string;
+  activityId: string;
+  segmentCount?: number;
+  segments: ComparableSegmentRow[];
+}
+
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
@@ -77,4 +106,13 @@ export function useActivitySegments(activityId: string) {
     },
   });
   return { query, discover };
+}
+
+export function useComparableSegments(activityId: string) {
+  return useQuery({
+    queryKey: ["activity-comparable-segments", activityId],
+    queryFn: () => readJson<ComparableSegmentsPayload>(`/api/activities/${activityId}/comparable-segments`),
+    enabled: Boolean(activityId),
+    refetchInterval: (query) => (query.state.data?.status === "computing" ? 2000 : false),
+  });
 }

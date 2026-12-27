@@ -41,6 +41,9 @@ logger = logging.getLogger(__name__)
 
 _job_lock = threading.Lock()
 _job_thread: threading.Thread | None = None
+_equal_length_lock = threading.Lock()
+_equal_length_pending: set[str] = set()
+_equal_length_running = False
 
 
 def _now() -> datetime:
@@ -684,6 +687,121 @@ class SegmentIndexService:
             "segments": rows,
         }
 
+    def activity_comparable_segments(self, activity_id: str, db: Session) -> dict[str, Any]:
+        """Segmenter på økten som også er passert med nøyaktig samme lengde."""
+        activity = db.query(Activity).filter_by(activity_id=str(activity_id)).first()
+        if activity is None:
+            return {"status": "missing_activity", "activityId": str(activity_id), "segments": []}
+        state = db.query(SegmentActivityState).filter_by(activity_id=str(activity_id)).first()
+        if state is None:
+            track = self.load_track(activity)
+            if not track.usable:
+                return {"status": "missing_gps", "activityId": str(activity_id), "segments": []}
+            return {"status": "not_indexed", "activityId": str(activity_id), "segments": []}
+        if state.status == "missing_gps":
+            return {"status": "missing_gps", "activityId": str(activity_id), "segments": []}
+
+        current_efforts = (
+            db.query(SegmentEffort)
+            .filter_by(activity_id=str(activity_id), rejected=False)
+            .order_by(SegmentEffort.start_timestamp, SegmentEffort.passage_number)
+            .all()
+        )
+        segment_ids = []
+        for effort in current_efforts:
+            if effort.segment_id not in segment_ids:
+                segment_ids.append(effort.segment_id)
+
+        segments = []
+        for segment_id in segment_ids:
+            segment = db.query(Segment).filter_by(segment_id=segment_id).first()
+            if segment is None or segment.is_hidden or segment.distance_m is None or segment.distance_m <= 0:
+                continue
+            segments.append(segment)
+        pending = 0
+        if segments:
+            pending = (
+                db.query(SegmentEffort)
+                .filter(
+                    SegmentEffort.segment_id.in_([segment.segment_id for segment in segments]),
+                    SegmentEffort.equal_length_computed.is_(False),
+                )
+                .count()
+            )
+        if pending:
+            self.request_equal_lengths([segment.segment_id for segment in segments])
+
+        rows = []
+        for segment in segments:
+            segment_id = segment.segment_id
+            efforts = (
+                db.query(SegmentEffort)
+                .filter_by(segment_id=segment_id, rejected=False)
+                .filter(SegmentEffort.equal_length_seconds.isnot(None))
+                .order_by(
+                    SegmentEffort.equal_length_seconds.asc(),
+                    SegmentEffort.start_timestamp.desc(),
+                )
+                .all()
+            )
+            current = [effort for effort in efforts if effort.activity_id == str(activity_id)]
+            others = [effort for effort in efforts if effort.activity_id != str(activity_id)]
+            if not current or not others:
+                continue
+            activity_ids = sorted({effort.activity_id for effort in efforts})
+            activities = {
+                row.activity_id: row
+                for row in db.query(Activity).filter(Activity.activity_id.in_(activity_ids)).all()
+            }
+            passages = [
+                self._comparable_passage(effort, activities.get(effort.activity_id), str(activity_id), segment.distance_m)
+                for effort in efforts
+            ]
+            primary = min(current, key=lambda effort: (effort.equal_length_seconds, effort.passage_number))
+            rows.append({
+                "segmentId": segment.segment_id,
+                "name": segment.custom_name or segment.name,
+                "distanceM": segment.distance_m,
+                "currentEffortId": primary.effort_id,
+                "currentEqualLengthSeconds": primary.equal_length_seconds,
+                "passageCount": len(passages),
+                "passages": passages,
+            })
+        return {
+            "status": "computing" if pending else "ok",
+            "activityId": str(activity_id),
+            "segmentCount": len(rows),
+            "segments": rows,
+        }
+
+    def _comparable_passage(
+        self,
+        effort: SegmentEffort,
+        activity: Optional[Activity],
+        current_activity_id: str,
+        distance_m: float,
+    ) -> dict[str, Any]:
+        seconds = effort.equal_length_seconds
+        pace = None
+        if seconds is not None and distance_m > 0:
+            pace = seconds / (distance_m / 1000.0)
+        date_value = None
+        if activity is not None and activity.local_start_date is not None:
+            date_value = activity.local_start_date.isoformat()
+        elif effort.start_timestamp is not None:
+            date_value = effort.start_timestamp.date().isoformat()
+        return {
+            "effortId": effort.effort_id,
+            "activityId": effort.activity_id,
+            "activityName": None if activity is None else activity.activity_name,
+            "date": date_value,
+            "passageNumber": effort.passage_number,
+            "equalLengthSeconds": seconds,
+            "distanceM": distance_m,
+            "pace": pace,
+            "current": effort.activity_id == current_activity_id,
+        }
+
     def _activity_row(self, segment: Segment, efforts: list[SegmentEffort]) -> dict[str, Any]:
         primary = next((effort for effort in efforts if effort.approved), efforts[0])
         return {
@@ -1118,20 +1236,56 @@ class SegmentIndexService:
             length += haversine_m(left[0], left[1], right[0], right[1])
         return chosen, altitudes, length
 
+    def request_equal_lengths(self, segment_ids: list[str]) -> None:
+        global _equal_length_running
+        with _equal_length_lock:
+            _equal_length_pending.update(segment_ids)
+            if _equal_length_running:
+                return
+            _equal_length_running = True
+        thread = threading.Thread(target=self._run_equal_length_job, daemon=True)
+        thread.start()
+
+    def _run_equal_length_job(self) -> None:
+        global _equal_length_running
+        while True:
+            with _equal_length_lock:
+                segment_ids = list(_equal_length_pending)
+                _equal_length_pending.clear()
+                if not segment_ids:
+                    _equal_length_running = False
+                    return
+            db = SessionLocal()
+            try:
+                segments = db.query(Segment).filter(Segment.segment_id.in_(segment_ids)).all()
+                self.ensure_equal_lengths_for_segments(segments, db)
+            except Exception:
+                logger.exception("Kunne ikke beregne nøyaktig segmentlengde")
+            finally:
+                db.close()
+
     def ensure_equal_lengths(self, segment: Segment, db: Session) -> None:
+        self.ensure_equal_lengths_for_segments([segment], db)
+
+    def ensure_equal_lengths_for_segments(self, segments: list[Segment], db: Session) -> None:
+        if not segments:
+            return
+        segment_by_id = {segment.segment_id: segment for segment in segments}
         pending = (
             db.query(SegmentEffort)
-            .filter_by(segment_id=segment.segment_id, equal_length_computed=False)
+            .filter(
+                SegmentEffort.segment_id.in_(list(segment_by_id)),
+                SegmentEffort.equal_length_computed.is_(False),
+            )
             .all()
         )
         if not pending:
             return
-        geometry = (
-            db.query(SegmentGeometry)
-            .filter_by(segment_id=segment.segment_id, geometry_version=segment.geometry_version)
-            .first()
-        )
-        points = geometry.points if geometry else []
+        wanted_geometry = {(segment.segment_id, segment.geometry_version) for segment in segments}
+        geometries = {}
+        for row in db.query(SegmentGeometry).filter(SegmentGeometry.segment_id.in_(list(segment_by_id))).all():
+            if (row.segment_id, row.geometry_version) in wanted_geometry:
+                geometries[row.segment_id] = row.points or []
         activity_ids = sorted({effort.activity_id for effort in pending})
         details, _status = self.storage.get_activity_details_map(activity_ids)
         activities = {
@@ -1146,16 +1300,20 @@ class SegmentIndexService:
                 tracks[activity_id] = None
                 continue
             tracks[activity_id] = load_segment_track(activity_id, frame, activity.distance)
+        touched = set()
         for effort in pending:
+            segment = segment_by_id[effort.segment_id]
             effort.equal_length_seconds = equal_length_seconds(
                 tracks.get(effort.activity_id),
-                points,
+                geometries.get(segment.segment_id, []),
                 segment.distance_m,
                 effort_epoch(effort.start_timestamp),
                 effort_epoch(effort.end_timestamp),
             )
             effort.equal_length_computed = True
-        refresh_segment_stats(db, segment.segment_id)
+            touched.add(segment.segment_id)
+        for segment_id in touched:
+            refresh_segment_stats(db, segment_id)
         db.commit()
 
     def compare_efforts(self, effort_ids: list[str], db: Session) -> dict:

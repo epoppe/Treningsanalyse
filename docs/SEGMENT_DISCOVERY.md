@@ -38,6 +38,7 @@ Korte segmenter under 300 meter krever tettere GPS. Usikre korte tider rangeres 
 ## API
 
 - `GET /api/activities/{activity_id}/segments`
+- `GET /api/activities/{activity_id}/comparable-segments`
 - `GET /api/segments`
 - `POST /api/segments`
 - `POST /api/segments/preview`
@@ -53,6 +54,8 @@ Korte segmenter under 300 meter krever tettere GPS. Usikre korte tider rangeres 
 - `POST /api/segments/efforts/{effort_id}/reject`
 
 Listeendepunktene returnerer ikke komplette GPS-spor.
+
+`comparable-segments` tar med et segment bare når den åpne økten og minst én annen økt har passeringstid over nøyaktig segmentlengden. Passeringer uten den tiden utelates.
 
 ## Inkrementell oppdatering
 

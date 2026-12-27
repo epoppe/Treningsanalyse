@@ -223,6 +223,45 @@ describe("activity comparison", () => {
     expect(await screen.findAllByText("10,00 km")).not.toHaveLength(0);
   });
 
+  it("keeps distance as the default when start times arrive after the series", async () => {
+    let releaseAggregates: (() => void) | undefined;
+    const distanceDetails = [
+      { timestamp: "2024-01-02T08:00:00Z", heart_rate: 150, speed: 3.2, distance: 0 },
+      { timestamp: "2024-01-02T08:00:01Z", heart_rate: 152, speed: 3.3, distance: 40 },
+    ];
+    fetchMock.mockImplementation((url: string) => {
+      const href = String(url);
+      if (href.includes("activity_ids=100,201")) {
+        return new Promise((resolve) => {
+          releaseAggregates = () => resolve(jsonResponse([
+            activity("100", "Dagens økt", "2024-01-02T08:00:00"),
+            activity("201", "Morgenløp", "2024-01-01T07:00:00"),
+          ]));
+        });
+      }
+      if (href.includes("/api/activities/201/details")) {
+        return Promise.resolve(jsonResponse([
+          { timestamp: "2024-01-01T07:00:00Z", heart_rate: 146, speed: 3, distance: 0 },
+          { timestamp: "2024-01-01T07:00:01Z", heart_rate: 147, speed: 3.1, distance: 30 },
+        ]));
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    renderSection(distanceDetails);
+    fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
+    expect(await screen.findByRole("heading", { name: "Sammenlign løpeturer" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/201/details"))).toBe(true);
+      expect(releaseAggregates).toBeDefined();
+    });
+    expect(screen.queryByText("Distansebasert sammenligning krever registrerte distansemålinger fra referanseøkten og minst én synlig sammenligningsøkt.")).not.toBeInTheDocument();
+    releaseAggregates?.();
+    const distanceButton = await screen.findByRole("button", { name: "Distanse" });
+    await waitFor(() => expect(distanceButton).toHaveAttribute("aria-pressed", "true"));
+    expect(await screen.findByRole("heading", { name: /Puls etter distanse/ })).toBeInTheDocument();
+  });
+
   it("switches axis without new API calls and syncs marker and zoom", async () => {
     const distanceDetails = [
       { timestamp: "2024-01-02T08:00:00Z", heart_rate: 150, speed: 3.2, distance: 0 },
@@ -248,11 +287,9 @@ describe("activity comparison", () => {
 
     renderSection(distanceDetails);
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);
-    expect(await screen.findByRole("button", { name: "Tid" })).toHaveAttribute("aria-pressed", "true");
     const distanceButton = await screen.findByRole("button", { name: "Distanse" });
-    await waitFor(() => expect(distanceButton).toBeEnabled());
+    await waitFor(() => expect(distanceButton).toHaveAttribute("aria-pressed", "true"));
     const callsBeforeAxis = fetchMock.mock.calls.length;
-    fireEvent.click(distanceButton);
     expect(await screen.findByRole("heading", { name: /Puls etter distanse/ })).toBeInTheDocument();
     expect(screen.getByText(/Samme tilbakelagte distanse betyr ikke/)).toBeInTheDocument();
     expect(fetchMock.mock.calls.length).toBe(callsBeforeAxis);
@@ -362,7 +399,7 @@ describe("activity comparison", () => {
     fireEvent.click(screen.getByRole("button", { name: "Marker Puls over tid" }));
     expect(screen.getByText("Puls over tid-marker:1")).toBeInTheDocument();
     expect(screen.getByText("Fart over tid-marker:1")).toBeInTheDocument();
-    expect(screen.getByTestId("comparison-marker-readout")).toHaveTextContent("Forløpt tid");
+    expect(screen.getByTestId("comparison-marker-readout")).toHaveTextContent("Distanse");
     fireEvent.click(screen.getByRole("button", { name: "Zoom Puls over tid" }));
     expect(screen.getByText("Fart over tid-range:1-2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Zoom Fart over tid" }));
@@ -370,8 +407,7 @@ describe("activity comparison", () => {
     expect(fetchMock.mock.calls.length).toBe(callsBeforeChart);
 
     const distanceButton = screen.getByRole("button", { name: "Distanse" });
-    await waitFor(() => expect(distanceButton).toBeEnabled());
-    fireEvent.click(distanceButton);
+    await waitFor(() => expect(distanceButton).toHaveAttribute("aria-pressed", "true"));
     expect(await screen.findByRole("heading", { name: /Puls etter distanse/ })).toBeInTheDocument();
     expect(fetchMock.mock.calls.length).toBe(callsBeforeChart);
 

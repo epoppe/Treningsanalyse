@@ -9,7 +9,7 @@ from math import isfinite
 from statistics import median
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy.orm import Session, defer, joinedload
+from sqlalchemy.orm import Session, defer, joinedload, selectinload
 
 from ..database.models import BodyBattery, HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity, ActivityLap, ActivityRouteFingerprint
@@ -22,6 +22,7 @@ from .session_classifier_service import (
     INTERVAL_WORK_MIN_SECONDS,
     SessionClassifierService,
 )
+from .coaching_request_cache import coaching_request_cache, get_cache, prefetch_activity_details
 from .session_quality_service import SessionQualityService
 
 DISTANCE_TOLERANCE_PCT = 0.15
@@ -90,6 +91,7 @@ class ComparableSessionService:
         self.storage = storage
         self._classifier = SessionClassifierService(db, storage)
         self._quality = SessionQualityService(db, storage)
+        self._quality._classifier = self._classifier
 
     def find_comparable_sessions(
         self,
@@ -98,15 +100,41 @@ class ComparableSessionService:
         limit: int = 10,
         include_treadmill: bool = False,
     ) -> Dict[str, Any]:
+        if get_cache() is None:
+            with coaching_request_cache():
+                return self._find_comparable_sessions(
+                    activity_id,
+                    limit=limit,
+                    include_treadmill=include_treadmill,
+                )
+        return self._find_comparable_sessions(
+            activity_id,
+            limit=limit,
+            include_treadmill=include_treadmill,
+        )
+
+    def _find_comparable_sessions(
+        self,
+        activity_id: str,
+        *,
+        limit: int = 10,
+        include_treadmill: bool = False,
+    ) -> Dict[str, Any]:
         activity = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+            .options(
+                joinedload(Activity.activity_type),
+                selectinload(Activity.laps),
+                defer(Activity.detailed_metrics),
+            )
             .filter_by(activity_id=str(activity_id))
             .first()
         )
         if activity is None or not is_running_activity(activity, include_treadmill=include_treadmill):
             return {"status": "not_found", "activity_id": activity_id, "matches": []}
 
+        self._prime_thresholds([activity], include_treadmill)
+        prefetch_activity_details(self.storage, [activity.activity_id])
         classification = self._classifier.classify_activity(
             activity,
             include_treadmill=include_treadmill,
@@ -120,21 +148,40 @@ class ComparableSessionService:
 
         candidates = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+            .options(
+                joinedload(Activity.activity_type),
+                selectinload(Activity.laps),
+                defer(Activity.detailed_metrics),
+            )
             .filter(Activity.activity_id != str(activity.activity_id))
             .order_by(Activity.start_time.desc())
             .limit(500)
             .all()
         )
 
-        scored: List[Tuple[float, Activity, Dict[str, Any]]] = []
+        running: List[Activity] = []
         reference_indoor = _is_treadmill(activity)
         for candidate in candidates:
             if not is_running_activity(candidate, include_treadmill=include_treadmill):
                 continue
             if _is_treadmill(candidate) != reference_indoor:
                 continue
-            match = self._score_similarity(activity, candidate, session_type, fingerprint)
+            running.append(candidate)
+
+        # Kandidatene klassifiseres uten treadmill-flagg, slik den tidligere løkken gjorde.
+        self._prime_thresholds(running, False)
+        prefetch_activity_details(self.storage, [candidate.activity_id for candidate in running])
+        candidate_fingerprints = self._fingerprints_for(running)
+
+        scored: List[Tuple[float, Activity, Dict[str, Any]]] = []
+        for candidate in running:
+            match = self._score_similarity(
+                activity,
+                candidate,
+                session_type,
+                fingerprint,
+                candidate_fingerprints,
+            )
             if match["similarity"] >= 0.45:
                 scored.append((match["similarity"], candidate, match))
 
@@ -181,7 +228,24 @@ class ComparableSessionService:
         *,
         include_treadmill: bool = False,
     ) -> Dict[str, Any]:
-        comparable = self.find_comparable_sessions(
+        if get_cache() is None:
+            with coaching_request_cache():
+                return self._compare_to_personal_baseline(
+                    activity_id,
+                    include_treadmill=include_treadmill,
+                )
+        return self._compare_to_personal_baseline(
+            activity_id,
+            include_treadmill=include_treadmill,
+        )
+
+    def _compare_to_personal_baseline(
+        self,
+        activity_id: str,
+        *,
+        include_treadmill: bool = False,
+    ) -> Dict[str, Any]:
+        comparable = self._find_comparable_sessions(
             activity_id,
             limit=25,
             include_treadmill=include_treadmill,
@@ -191,7 +255,11 @@ class ComparableSessionService:
 
         activity = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(
+                joinedload(Activity.activity_type),
+                selectinload(Activity.laps),
+                defer(Activity.detailed_metrics),
+            )
             .filter_by(activity_id=str(activity_id))
             .first()
         )
@@ -231,12 +299,35 @@ class ComparableSessionService:
             "surface": comparable.get("surface"),
         }
 
+    def _prime_thresholds(self, activities: Sequence[Activity], include_treadmill: bool) -> None:
+        days = [activity.start_time.date() for activity in activities if activity.start_time is not None]
+        if not days:
+            return
+        resolved = self._classifier._coaching.resolve_lt_heart_rates_many(
+            days,
+            include_treadmill=include_treadmill,
+        )
+        for day, bounds in resolved.items():
+            self._classifier._threshold_cache[(day, include_treadmill)] = bounds
+
+    def _fingerprints_for(self, activities: Sequence[Activity]) -> Dict[str, ActivityRouteFingerprint]:
+        ids = [str(activity.activity_id) for activity in activities if activity.activity_id is not None]
+        if not ids:
+            return {}
+        rows = (
+            self.db.query(ActivityRouteFingerprint)
+            .filter(ActivityRouteFingerprint.activity_id.in_(ids))
+            .all()
+        )
+        return {str(row.activity_id): row for row in rows}
+
     def _score_similarity(
         self,
         reference: Activity,
         candidate: Activity,
         session_type: str,
         fingerprint: Optional[ActivityRouteFingerprint],
+        candidate_fingerprints: Optional[Dict[str, ActivityRouteFingerprint]] = None,
     ) -> Dict[str, Any]:
         score = 0.0
         weight = 0.0
@@ -249,11 +340,14 @@ class ComparableSessionService:
         weight += 0.25
 
         if fingerprint and fingerprint.route_group_key:
-            cand_fp = (
-                self.db.query(ActivityRouteFingerprint)
-                .filter_by(activity_id=str(candidate.activity_id))
-                .first()
-            )
+            if candidate_fingerprints is not None:
+                cand_fp = candidate_fingerprints.get(str(candidate.activity_id))
+            else:
+                cand_fp = (
+                    self.db.query(ActivityRouteFingerprint)
+                    .filter_by(activity_id=str(candidate.activity_id))
+                    .first()
+                )
             if cand_fp and cand_fp.route_group_key == fingerprint.route_group_key:
                 score += 0.30
                 reasons.append("same_route")

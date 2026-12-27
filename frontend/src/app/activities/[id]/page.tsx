@@ -52,6 +52,10 @@ const ComparableSessionsSection = dynamic(
   () => import("@/components/cockpit/ComparableSessionsCard").then((module) => module.ComparableSessionsSection),
   { ssr: false, loading: () => <LoadingState label="Laster sammenligning…" /> },
 );
+const ComparableSegmentsCard = dynamic(
+  () => import("@/components/segments/ComparableSegmentsCard").then((module) => module.ComparableSegmentsCard),
+  { ssr: false, loading: () => <LoadingState label="Laster like segmenter…" /> },
+);
 const RoutePreviewMap = dynamic(
   () => import("@/components/routes/RoutePreviewMap").then((module) => module.RoutePreviewMap),
   { ssr: false, loading: () => <LoadingState label="Laster kart…" /> },
@@ -247,6 +251,9 @@ function ActivityDetailInner() {
               currentDetailsState={detailsState}
               requestedComparisonIds={routeComparisonIds}
             />
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Like segmenter kunne ikke vises.">
+            <ComparableSegmentsCard activityId={rawId} />
           </SectionErrorBoundary>
         </div>
       ) : null}

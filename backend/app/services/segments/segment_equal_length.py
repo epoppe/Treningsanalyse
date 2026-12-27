@@ -28,35 +28,43 @@ def project_progress_m(
     lat0: float,
     lon0: float,
     previous_progress: float = 0.0,
+    line: Optional[np.ndarray] = None,
 ) -> Optional[float]:
     """Projiser ett punkt fremover langs referansen, slik at en rund løype ikke hopper til mål."""
     if len(geometry) < 2 or len(progress) != len(geometry):
         return None
     point = project_xy(np.asarray([[lat, lon]], dtype=float), lat0, lon0)[0]
-    line = project_xy(np.asarray(geometry, dtype=float), lat0, lon0)
-    best = None
-    fallback = None
+    if line is None:
+        line = project_xy(np.asarray(geometry, dtype=float), lat0, lon0)
     back_limit = previous_progress - DEFAULT_CONFIG.tolerance_m
     forward_limit = previous_progress + max(250.0, DEFAULT_CONFIG.extended_tolerance_m * 4)
-    for index in range(len(line) - 1):
-        if progress[index + 1] < back_limit or progress[index] > forward_limit:
-            continue
-        start = line[index]
-        vector = line[index + 1] - start
-        denom = float(np.dot(vector, vector))
-        fraction = 0.0 if denom <= 1e-9 else float(np.clip(np.dot(point - start, vector) / denom, 0.0, 1.0))
-        projected = start + fraction * vector
-        distance = float(np.linalg.norm(point - projected))
-        candidate = progress[index] + fraction * (progress[index + 1] - progress[index])
-        if candidate + 1e-6 < back_limit or candidate > forward_limit + 1e-6:
-            continue
-        if fallback is None or distance < fallback[0]:
-            fallback = (distance, candidate)
-        if distance <= DEFAULT_CONFIG.extended_tolerance_m and (best is None or distance < best[0]):
-            best = (distance, candidate)
-    chosen = best[1] if best is not None else (None if fallback is None else fallback[1])
-    if chosen is None:
+    progress_arr = np.asarray(progress, dtype=float)
+    in_window = (progress_arr[1:] >= back_limit) & (progress_arr[:-1] <= forward_limit)
+    if not np.any(in_window):
         return None
+    starts = line[:-1][in_window]
+    ends = line[1:][in_window]
+    start_progress = progress_arr[:-1][in_window]
+    end_progress = progress_arr[1:][in_window]
+    vectors = ends - starts
+    denom = np.einsum("ij,ij->i", vectors, vectors)
+    offset = point - starts
+    fraction = np.zeros(len(starts), dtype=float)
+    usable = denom > 1e-9
+    fraction[usable] = np.clip(np.einsum("ij,ij->i", offset[usable], vectors[usable]) / denom[usable], 0.0, 1.0)
+    projected = starts + fraction[:, None] * vectors
+    delta = point - projected
+    distances = np.sqrt(np.einsum("ij,ij->i", delta, delta))
+    candidates = start_progress + fraction * (end_progress - start_progress)
+    valid = (candidates + 1e-6 >= back_limit) & (candidates <= forward_limit + 1e-6)
+    if not np.any(valid):
+        return None
+    distances = distances[valid]
+    candidates = candidates[valid]
+    chosen = float(candidates[int(np.argmin(distances))])
+    close = distances <= DEFAULT_CONFIG.extended_tolerance_m
+    if np.any(close):
+        chosen = float(candidates[close][int(np.argmin(distances[close]))])
     return max(previous_progress, chosen)
 
 
@@ -91,6 +99,7 @@ def equal_length_seconds(
         return None
     lat0 = float(geometry[0][0])
     lon0 = float(geometry[0][1])
+    line = project_xy(np.asarray(geometry, dtype=float), lat0, lon0)
     start_limit = max(DEFAULT_CONFIG.extended_tolerance_m, DEFAULT_CONFIG.corridor_m)
     previous_epoch = None
     previous_progress = 0.0
@@ -104,6 +113,7 @@ def equal_length_seconds(
             lat0,
             lon0,
             previous_progress,
+            line,
         )
         if value is None or point.epoch is None:
             continue

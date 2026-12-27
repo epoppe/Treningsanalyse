@@ -50,6 +50,15 @@ def activity_segments(
     return service.activity_segments(activity_id, db)
 
 
+@router.get("/activities/{activity_id}/comparable-segments")
+def activity_comparable_segments(
+    activity_id: str,
+    service: SegmentIndexService = Depends(get_segment_index),
+    db: Session = Depends(get_db),
+):
+    return service.activity_comparable_segments(activity_id, db)
+
+
 @router.get("/segments/discovery/status")
 def discovery_status(
     service: SegmentIndexService = Depends(get_segment_index),

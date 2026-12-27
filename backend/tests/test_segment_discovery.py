@@ -422,6 +422,104 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.assertEqual([row["effortId"] for row in all_rows["efforts"]], ["fast", "slow", "short"])
         self.assertIsNone(all_rows["efforts"][-1]["equalLengthSeconds"])
 
+    def test_comparable_segments_keep_only_exact_same_length(self):
+        from app.database.models.segment import SegmentActivityState
+
+        self.add_run(1, northbound(1000, 51), 1, 1000)
+        self.add_run(2, northbound(1000, 51), 2, 1000)
+        self.add_run(3, northbound(1000, 51), 3, 1000)
+        self.db.add(SegmentActivityState(activity_id="1", status="matched"))
+        self.db.add(
+            Segment(
+                segment_id="seg-exact",
+                family_id="fam-exact",
+                name="Samme lengde",
+                distance_m=500,
+                start_lat=59.91,
+                start_lon=10.75,
+                end_lat=59.92,
+                end_lon=10.75,
+            )
+        )
+        self.db.add(
+            Segment(
+                segment_id="seg-short",
+                family_id="fam-short",
+                name="For kort",
+                distance_m=800,
+                start_lat=59.91,
+                start_lon=10.75,
+                end_lat=59.92,
+                end_lon=10.75,
+            )
+        )
+        start = datetime(2026, 6, 1, 8, 0, tzinfo=timezone.utc)
+        self.db.add_all(
+            [
+                SegmentEffort(
+                    effort_id="current",
+                    segment_id="seg-exact",
+                    activity_id="1",
+                    passage_number=1,
+                    start_timestamp=start,
+                    equal_length_seconds=80,
+                    equal_length_computed=True,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="faster",
+                    segment_id="seg-exact",
+                    activity_id="2",
+                    passage_number=1,
+                    start_timestamp=start,
+                    equal_length_seconds=70,
+                    equal_length_computed=True,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="short",
+                    segment_id="seg-exact",
+                    activity_id="3",
+                    passage_number=1,
+                    start_timestamp=start,
+                    equal_length_seconds=None,
+                    equal_length_computed=True,
+                    actual_distance_m=420,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="current-short",
+                    segment_id="seg-short",
+                    activity_id="1",
+                    passage_number=1,
+                    start_timestamp=start,
+                    equal_length_seconds=None,
+                    equal_length_computed=True,
+                    actual_distance_m=600,
+                    rejected=False,
+                ),
+                SegmentEffort(
+                    effort_id="other-short",
+                    segment_id="seg-short",
+                    activity_id="2",
+                    passage_number=1,
+                    start_timestamp=start,
+                    equal_length_seconds=95,
+                    equal_length_computed=True,
+                    rejected=False,
+                ),
+            ]
+        )
+        self.db.commit()
+        payload = self.service.activity_comparable_segments("1", self.db)
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual([row["segmentId"] for row in payload["segments"]], ["seg-exact"])
+        row = payload["segments"][0]
+        self.assertEqual(row["distanceM"], 500)
+        self.assertEqual([item["effortId"] for item in row["passages"]], ["faster", "current"])
+        self.assertTrue(all(item["distanceM"] == 500 for item in row["passages"]))
+        self.assertTrue(row["passages"][1]["current"])
+
     def test_equal_length_time_requires_full_segment_distance(self):
         from app.services.segments.segment_equal_length import equal_length_seconds
 
