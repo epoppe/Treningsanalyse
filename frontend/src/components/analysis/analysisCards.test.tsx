@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TrendSummaryCard } from "@/components/analysis/TrendSummaryCard";
 import { RelationshipCard } from "@/components/analysis/RelationshipCard";
 
@@ -27,6 +27,26 @@ describe("TrendSummaryCard", () => {
     expect(screen.getByText(/\+4\.1%|\+4\.2%/)).toBeTruthy();
     expect(screen.getByText(/Støttet/i)).toBeTruthy();
     expect(screen.getByText(/n=18/)).toBeTruthy();
+  });
+
+  it("forklarer metrikkens betydning ved mouseover", async () => {
+    render(
+      <TrendSummaryCard
+        domain={{
+          domain: "threshold",
+          metric: "critical_speed",
+          label: "Critical speed",
+          direction: "stable",
+          direction_label: "Stabil innenfor støy",
+          relative_change_pct: 0.4,
+          current: 12.3,
+          sample_count: 12,
+          evidence: "supported",
+        }}
+      />
+    );
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "Forklaring: Critical speed" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Estimert terskelfart i km/t");
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { metricExplanation } from "@/content/metricExplanations";
 
@@ -24,9 +24,13 @@ function placeTooltip(trigger: DOMRect, tip: DOMRect) {
 export function InfoTooltip({
   metric,
   label,
+  children,
+  compact = false,
 }: {
   metric: string;
   label?: string;
+  children?: ReactNode;
+  compact?: boolean;
 }) {
   const explanation = metricExplanation(metric);
   const tooltipId = useId();
@@ -104,7 +108,11 @@ export function InfoTooltip({
       <button
         ref={buttonRef}
         type="button"
-        className="ml-1 inline-flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded-full border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+        className={
+          children
+            ? "cursor-help border-b border-dotted border-slate-400 text-left font-semibold text-slate-900"
+            : "ml-1 inline-flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded-full border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+        }
         aria-label={label || `Forklaring: ${explanation.title}`}
         aria-expanded={open || detailsOpen}
         aria-controls={detailsOpen ? dialogId : tooltipId}
@@ -143,9 +151,9 @@ export function InfoTooltip({
         }}
         onBlur={scheduleClose}
       >
-        i
+        {children ?? "i"}
       </button>
-      {hasDetails ? (
+      {hasDetails && !compact ? (
         <button
           type="button"
           className="ml-1 text-[11px] font-medium text-slate-700 underline"

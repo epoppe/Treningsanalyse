@@ -2,7 +2,18 @@
 
 import type { DevelopmentDomain } from "@/types/analysis";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { metricExplanation } from "@/content/metricExplanations";
 import { EvidenceBadge } from "./ui";
+
+const DOMAIN_EXPLANATION: Record<string, string> = {
+  ctl: "ctl",
+  critical_speed: "critical_speed",
+  easy_run_efficiency: "easy_run_efficiency",
+  durability: "durability",
+  atl: "atl",
+  hrv_rmssd: "hrv_rmssd",
+  consistency: "consistency",
+};
 
 function arrow(direction?: string) {
   const d = (direction || "").toLowerCase();
@@ -19,12 +30,20 @@ export function TrendSummaryCard({ domain }: { domain: DevelopmentDomain }) {
       : `${domain.relative_change_pct > 0 ? "+" : ""}${domain.relative_change_pct.toFixed(1)}%`;
 
   const horizons = domain.horizons;
+  const explanationId = DOMAIN_EXPLANATION[domain.metric] || domain.metric;
+  const hasMetricExplanation = Boolean(metricExplanation(explanationId));
 
   return (
     <article className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-900">
-          {domain.label}
+          {hasMetricExplanation ? (
+            <InfoTooltip metric={explanationId} compact>
+              {domain.label}
+            </InfoTooltip>
+          ) : (
+            domain.label
+          )}
           <InfoTooltip metric="trend_direction" />
         </h3>
         <span className="text-base" aria-hidden>

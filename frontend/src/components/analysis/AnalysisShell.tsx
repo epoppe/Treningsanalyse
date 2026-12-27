@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type {
   AnalysisPeriod,
@@ -10,7 +10,7 @@ import type {
   AnalysisTab,
 } from "@/types/analysis";
 import { cn } from "@/lib/utils";
-import { isValidIsoDate } from "@/lib/analysisRange";
+import { isValidIsoDate, normalizeRange } from "@/lib/analysisRange";
 
 const PERIODS: AnalysisPeriod[] = ["28d", "90d", "6m", "1y", "2y", "all"];
 const SPORTS: AnalysisSport[] = ["running", "cycling", "all"];
@@ -107,6 +107,21 @@ function Chip({
 
 export function AnalysisFiltersBar() {
   const { state, setParams } = useAnalysisUrlState();
+  const customRange = Boolean(state.from && state.to);
+  const [fromDraft, setFromDraft] = useState(state.from);
+  const [toDraft, setToDraft] = useState(state.to);
+
+  useEffect(() => {
+    setFromDraft(state.from);
+    setToDraft(state.to);
+  }, [state.from, state.to]);
+
+  const applyDraftRange = (nextFrom: string, nextTo: string) => {
+    setFromDraft(nextFrom);
+    setToDraft(nextTo);
+    const range = normalizeRange(nextFrom, nextTo);
+    if (range) setParams({ from: range.from, to: range.to });
+  };
 
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
@@ -115,10 +130,43 @@ export function AnalysisFiltersBar() {
           Periode
         </span>
         {PERIODS.map((p) => (
-          <Chip key={p} active={state.period === p} onClick={() => setParams({ period: p })}>
+          <Chip
+            key={p}
+            active={!customRange && state.period === p}
+            onClick={() => setParams({ period: p, from: null, to: null })}
+          >
             {p}
           </Chip>
         ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-[11px] text-slate-600">
+          Fra
+          <input
+            type="date"
+            className="mt-1 block min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
+            value={fromDraft}
+            onChange={(event) => applyDraftRange(event.target.value, toDraft)}
+          />
+        </label>
+        <label className="text-[11px] text-slate-600">
+          Til
+          <input
+            type="date"
+            className="mt-1 block min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
+            value={toDraft}
+            onChange={(event) => applyDraftRange(fromDraft, event.target.value)}
+          />
+        </label>
+        {customRange ? (
+          <button
+            type="button"
+            className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800"
+            onClick={() => setParams({ from: null, to: null })}
+          >
+            Bruk fast periode
+          </button>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -139,7 +187,7 @@ export function AnalysisFiltersBar() {
         ))}
       </div>
       <p className="text-[11px] text-slate-500">
-        Filter lagres i URL. Dra i tidslinjebørsten for å kryssfiltrere paneler uten reload.{" "}
+        Filter lagres i URL. Velg datoer fritt, eller dra i tidslinjebørsten for å kryssfiltrere paneler uten reload.{" "}
         <Link href="/sammenhenger" className="underline">
           Avansert scatter
         </Link>

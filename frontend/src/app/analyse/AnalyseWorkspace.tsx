@@ -83,7 +83,7 @@ function UtviklingPanel() {
   const [showDuration, setShowDuration] = useState(false);
   const [showBacktrace, setShowBacktrace] = useState(false);
 
-  const timeseries = useTimeseries(state.period, state.metrics);
+  const timeseries = useTimeseries(panelPeriod, state.metrics, selectedRange);
   const development = useDevelopment(panelPeriod, !brushRange, selectedRange, true);
   const comparison = usePeriodComparison(panelPeriod, showComparison || Boolean(brushRange), selectedRange);
   const intensity = useIntensityDistribution(panelPeriod, showIntensity, selectedRange);
