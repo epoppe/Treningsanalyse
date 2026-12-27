@@ -6,6 +6,7 @@ import { parseEnum, useUrlState } from "@/hooks/useUrlState";
 import { LoadingState } from "@/components/ui/PagePrimitives";
 import {
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -18,6 +19,7 @@ import {
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { CLASSIFICATION_LABELS, CONFIDENCE_LABELS, WARNING_LABELS, formatNumber, formatPaceFromSpeed, formatSeconds } from "@/components/performance/performanceFormat";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { formatChartAxisDate } from "@/lib/chartFormatters";
 import {
   DEFAULT_FILTERS,
   usePerformanceEndpoint,
@@ -279,11 +281,18 @@ function ResultCard({ title, metric, result, pace = false, time = false }: { tit
   );
 }
 
-function PulsePanel({ hr, speed, intensity, loading, error }: { hr?: { result?: ResultBlock; points?: Array<{ date: string; value: number }>; summary?: string }; speed?: { result?: ResultBlock; points?: Array<{ date: string; value: number }> }; intensity?: { current?: { points: Array<{ speedKmh: number; hr: number }> }; reference?: { points: Array<{ speedKmh: number; hr: number }> }; overlap?: { missing?: boolean }; zonesNote?: string }; loading: boolean; error: boolean }) {
+function periodRangeLabel(from?: string, to?: string): string | null {
+  if (!from || !to) return null;
+  return `${formatChartAxisDate(from, "dayMonthYear")}–${formatChartAxisDate(to, "dayMonthYear")}`;
+}
+
+function PulsePanel({ hr, speed, intensity, loading, error }: { hr?: { result?: ResultBlock; points?: Array<{ date: string; value: number }>; summary?: string }; speed?: { result?: ResultBlock; points?: Array<{ date: string; value: number }> }; intensity?: { current?: { from?: string; to?: string; points: Array<{ speedKmh: number; hr: number }> }; reference?: { from?: string; to?: string; points: Array<{ speedKmh: number; hr: number }> }; overlap?: { missing?: boolean }; zonesNote?: string }; loading: boolean; error: boolean }) {
   if (loading) return <AnalysisSkeleton className="h-40" />;
   if (error) return <AnalysisError title="Puls og hastighet feilet" />;
   const hrPoints = hr?.points || [];
   const speedPoints = speed?.points || [];
+  const referencePeriod = periodRangeLabel(intensity?.reference?.from, intensity?.reference?.to);
+  const currentPeriod = periodRangeLabel(intensity?.current?.from, intensity?.current?.to);
   return (
     <div className="space-y-3">
       {hr?.summary ? <p className="text-sm">{hr.summary}</p> : null}
@@ -295,15 +304,21 @@ function PulsePanel({ hr, speed, intensity, loading, error }: { hr?: { result?: 
         <h2 className="text-sm font-medium">Intensitetsprofil</h2>
         {intensity?.overlap?.missing ? <p className="text-xs text-amber-800">Periodene har ikke overlappende hastighetsområde.</p> : null}
         <p className="text-xs text-slate-500">{intensity?.zonesNote}</p>
-        <div className="h-64">
+        {referencePeriod && currentPeriod ? (
+          <p className="mt-1 text-xs text-slate-600">
+            Blå punkter: referanseperioden {referencePeriod}. Røde punkter: nåværende periode {currentPeriod}.
+          </p>
+        ) : null}
+        <div className="h-72">
           <ResponsiveContainer>
             <ScatterChart>
               <CartesianGrid />
               <XAxis dataKey="speedKmh" name="km/t" type="number" />
               <YAxis dataKey="hr" name="bpm" type="number" />
               <Tooltip />
-              <Scatter data={intensity?.reference?.points || []} fill="#64748b" name="Referanse" />
-              <Scatter data={intensity?.current?.points || []} fill="#0f172a" name="Nå" />
+              <Legend />
+              <Scatter data={intensity?.reference?.points || []} fill="#2563eb" name={referencePeriod ? `Referanse ${referencePeriod}` : "Referanse"} />
+              <Scatter data={intensity?.current?.points || []} fill="#dc2626" name={currentPeriod ? `Nå ${currentPeriod}` : "Nå"} />
             </ScatterChart>
           </ResponsiveContainer>
         </div>

@@ -25,7 +25,7 @@ function payload(patch: Partial<CoachingEvidencePayload> = {}): CoachingEvidence
       short_term_outcome_count: 1,
       medium_term_outcome_count: 0,
       evidence_level: "EMERGING",
-      evidence_label: "Fremvoksende",
+      evidence_label: "Svak evidens",
       feedback_count: 1,
       feedback_coverage: 0.5,
       explicit_match_count: 1,
@@ -51,7 +51,7 @@ function payload(patch: Partial<CoachingEvidencePayload> = {}): CoachingEvidence
         observed_recovery_sample_count: 1,
         feedback_count: 1,
         evidence_level: "EMERGING",
-        evidence_label: "Fremvoksende",
+        evidence_label: "Svak evidens",
         conclusion_strength: "limited",
         conclusion_strength_label: "Begrenset",
         observations: [
@@ -214,7 +214,7 @@ describe("CoachingEvidenceView", () => {
     data.effectiveness = [];
     render(<CoachingEvidenceView data={data} windowDays={90} onWindow={() => undefined} />);
     expect(screen.getByText("Ingen kanoniske anbefalinger i vinduet")).toBeInTheDocument();
-    expect(screen.getByText("Ingen støttet eller fremvoksende læring i vinduet")).toBeInTheDocument();
+    expect(screen.getByText("Ingen støttet læring eller svak evidens i vinduet")).toBeInTheDocument();
   });
 
   it("opens the observation drill-down", () => {

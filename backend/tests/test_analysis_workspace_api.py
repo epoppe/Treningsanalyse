@@ -144,6 +144,34 @@ class AnalysisWorkspaceApiTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["items"][0]["type"], "plan_adjustment")
 
+    def test_timeseries_critical_speed_returns_daily_series(self):
+        from app.main import app
+
+        self._override(app)
+        points = [
+            {"date": "2026-04-01", "value": 12.0},
+            {"date": "2026-04-02", "value": 12.1},
+        ]
+        with patch("app.routers.analysis_workspace.McpDerivedMetricsService") as derived_cls, patch(
+            "app.routers.analysis_workspace.TrendAnalysisService"
+        ) as trend_cls:
+            derived_cls.return_value.metric_definition.return_value = {
+                "unit": "km/h",
+                "scope": "snapshot",
+            }
+            trend_cls.return_value.series_for_metric.return_value = points
+            client = TestClient(app)
+            res = client.get(
+                "/api/analysis/timeseries",
+                params={"metrics": "running.critical_speed", "period": "28d"},
+            )
+        self.assertEqual(res.status_code, 200)
+        series = res.json()["series"]["running.critical_speed"]
+        self.assertEqual(series["sample_count"], 2)
+        self.assertEqual(series["unit"], "km/h")
+        trend_cls.return_value.series_for_metric.assert_called_once()
+        derived_cls.return_value.query_timeseries.assert_not_called()
+
     def test_timeseries_rejects_unknown_metric(self):
         from app.main import app
 

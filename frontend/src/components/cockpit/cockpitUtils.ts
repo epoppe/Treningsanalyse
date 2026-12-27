@@ -153,7 +153,7 @@ export function evidenceLabel(strength?: number | null): string {
   const labels = {
     strong: "Sterk",
     supported: "Støttet",
-    emerging: "Fremvoksende",
+    emerging: "Svak evidens",
     insufficient: "Utilstrekkelig",
   };
   return labels[evidenceBand(strength)];

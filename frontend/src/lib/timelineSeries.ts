@@ -48,6 +48,33 @@ function addDays(iso: string, days: number): string {
   return `${next.getFullYear()}-${mm}-${dd}`;
 }
 
+export type TimelineRow = Record<string, string | number | null>;
+
+/** Felles datoakse slik at samme hover-strek treffer samme dag i alle paneler. */
+export function alignTimelineRows(
+  series: Record<string, TimelinePoint[]>,
+): TimelineRow[] {
+  const dates = new Set<string>();
+  const byKey = new Map<string, Map<string, number | null>>();
+  Object.entries(series).forEach(([key, points]) => {
+    const values = new Map<string, number | null>();
+    points.forEach((point) => {
+      dates.add(point.date);
+      values.set(point.date, point.value);
+    });
+    byKey.set(key, values);
+  });
+  return Array.from(dates)
+    .sort((a, b) => a.localeCompare(b))
+    .map((date) => {
+      const row: TimelineRow = { date };
+      byKey.forEach((values, key) => {
+        row[key] = values.has(date) ? values.get(date) ?? null : null;
+      });
+      return row;
+    });
+}
+
 export function insertGapNulls(
   points: Array<{ date: string; value: number }>,
   showGaps: boolean,

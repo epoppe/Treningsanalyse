@@ -217,7 +217,7 @@ export function CoachingEvidenceView({
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-slate-900">Hva systemet har lært om deg</h3>
         {data.what_we_know.length === 0 ? (
-          <AnalysisEmpty title="Ingen støttet eller fremvoksende læring i vinduet" />
+          <AnalysisEmpty title="Ingen støttet læring eller svak evidens i vinduet" />
         ) : (
           data.what_we_know.map((item) => (
             <p key={item.workout_type || item.text} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">

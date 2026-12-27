@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Brush,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
 } from "recharts";
 import type { TimeseriesPayload } from "@/types/analysis";
@@ -18,9 +19,11 @@ import {
 } from "@/components/charts/ThemedRecharts";
 import { formatRangeLabel } from "@/lib/analysisRange";
 import {
+  alignTimelineRows,
   groupSeriesByUnit,
   insertGapNulls,
   seriesShowsGaps,
+  type TimelineRow,
   type TimelineSeriesMeta,
 } from "@/lib/timelineSeries";
 import {
@@ -32,20 +35,67 @@ import {
 import { getAnalysisMetricLabel } from "@/lib/metrics";
 
 const COLORS = [...ANALYSIS_CHART_COLORS];
+const TIMELINE_SYNC_ID = "analyse-utvikling";
+const TIMELINE_Y_AXIS_WIDTH = 72;
+const TIMELINE_MARGIN = { ...CHART_MARGIN.compact, bottom: 8, left: 8 };
 
-function seriesRows(payload: TimeseriesPayload, keys: string[]) {
-  const byDate = new Map<string, Record<string, number | string | null>>();
+function formatHoverValue(
+  value: string | number | null | undefined,
+  unit: string,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "mangler";
+  return unit ? formatWithUnit(value, unit, 1) : formatWithUnit(value, "", 1);
+}
+
+function HoverValueLabel({
+  viewBox,
+  lines,
+}: {
+  viewBox?: { x?: number; y?: number; height?: number };
+  lines: Array<{ text: string; color: string }>;
+}) {
+  if (viewBox?.x == null || lines.length === 0) return null;
+  const x = viewBox.x + 16;
+  const y = (viewBox.y ?? 0) + 12;
+  const width = Math.max(...lines.map((line) => line.text.length)) * 6.3 + 8;
+  const height = lines.length * 13 + 6;
+  return (
+    <g>
+      <rect
+        x={x - 4}
+        y={y - 11}
+        width={width}
+        height={height}
+        rx={3}
+        fill="#ffffff"
+        fillOpacity={0.92}
+      />
+      {lines.map((line, index) => (
+        <text
+          key={line.text}
+          x={x}
+          y={y + index * 13}
+          fill={line.color}
+          fontSize={11}
+          fontWeight={600}
+        >
+          {line.text}
+        </text>
+      ))}
+    </g>
+  );
+}
+
+function alignedSeries(
+  payload: TimeseriesPayload,
+  keys: string[],
+): TimelineRow[] {
+  const series: Record<string, Array<{ date: string; value: number | null }>> = {};
   keys.forEach((key) => {
     const meta = payload.series[key] as TimelineSeriesMeta | undefined;
-    const showGaps = seriesShowsGaps(meta);
-    const points = insertGapNulls(payload.series[key].points || [], showGaps);
-    for (const point of points) {
-      const row = byDate.get(point.date) || { date: point.date };
-      row[key] = point.value;
-      byDate.set(point.date, row);
-    }
+    series[key] = insertGapNulls(payload.series[key]?.points || [], seriesShowsGaps(meta));
   });
-  return Array.from(byDate.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return alignTimelineRows(series);
 }
 
 export function DevelopmentTimeline({
@@ -71,6 +121,7 @@ export function DevelopmentTimeline({
 }) {
   const keys = data ? Object.keys(data.series) : selected;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
 
   const seriesMeta = useMemo(() => {
     const meta: Record<string, { label: string; unit: string; showGaps: boolean }> = {};
@@ -86,11 +137,22 @@ export function DevelopmentTimeline({
   }, [data, keys]);
 
   const unitGroups = useMemo(() => groupSeriesByUnit(keys, seriesMeta), [keys, seriesMeta]);
+  const sharedRows = useMemo(() => {
+    if (!data) return [];
+    return alignedSeries(data, keys);
+  }, [data, keys]);
   const panelRows = useMemo(() => {
     if (!data) return unitGroups.map(() => []);
-    return unitGroups.map((group) => seriesRows(data, group));
-  }, [data, unitGroups]);
+    return unitGroups.map((group) =>
+      sharedRows.some((row) => group.some((key) => typeof row[key] === "number"))
+        ? sharedRows
+        : [],
+    );
+  }, [data, sharedRows, unitGroups]);
   const hasAnyPoints = panelRows.some((panel) => panel.length > 0);
+  const hoverRow = hoverDate
+    ? sharedRows.find((row) => String(row.date) === hoverDate)
+    : undefined;
 
   const hasSelection = Boolean(rangeFrom && rangeTo);
 
@@ -100,7 +162,7 @@ export function DevelopmentTimeline({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Utvikling over tid</h2>
           <p className="text-[11px] text-slate-500">
-            Inntil 4 metrikker · dra i børsten for å filtrere resten av analysen
+            Inntil 4 metrikker · hold pekeren over en graf for å sammenligne samme dato
           </p>
         </div>
         {hasSelection ? (
@@ -138,7 +200,7 @@ export function DevelopmentTimeline({
           );
         })}
       </div>
-      <div className="mt-3 space-y-3">
+      <div className="mt-3 space-y-3" onMouseLeave={() => setHoverDate(null)}>
         {!hasAnyPoints ? (
           <p className="flex h-64 items-center justify-center text-xs text-slate-500">
             Ingen tidsseriedata for valgt periode.
@@ -147,9 +209,8 @@ export function DevelopmentTimeline({
           unitGroups.map((group, groupIndex) => {
             const groupRows = panelRows[groupIndex] || [];
             const unit = seriesMeta[group[0]]?.unit || "";
-            const hasMeasuredGap = groupRows.some((row) =>
-              group.some((key) => row[key] == null),
-            );
+            const hasMeasuredGap = group.some((key) => seriesMeta[key]?.showGaps)
+              && groupRows.some((row) => group.some((key) => seriesMeta[key]?.showGaps && row[key] == null));
             const isLast = groupIndex === unitGroups.length - 1;
             return (
               <div key={unit || group.join("-")} data-unit-panel={unit || "ukjent"}>
@@ -167,7 +228,13 @@ export function DevelopmentTimeline({
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={groupRows}
-                    margin={{ ...CHART_MARGIN.compact, bottom: 8, left: 8 }}
+                    syncId={TIMELINE_SYNC_ID}
+                    syncMethod="value"
+                    margin={TIMELINE_MARGIN}
+                    onMouseMove={(state) => {
+                      const label = state?.activeLabel;
+                      if (label) setHoverDate(String(label));
+                    }}
                     onClick={(state) => {
                       const label = state?.activeLabel;
                       if (label && onSelectDate) onSelectDate(String(label));
@@ -179,8 +246,9 @@ export function DevelopmentTimeline({
                       minTickGap={32}
                       tickFormatter={(v) => formatChartAxisDate(String(v), "dayMonth")}
                     />
-                    <ThemedYAxis width={44} unit={unit ? ` ${unit}` : undefined} />
+                    <ThemedYAxis width={TIMELINE_Y_AXIS_WIDTH} unit={unit ? ` ${unit}` : undefined} />
                     <ThemedTooltip
+                      cursor={{ stroke: "#0f172a", strokeWidth: 1 }}
                       labelFormatter={(label) => formatChartTooltipDate(String(label))}
                       formatter={(value: any, name: any) => {
                         const meta = seriesMeta[String(name)];
@@ -206,8 +274,28 @@ export function DevelopmentTimeline({
                         dot={CHART_LINE.dot}
                         strokeWidth={CHART_LINE.strokeWidth}
                         connectNulls={!seriesMeta[key]?.showGaps}
+                        activeDot={{ r: 4 }}
                       />
                     ))}
+                    {hoverDate && hoverRow ? (
+                      <ReferenceLine
+                        x={hoverDate}
+                        stroke="#0f172a"
+                        strokeWidth={1}
+                        ifOverflow="extendDomain"
+                        label={
+                          <HoverValueLabel
+                            lines={group.map((key) => ({
+                              text: `${seriesMeta[key]?.label || key}: ${formatHoverValue(
+                                hoverRow[key],
+                                seriesMeta[key]?.unit || "",
+                              )}`,
+                              color: COLORS[keys.indexOf(key) % COLORS.length],
+                            }))}
+                          />
+                        }
+                      />
+                    ) : null}
                     {isLast ? (
                       <Brush
                         dataKey="date"

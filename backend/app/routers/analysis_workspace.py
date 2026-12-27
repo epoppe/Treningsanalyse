@@ -351,6 +351,23 @@ def get_timeseries(
                     "alignment": "weekly_end_date",
                 }
                 continue
+            if key == "running.critical_speed":
+                # Snapshot-scope gir bare sluttverdien. Tidslinjen trenger CS per dag,
+                # beregnet én gang fra forhåndslastede FIT-detaljer.
+                points = trend.series_for_metric(
+                    "critical_speed", start_date=start, end_date=end
+                )
+                series[original] = {
+                    "metric": key,
+                    "label": spec.get("label") or "Critical speed",
+                    "unit": (derived.metric_definition(key) or {}).get("unit") or "km/h",
+                    "unit_note": "native units — not cross-normalized",
+                    "scope": (derived.metric_definition(key) or {}).get("scope") or "snapshot",
+                    "points": points,
+                    "sample_count": len(points),
+                    "missing_days_approx": max(0, days - len(points)),
+                }
+                continue
             if derived.metric_definition(key):
                 result = derived.query_timeseries(
                     key, start_date=start, end_date=end, limit=days + 5

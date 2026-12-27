@@ -18,10 +18,10 @@ export function EvidenceBadge({ evidence }: { evidence: EvidenceBand | string })
   const labels: Record<string, string> = {
     strong: "Sterk evidens",
     supported: "Støttet",
-    emerging: "Fremvoksende",
+    emerging: "Svak evidens",
     insufficient: "Utilstrekkelig",
     moderate: "Moderat",
-    weak: "Svak",
+    weak: "Svak evidens",
     uncertain: "Usikker",
     stable_within_noise: "Stabil innenfor støy",
   };

@@ -1,4 +1,10 @@
-import { groupSeriesByUnit, insertGapNulls, seriesShowsGaps, sharesRawAxis } from "./timelineSeries";
+import {
+  alignTimelineRows,
+  groupSeriesByUnit,
+  insertGapNulls,
+  seriesShowsGaps,
+  sharesRawAxis,
+} from "./timelineSeries";
 
 describe("timeline unit panels", () => {
   it("never puts incompatible units on one raw axis", () => {
@@ -33,5 +39,17 @@ describe("timeline unit panels", () => {
       true,
     );
     expect(rows.map((row) => row.value)).toEqual([40, null, 42]);
+  });
+
+  it("aligns every series on the same dates", () => {
+    const rows = alignTimelineRows({
+      hrv: [
+        { date: "2026-09-01", value: 40 },
+        { date: "2026-09-03", value: 42 },
+      ],
+      speed: [{ date: "2026-09-02", value: 12 }],
+    });
+    expect(rows.map((row) => row.date)).toEqual(["2026-09-01", "2026-09-02", "2026-09-03"]);
+    expect(rows[1]).toEqual({ date: "2026-09-02", hrv: null, speed: 12 });
   });
 });

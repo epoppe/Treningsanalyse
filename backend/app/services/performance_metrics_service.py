@@ -576,6 +576,7 @@ class PerformanceMetricsService:
         *,
         include_treadmill: bool = False,
         end_date: Optional[date] = None,
+        speed_only: bool = False,
     ) -> List[Dict[str, Any]]:
         efforts: List[Dict[str, Any]] = []
         activities = self._running_activities(
@@ -585,7 +586,7 @@ class PerformanceMetricsService:
         )
         self._prefetch_details(activities)
         for activity in activities:
-            efforts.extend(self.extract_activity_best_efforts(activity))
+            efforts.extend(self.extract_activity_best_efforts(activity, speed_only=speed_only))
         return efforts
 
     def collect_best_efforts_for_calendar_year(
@@ -811,6 +812,7 @@ class PerformanceMetricsService:
             days=days,
             include_treadmill=include_treadmill,
             end_date=end_date,
+            speed_only=True,
         )
         return self._fit_critical_speed(
             efforts,

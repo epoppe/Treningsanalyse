@@ -38,7 +38,7 @@ _OBSERVATION_CAP = 12
 
 _LEVEL_LABEL = {
     "INSUFFICIENT": "Utilstrekkelig",
-    "EMERGING": "Fremvoksende",
+    "EMERGING": "Svak evidens",
     "SUPPORTED": "Støttet",
     "STRONG": "Sterk",
 }

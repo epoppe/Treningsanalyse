@@ -36,6 +36,17 @@ RACE_DISTANCES_M = {
 LOAD_SERIES_METRICS = {
     "fitness.ctl", "fitness.atl", "fitness.tsb", "fitness.form",
     "load.acwr", "load.monotony", "load.strain",
+    "fitness.gain_rate", "training.block",
+    "readiness.5k", "readiness.10k", "readiness.hm", "readiness.marathon",
+    "performance.pb_probability_5k", "performance.pb_probability_10k",
+    "performance.pb_probability_hm", "performance.pb_probability_marathon",
+    "recovery.predicted_hours_to_baseline",
+    "risk.overtraining_score", "overtraining_score",
+}
+# Ekstra historikk før vinduets start, fordi metrikken sammenligner mot tidligere CTL.
+LOAD_SERIES_LOOKBACK_DAYS = {
+    "fitness.gain_rate": 42,
+    "training.block": 14,
 }
 
 
@@ -146,7 +157,8 @@ class McpDerivedMetricsService:
         # For CTL/ATL/TSB-serier: bygg load-serien én gang for hele vinduet slik at
         # per-dag-oppslag gjenbruker samme serie (unngår O(vindu × oppvarming)).
         if dates and metric_key in LOAD_SERIES_METRICS:
-            self._ppap.prime_load_series(dates[0], dates[-1])
+            lookback = LOAD_SERIES_LOOKBACK_DAYS.get(metric_key, 0)
+            self._ppap.prime_load_series(dates[0] - timedelta(days=lookback), dates[-1])
 
         points = []
         for day in dates:

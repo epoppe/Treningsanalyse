@@ -86,6 +86,18 @@ class LoadSeriesCacheTests(unittest.TestCase):
         # Hele 30-dagers tidsserien skal bygge load-serien nøyaktig én gang
         self.assertEqual(calls["n"], 1)
 
+    def test_gain_rate_timeseries_primes_load_series_once(self):
+        service = McpDerivedMetricsService(self.db, None)
+        calls = self._spy_build(service._ppap)
+        end = datetime.now(timezone.utc).date()
+        start = end - timedelta(days=29)
+        res = service.query_timeseries("fitness.gain_rate", start_date=start, end_date=end, limit=30)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(calls["n"], 1)
+        covered_start = service._ppap._load_series_start
+        self.assertIsNotNone(covered_start)
+        self.assertLessEqual(covered_start, start - timedelta(days=42))
+
 
 if __name__ == "__main__":
     unittest.main()
