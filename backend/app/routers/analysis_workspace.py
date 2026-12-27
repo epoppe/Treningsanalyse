@@ -47,12 +47,24 @@ PERIOD_DAYS = {
 DOMAIN_METRICS = [
     {"domain": "fitness", "metric": "ctl", "mcp_key": "fitness.ctl", "label": "Form (CTL)"},
     {"domain": "threshold", "metric": "critical_speed", "mcp_key": "running.critical_speed", "label": "Critical speed"},
-    {"domain": "aerobic_efficiency", "metric": "easy_run_efficiency", "mcp_key": "fitness.ef_30d", "label": "Aerobic efficiency"},
+    {"domain": "aerobic_efficiency", "metric": "easy_run_efficiency", "mcp_key": "fitness.ef_30d", "label": "Løpsøkonomi"},
     {"domain": "durability", "metric": "durability", "mcp_key": "running.durability_score", "label": "Holdbarhet"},
     {"domain": "training_load", "metric": "atl", "mcp_key": "fitness.atl", "label": "Akutt belastning (ATL)"},
     {"domain": "recovery", "metric": "hrv_rmssd", "mcp_key": "cardio.hrv_7d", "label": "Restitusjon (HRV)"},
     {"domain": "consistency", "metric": "consistency", "mcp_key": "consistency.score", "label": "Konsistens"},
 ]
+
+_RELATIONSHIP_LABELS = {
+    "easy_volume": "lett volum",
+    "easy_efficiency": "løpsøkonomi",
+    "threshold_volume": "terskelvolum",
+    "threshold_speed": "terskelfart",
+    "threshold_pace": "terskelfart",
+    "weekly_tss": "ukentlig belastning",
+    "hrv": "HRV",
+    "high_intensity_volume": "hardt volum",
+    "durability": "holdbarhet",
+}
 
 RELATIONSHIP_PRESETS = [
     {
@@ -66,7 +78,7 @@ RELATIONSHIP_PRESETS = [
         "id": "threshold_volume_pace",
         "question": "Henger terskelminutter sammen med senere terskelfart?",
         "stimulus": "threshold_volume",
-        "outcome": "threshold_pace",
+        "outcome": "threshold_speed",
         "section": "TRAINING → FITNESS",
     },
     {
@@ -372,6 +384,9 @@ def get_timeseries(
                     "unit_note": "native units — not cross-normalized",
                     "missing_days_approx": max(0, days - len(points)),
                 }
+                if fetch_key == "lactate_threshold_speed":
+                    series[original]["label"] = "Terskelfart (km/t)"
+                    series[original]["unit"] = "km/t"
             else:
                 raise HTTPException(status_code=400, detail=f"Unknown metric: {original}")
         _attach_temporal_contract(series)
@@ -667,8 +682,8 @@ def get_relationships(
                     }.get(support, "emerging"),
                     "effect": round(float(effect), 2) if isinstance(effect, (int, float)) else None,
                     "wording": (
-                        f"{preset['stimulus'].replace('_', ' ')} er historisk knyttet til "
-                        f"{preset['outcome'].replace('_', ' ')} "
+                        f"{_RELATIONSHIP_LABELS.get(preset['stimulus'], preset['stimulus'])} er historisk knyttet til "
+                        f"{_RELATIONSHIP_LABELS.get(preset['outcome'], preset['outcome'])} "
                         f"(observasjonell assosiasjon — ikke årsak)."
                     ),
                     "raw": {

@@ -12,17 +12,17 @@ from ..storage import DataStorage
 from .training_response_service import TrainingResponseService
 
 WORKOUT_OUTCOME_HINTS = {
-    "threshold": ("threshold_volume", "threshold_pace"),
+    "threshold": ("threshold_volume", "threshold_speed"),
     "vo2_intervals": ("high_intensity_volume", "vo2max"),
     "easy_run": ("easy_volume", "easy_efficiency"),
     "long_run": ("easy_volume", "durability"),
     "recovery_run": ("easy_volume", "hrv"),
-    "race_pace": ("high_intensity_volume", "threshold_pace"),
+    "race_pace": ("high_intensity_volume", "threshold_speed"),
 }
 
 _LABELS = {
     "threshold_volume": "Terskelmengde", "high_intensity_volume": "Mengde høyintensiv trening",
-    "easy_volume": "Rolig treningsmengde", "threshold_pace": "terskelfart", "vo2max": "VO₂maks",
+    "easy_volume": "Rolig treningsmengde", "threshold_pace": "terskelfart", "threshold_speed": "terskelfart", "vo2max": "VO₂maks",
     "easy_efficiency": "effektivitet på rolige økter", "durability": "utholdenhet", "hrv": "HRV",
 }
 

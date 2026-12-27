@@ -241,9 +241,9 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
   },
   easy_run_efficiency: {
     id: "easy_run_efficiency",
-    title: "Aerobic efficiency",
+    title: "Løpsøkonomi",
     text: "30-dagers rullende median av efficiency factor: hvor mye løpsfart du får per pulsslag. Høyere verdi betyr mer fart ved samme puls. Terreng, varme og økttype påvirker tallet.",
-    shortText: "30-dagers median av fart per pulsslag. Høyere verdi betyr mer fart ved samme puls.",
+    shortText: "30-dagers median av fart per pulsslag. Høyere verdi betyr bedre løpsøkonomi i appen.",
     method: "Hvert punkt er medianen av efficiency factor fra økter i de siste 30 dagene.",
     interpretation: "Følg utviklingen mot ditt eget nivå. Dette er ikke laboratoriemålt løpsøkonomi.",
     source: "computed",

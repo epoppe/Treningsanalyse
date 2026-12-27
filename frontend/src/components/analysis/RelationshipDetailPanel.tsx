@@ -28,7 +28,8 @@ import { getAnalysisMetricLabel } from "@/lib/metrics";
 function mapOutcomeMetric(outcome: string): string | null {
   const map: Record<string, string> = {
     easy_efficiency: "fitness.ef_30d",
-    threshold_pace: "running.critical_speed",
+    threshold_pace: "lactate_threshold_speed",
+    threshold_speed: "lactate_threshold_speed",
     durability: "running.durability_score",
     hrv: "cardio.hrv_7d",
     ef: "fitness.ef_30d",

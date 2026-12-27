@@ -5,6 +5,22 @@ import type { RelationshipCardData } from "@/types/analysis";
 import { EvidenceBadge } from "./ui";
 import { RelationshipDetailPanel } from "./RelationshipDetailPanel";
 
+const RELATIONSHIP_LABELS: Record<string, string> = {
+  easy_volume: "lett volum",
+  easy_efficiency: "løpsøkonomi",
+  threshold_volume: "terskelvolum",
+  threshold_speed: "terskelfart (km/t)",
+  threshold_pace: "terskelfart",
+  weekly_tss: "ukentlig belastning",
+  hrv: "HRV",
+  high_intensity_volume: "hardt volum",
+  durability: "holdbarhet",
+};
+
+function relationshipLabel(key: string): string {
+  return RELATIONSHIP_LABELS[key] || key.replace(/_/g, " ");
+}
+
 export function RelationshipCard({
   card,
   period = "1y",
@@ -19,9 +35,9 @@ export function RelationshipCard({
       <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">{card.section}</p>
       <h3 className="mt-0.5 text-sm font-semibold text-slate-900">{card.question}</h3>
       <p className="mt-1 text-xs text-slate-600">
-        <span className="font-medium">{card.stimulus.replace(/_/g, " ")}</span>
+        <span className="font-medium">{relationshipLabel(card.stimulus)}</span>
         {" → "}
-        <span className="font-medium">{card.outcome.replace(/_/g, " ")}</span>
+        <span className="font-medium">{relationshipLabel(card.outcome)}</span>
       </p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {card.relationship_type ? (

@@ -71,6 +71,8 @@ describe("RelationshipCard", () => {
         }}
       />
     );
+    expect(screen.getByText("lett volum")).toBeTruthy();
+    expect(screen.getByText("løpsøkonomi")).toBeTruthy();
     expect(screen.getByText(/ikke årsak/i)).toBeTruthy();
     expect(screen.queryByText(/årsaker/i)).toBeNull();
     expect(screen.getByText(/lag 21d/)).toBeTruthy();

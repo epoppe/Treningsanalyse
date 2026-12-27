@@ -44,6 +44,7 @@ METRIC_FETCHERS: Dict[str, str] = {
     "vo2max": "__custom_vo2max__",
     "lactate_threshold_hr": "__custom_lt_hr__",
     "lactate_threshold_pace": "__custom_lt_pace__",
+    "lactate_threshold_speed": "__custom_lt_speed__",
     "easy_run_efficiency": "fitness.ef_30d",
     "hr_drift": "cardio.drift_score",
     "decoupling": "cardio.drift_score",
@@ -165,6 +166,7 @@ class TrendAnalysisService:
             "durability": self._durability_series,
             "lactate_threshold_hr": lambda s, e: self._lt_series(s, e, "hr"),
             "lactate_threshold_pace": lambda s, e: self._lt_series(s, e, "pace"),
+            "lactate_threshold_speed": lambda s, e: self._lt_series(s, e, "speed"),
             "vo2max": self._vo2max_series,
             "sleep_score": self._sleep_score_series,
         }
@@ -490,6 +492,8 @@ class TrendAnalysisService:
                 points.append((day, float(row.lactate_threshold_heart_rate)))
             elif kind == "pace" and row.lactate_threshold_speed and row.lactate_threshold_speed > 0:
                 points.append((day, 1000.0 / float(row.lactate_threshold_speed)))
+            elif kind == "speed" and row.lactate_threshold_speed and row.lactate_threshold_speed > 0:
+                points.append((day, float(row.lactate_threshold_speed) * 3.6))
         return points
 
     def summarize_period(

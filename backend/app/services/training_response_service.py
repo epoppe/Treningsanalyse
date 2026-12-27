@@ -164,6 +164,7 @@ OUTCOME_METRICS = {
     "easy_efficiency": "fitness.ef_30d",
     "critical_speed": "running.critical_speed",
     "threshold_pace": "__threshold_pace__",
+    "threshold_speed": "__threshold_speed__",
     "vo2max": "__vo2max__",
     "hrv": "cardio.hrv_7d",
     "resting_hr": "cardio.rhr_7d",
@@ -932,10 +933,13 @@ class TrainingResponseService:
                 .first()
             )
             return float(row[0]) if row and row[0] is not None else None
-        if outcome == "threshold_pace":
+        if outcome in {"threshold_pace", "threshold_speed"}:
             history = self._coaching._latest_threshold_history(day)
             if history and history.lactate_threshold_speed and history.lactate_threshold_speed > 0:
-                return 1000.0 / float(history.lactate_threshold_speed)
+                speed_mps = float(history.lactate_threshold_speed)
+                if outcome == "threshold_speed":
+                    return round(speed_mps * 3.6, 3)
+                return 1000.0 / speed_mps
             return None
 
         metric_key = OUTCOME_METRICS.get(outcome)
