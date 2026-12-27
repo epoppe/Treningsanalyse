@@ -98,6 +98,27 @@ class LoadSeriesCacheTests(unittest.TestCase):
         self.assertIsNotNone(covered_start)
         self.assertLessEqual(covered_start, start - timedelta(days=42))
 
+    def test_form_component_timeseries_builds_load_once(self):
+        service = McpDerivedMetricsService(self.db, None)
+        readiness = service._ppap._readiness()
+        calls = {"n": 0}
+        original = readiness.tss_service.daily_load
+
+        def wrapper(start_date, end_date):
+            calls["n"] += 1
+            return original(start_date, end_date)
+
+        readiness.tss_service.daily_load = wrapper
+        end = datetime.now(timezone.utc).date()
+        start = end - timedelta(days=29)
+        res = service.query_timeseries(
+            "readiness.form_component", start_date=start, end_date=end, limit=30
+        )
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(calls["n"], 1)
+        self.assertIsNotNone(readiness._form_load_start)
+        self.assertLessEqual(readiness._form_load_start, start - timedelta(days=60))
+
 
 if __name__ == "__main__":
     unittest.main()

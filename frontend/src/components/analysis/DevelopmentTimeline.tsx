@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Brush,
   Line,
@@ -20,11 +20,16 @@ import {
 import { formatRangeLabel } from "@/lib/analysisRange";
 import {
   alignTimelineRows,
+  autoTimelineYDomain,
+  formatTimelineYTick,
   groupSeriesByUnit,
   insertGapNulls,
   seriesShowsGaps,
+  timelineNumericValues,
+  zoomTimelineYDomain,
   type TimelineRow,
   type TimelineSeriesMeta,
+  type YDomain,
 } from "@/lib/timelineSeries";
 import {
   axisLabelProps,
@@ -86,6 +91,45 @@ function HoverValueLabel({
   );
 }
 
+function YAxisWheelTarget({
+  width,
+  onZoom,
+  onReset,
+}: {
+  width: number;
+  onZoom: (deltaY: number, anchorRatio: number) => void;
+  onReset: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef(onZoom);
+  zoomRef.current = onZoom;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const fromTop = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+      const anchorRatio = 1 - Math.min(1, Math.max(0, fromTop));
+      zoomRef.current(event.deltaY, anchorRatio);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className="absolute inset-y-0 left-0 z-10 cursor-ns-resize"
+      style={{ width }}
+      onDoubleClick={onReset}
+      title="Rull for å zoome y-aksen. Dobbeltklikk for å nullstille."
+      aria-label="Juster y-akse med musehjul"
+    />
+  );
+}
+
 function alignedSeries(
   payload: TimeseriesPayload,
   keys: string[],
@@ -122,6 +166,7 @@ export function DevelopmentTimeline({
   const keys = data ? Object.keys(data.series) : selected;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hoverDate, setHoverDate] = useState<string | null>(null);
+  const [yDomains, setYDomains] = useState<Record<string, YDomain>>({});
 
   const seriesMeta = useMemo(() => {
     const meta: Record<string, { label: string; unit: string; showGaps: boolean }> = {};
@@ -135,6 +180,10 @@ export function DevelopmentTimeline({
     });
     return meta;
   }, [data, keys]);
+
+  useEffect(() => {
+    setYDomains({});
+  }, [data, keys.join("|")]);
 
   const unitGroups = useMemo(() => groupSeriesByUnit(keys, seriesMeta), [keys, seriesMeta]);
   const sharedRows = useMemo(() => {
@@ -162,7 +211,7 @@ export function DevelopmentTimeline({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Utvikling over tid</h2>
           <p className="text-[11px] text-slate-500">
-            Inntil 4 metrikker · hold pekeren over en graf for å sammenligne samme dato
+            Inntil 4 metrikker · hold pekeren over en graf for å sammenligne samme dato · rull over y-aksen for å zoome
           </p>
         </div>
         {hasSelection ? (
@@ -212,14 +261,21 @@ export function DevelopmentTimeline({
             const hasMeasuredGap = group.some((key) => seriesMeta[key]?.showGaps)
               && groupRows.some((row) => group.some((key) => seriesMeta[key]?.showGaps && row[key] == null));
             const isLast = groupIndex === unitGroups.length - 1;
+            const panelKey = unit || group.join("-");
+            const panelValues = timelineNumericValues(groupRows, group);
+            const autoDomain = autoTimelineYDomain(panelValues);
+            const dataRange = panelValues.length
+              ? ([Math.min(...panelValues), Math.max(...panelValues)] as YDomain)
+              : undefined;
+            const yDomain = yDomains[panelKey];
             return (
-              <div key={unit || group.join("-")} data-unit-panel={unit || "ukjent"}>
+              <div key={panelKey} data-unit-panel={unit || "ukjent"}>
                 <p className="mb-1 text-[11px] font-medium text-slate-600">
                   {unit || "Ukjent enhet"}
                   {unitGroups.length > 1 ? " · eget panel" : ""}
                   {hasMeasuredGap ? " · hull er manglende målinger" : ""}
                 </p>
-                <div className="h-52 w-full">
+                <div className="relative h-52 w-full">
                 {groupRows.length === 0 ? (
                   <p className="flex h-full items-center justify-center text-xs text-slate-500">
                     Ingen målinger i {unit || "denne enheten"} for valgt periode.
@@ -246,7 +302,13 @@ export function DevelopmentTimeline({
                       minTickGap={32}
                       tickFormatter={(v) => formatChartAxisDate(String(v), "dayMonth")}
                     />
-                    <ThemedYAxis width={TIMELINE_Y_AXIS_WIDTH} unit={unit ? ` ${unit}` : undefined} />
+                    <ThemedYAxis
+                      width={TIMELINE_Y_AXIS_WIDTH}
+                      unit={unit ? ` ${unit}` : undefined}
+                      domain={yDomain}
+                      allowDataOverflow={Boolean(yDomain)}
+                      tickFormatter={(value) => formatTimelineYTick(Number(value))}
+                    />
                     <ThemedTooltip
                       cursor={{ stroke: "#0f172a", strokeWidth: 1 }}
                       labelFormatter={(label) => formatChartTooltipDate(String(label))}
@@ -334,6 +396,34 @@ export function DevelopmentTimeline({
                   </LineChart>
                 </ResponsiveContainer>
                 )}
+                {groupRows.length > 0 && autoDomain ? (
+                  <YAxisWheelTarget
+                    width={TIMELINE_MARGIN.left + TIMELINE_Y_AXIS_WIDTH}
+                    onZoom={(deltaY, anchorRatio) => {
+                      setYDomains((current) => {
+                        const base = current[panelKey] || autoDomain;
+                        return {
+                          ...current,
+                          [panelKey]: zoomTimelineYDomain(
+                            base,
+                            deltaY,
+                            anchorRatio,
+                            autoDomain[1] - autoDomain[0],
+                            dataRange,
+                          ),
+                        };
+                      });
+                    }}
+                    onReset={() => {
+                      setYDomains((current) => {
+                        if (!(panelKey in current)) return current;
+                        const next = { ...current };
+                        delete next[panelKey];
+                        return next;
+                      });
+                    }}
+                  />
+                ) : null}
                 </div>
               </div>
             );

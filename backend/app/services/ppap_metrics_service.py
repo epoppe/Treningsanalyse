@@ -83,6 +83,7 @@ class PpapMetricsService:
         self._duration_curve_cache: Optional[Dict[str, Any]] = None
         self._polarized_cache: Dict[Tuple[date, int], Dict[str, Any]] = {}
         self._readiness_cache: Dict[date, Dict[str, Any]] = {}
+        self._readiness_service: Optional[TrainingReadinessService] = None
         # Delt PerformanceMetricsService + per-dag duration-curve cache for
         # rullerende *_hist-metrikker (deles på tvers av de 16 rolling-metrikkene).
         self._perf_service_instance: Optional[PerformanceMetricsService] = None
@@ -327,17 +328,24 @@ class PpapMetricsService:
         percentages = self._polarized_cache[cache_key].get("polarized_training", {}).get("percentages", {})
         return percentages.get(bucket)
 
+    def _readiness(self) -> TrainingReadinessService:
+        if self._readiness_service is None:
+            self._readiness_service = TrainingReadinessService(self.db)
+        return self._readiness_service
+
+    def prime_form_load(self, start_day: date, end_day: date) -> None:
+        self._readiness().prime_form_load(start_day, end_day)
+
     def get_readiness_component(self, day: date, metric_key: str) -> Optional[float]:
         field = READINESS_COMPONENT_METRICS.get(metric_key)
         if field is None:
             return None
+        # Formkomponenten trenger bare belastningshistorikk, ikke søvn og HRV.
+        if field == "form_score":
+            value = self._readiness().form_component_score(day)
+            return round(float(value), 1) if value is not None else None
         if day not in self._readiness_cache:
-            service = TrainingReadinessService(self.db)
-            try:
-                self._readiness_cache[day] = service.calculate_training_readiness(day)
-            finally:
-                if hasattr(service, "close"):
-                    service.close()
+            self._readiness_cache[day] = self._readiness().calculate_training_readiness(day)
         payload = self._readiness_cache[day]
         if payload.get("error") or (
             field in {"total_score", "form_score"}

@@ -159,6 +159,8 @@ class McpDerivedMetricsService:
         if dates and metric_key in LOAD_SERIES_METRICS:
             lookback = LOAD_SERIES_LOOKBACK_DAYS.get(metric_key, 0)
             self._ppap.prime_load_series(dates[0] - timedelta(days=lookback), dates[-1])
+        if dates and metric_key in READINESS_COMPONENT_METRICS:
+            self._ppap.prime_form_load(dates[0], dates[-1])
 
         points = []
         for day in dates:

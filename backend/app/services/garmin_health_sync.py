@@ -159,7 +159,26 @@ class GarminHealthSyncService:
             raise GarminBudgetExhausted()
         self._actual_garmin_requests += 1
 
+    async def _ensure_garmin_session(self) -> None:
+        """SKIP_GARMIN_INIT lar API-et starte uten innlogging. Synk må logge inn først."""
+        client = self.garmin
+        if client is None:
+            raise GarminReauthRequiredError("Garmin-klient mangler")
+        authenticated = getattr(client, "is_authenticated", None)
+        if callable(authenticated) and authenticated():
+            return
+        initialize = getattr(client, "initialize", None)
+        if callable(initialize):
+            ok = await initialize()
+            if ok is False:
+                raise GarminReauthRequiredError("Garmin-innlogging feilet")
+        if callable(authenticated) and not authenticated():
+            raise GarminReauthRequiredError("Ikke autentisert mot Garmin")
+
     async def _garmin_call(self, factory):
+        authenticated = getattr(self.garmin, "is_authenticated", None)
+        if callable(authenticated) and not authenticated():
+            raise GarminReauthRequiredError("Ikke autentisert mot Garmin")
         self._begin_garmin_call()
         try:
             result = await factory()
@@ -528,6 +547,14 @@ class GarminHealthSyncService:
                 local.get("recovered_from_fit_count") or 0
             )
             report["local_only"] = True
+            return report
+
+        try:
+            await self._ensure_garmin_session()
+        except GarminReauthRequiredError:
+            report["status"] = "failed"
+            report["outcome"] = "AUTH_REQUIRED"
+            report["stopped_reason"] = "AUTHENTICATION_ERROR"
             return report
 
         health_selected = set(selected) & set(HEALTH_METRIC_TYPES)

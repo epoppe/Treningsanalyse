@@ -75,6 +75,77 @@ export function alignTimelineRows(
     });
 }
 
+export type YDomain = [number, number];
+
+export function timelineNumericValues(
+  rows: TimelineRow[],
+  keys: string[],
+): number[] {
+  const values: number[] = [];
+  rows.forEach((row) => {
+    keys.forEach((key) => {
+      const value = row[key];
+      if (typeof value === "number" && Number.isFinite(value)) values.push(value);
+    });
+  });
+  return values;
+}
+
+/** Samme utgangspunkt som standardaksen: 0 nederst når alle verdier er positive. */
+export function autoTimelineYDomain(values: number[]): YDomain | null {
+  if (values.length === 0) return null;
+  const dataMin = Math.min(...values);
+  const dataMax = Math.max(...values);
+  if (dataMin === dataMax) {
+    const pad = Math.abs(dataMin) * 0.05 || 1;
+    return [dataMin - pad, dataMax + pad];
+  }
+  const span = dataMax - dataMin;
+  const min = dataMin >= 0 ? 0 : dataMin - span * 0.08;
+  const max = dataMax + span * 0.08;
+  return [min, max];
+}
+
+export function zoomTimelineYDomain(
+  domain: YDomain,
+  deltaY: number,
+  anchorRatio: number,
+  baseSpan: number,
+  dataRange?: YDomain,
+): YDomain {
+  const [min, max] = domain;
+  const span = Math.max(max - min, Number.EPSILON);
+  const factor = deltaY < 0 ? 0.82 : 1.22;
+  const minSpan = Math.max(baseSpan * 0.02, 1e-6);
+  const maxSpan = Math.max(baseSpan * 8, span);
+  const nextSpan = Math.min(maxSpan, Math.max(minSpan, span * factor));
+  const ratio = Math.min(1, Math.max(0, anchorRatio));
+  const anchor = min + span * ratio;
+  let nextMin = anchor - nextSpan * ratio;
+  let nextMax = nextMin + nextSpan;
+  if (dataRange) {
+    const [dataMin, dataMax] = dataRange;
+    if (nextMax < dataMin) {
+      nextMax = dataMin + nextSpan * 0.15;
+      nextMin = nextMax - nextSpan;
+    } else if (nextMin > dataMax) {
+      nextMin = dataMax - nextSpan * 0.15;
+      nextMax = nextMin + nextSpan;
+    }
+  }
+  return [nextMin, nextMax];
+}
+
+export function formatTimelineYTick(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  return value
+    .toFixed(digits)
+    .replace(/\.0+$/, "")
+    .replace(/(\.\d*[1-9])0+$/, "$1");
+}
+
 export function insertGapNulls(
   points: Array<{ date: string; value: number }>,
   showGaps: boolean,

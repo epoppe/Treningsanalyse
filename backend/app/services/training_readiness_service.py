@@ -52,6 +52,9 @@ class TrainingReadinessService:
         self._owns_session = db is None
         self.db = db if db is not None else SessionLocal()
         self.tss_service = TrainingStressService(self.db)
+        self._form_load_by_date: Optional[Dict[str, Dict[str, Any]]] = None
+        self._form_load_start: Optional[date] = None
+        self._form_load_end: Optional[date] = None
 
     def _percentile(self, values: List[float], percentile: float) -> Optional[float]:
         cleaned = sorted(float(v) for v in values if v is not None)
@@ -509,18 +512,59 @@ class TrainingReadinessService:
         else:
             return 30.0  # Trenger mer recovery
     
+    def prime_form_load(self, start_date: date, end_date: date) -> None:
+        """Bygg formhistorikken én gang for et tidsserie-vindu."""
+        if start_date > end_date:
+            start_date, end_date = end_date, start_date
+        self._ensure_form_load(start_date - timedelta(days=60), end_date)
+
+    def form_component_score(self, target_date: date) -> Optional[float]:
+        """0-100 formkomponent uten søvn- og HRV-beregning."""
+        form_value, form_baseline = self._get_form_score(target_date)
+        if form_value is None:
+            return None
+        return self._calculate_form_score(form_value, form_baseline)
+
+    def _ensure_form_load(self, start_date: date, end_date: date) -> None:
+        if (
+            self._form_load_by_date is not None
+            and self._form_load_start is not None
+            and self._form_load_end is not None
+            and self._form_load_start <= start_date
+            and self._form_load_end >= end_date
+        ):
+            return
+        needed_start = start_date
+        needed_end = end_date
+        if self._form_load_start is not None:
+            needed_start = min(needed_start, self._form_load_start)
+        if self._form_load_end is not None:
+            needed_end = max(needed_end, self._form_load_end)
+        rows = self.tss_service.daily_load(needed_start, needed_end)
+        self._form_load_by_date = {row["date"]: row for row in rows}
+        self._form_load_start = needed_start
+        self._form_load_end = needed_end
+
+    def _form_window(self, target_date: date) -> List[Dict[str, Any]]:
+        start_date = target_date - timedelta(days=60)
+        self._ensure_form_load(start_date, target_date)
+        rows = []
+        current = start_date
+        while current <= target_date:
+            payload = (self._form_load_by_date or {}).get(current.isoformat())
+            if payload is not None:
+                rows.append(payload)
+            current += timedelta(days=1)
+        return rows
+
     def _get_form_score(self, target_date: date) -> Tuple[Optional[float], Dict[str, Any]]:
         """
         Hent Training Stress Balance (Form) for en gitt dato.
         Form = CTL - ATL (Chronic Training Load - Acute Training Load)
         """
         try:
-            # Hent metrics for en lengre periode for å beregne CTL/ATL
-            # CTL = 42 dager, ATL = 7 dager
-            start_date = target_date - timedelta(days=60)
-            end_date = target_date
-            
-            daily_data = self.tss_service.daily_load(start_date, end_date)
+            # Samme 60-dagers vindu som før, men lasten gjenbrukes på tvers av dager.
+            daily_data = self._form_window(target_date)
             if not daily_data or daily_data[-1]["form"] is None:
                 return None, {"method": "fallback_no_metrics"}
             history_values = [

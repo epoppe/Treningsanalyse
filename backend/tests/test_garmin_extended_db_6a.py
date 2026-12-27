@@ -471,6 +471,50 @@ class HistoryBackfillControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["stopped_reason"], "AUTHENTICATION_ERROR")
 
+    async def test_unauthenticated_client_logs_in_before_backfill(self):
+        from app.services.garmin_health_sync import GarminHealthSyncService
+
+        garmin = MagicMock()
+        logged_in = {"ok": False}
+        garmin.is_authenticated = MagicMock(side_effect=lambda: logged_in["ok"])
+
+        async def _login():
+            logged_in["ok"] = True
+            return True
+
+        garmin.initialize = AsyncMock(side_effect=_login)
+        garmin.get_hrv_raw = AsyncMock(return_value=None)
+        sync = SimpleNamespace(db=self.db, garmin_client=garmin)
+        service = GarminHealthSyncService(sync)
+        result = await service.backfill(
+            metric_types=["hrv_night"],
+            start_date=date(2022, 6, 1),
+            end_date=date(2022, 6, 1),
+            missing_only=True,
+        )
+        garmin.initialize.assert_awaited()
+        garmin.get_hrv_raw.assert_awaited()
+        self.assertNotEqual(result.get("stopped_reason"), "AUTHENTICATION_ERROR")
+
+    async def test_failed_login_stops_backfill_without_fetching(self):
+        from app.services.garmin_health_sync import GarminHealthSyncService
+
+        garmin = MagicMock()
+        garmin.is_authenticated = MagicMock(return_value=False)
+        garmin.initialize = AsyncMock(return_value=False)
+        garmin.get_hrv_raw = AsyncMock(return_value=None)
+        sync = SimpleNamespace(db=self.db, garmin_client=garmin)
+        service = GarminHealthSyncService(sync)
+        result = await service.backfill(
+            metric_types=["hrv_night"],
+            start_date=date(2022, 6, 1),
+            end_date=date(2022, 6, 1),
+            missing_only=True,
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["stopped_reason"], "AUTHENTICATION_ERROR")
+        garmin.get_hrv_raw.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

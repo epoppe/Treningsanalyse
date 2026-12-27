@@ -1,9 +1,12 @@
 import {
   alignTimelineRows,
+  autoTimelineYDomain,
+  formatTimelineYTick,
   groupSeriesByUnit,
   insertGapNulls,
   seriesShowsGaps,
   sharesRawAxis,
+  zoomTimelineYDomain,
 } from "./timelineSeries";
 
 describe("timeline unit panels", () => {
@@ -51,5 +54,18 @@ describe("timeline unit panels", () => {
     });
     expect(rows.map((row) => row.date)).toEqual(["2026-09-01", "2026-09-02", "2026-09-03"]);
     expect(rows[1]).toEqual({ date: "2026-09-02", hrv: null, speed: 12 });
+  });
+
+  it("zooms the y-axis around the hovered value and keeps a usable span", () => {
+    const base = autoTimelineYDomain([10, 12]);
+    expect(base?.[0]).toBe(0);
+    const zoomed = zoomTimelineYDomain(base!, -1, 0.9, base![1] - base![0]);
+    expect(zoomed[1] - zoomed[0]).toBeLessThan(base![1] - base![0]);
+    expect(zoomed[0]).toBeGreaterThan(base![0]);
+    const widened = zoomTimelineYDomain(zoomed, 1, 0.5, base![1] - base![0]);
+    expect(widened[1] - widened[0]).toBeGreaterThan(zoomed[1] - zoomed[0]);
+    const kept = zoomTimelineYDomain([0, 12], -1, 0.05, 12, [10, 12]);
+    expect(kept[1]).toBeGreaterThanOrEqual(10);
+    expect(formatTimelineYTick(10.5)).toBe("10.5");
   });
 });
