@@ -12,7 +12,13 @@ from app.database.models.summaries import PersonalRecord
 from app.services.coaching_decision_metrics_service import CoachingDecisionMetricsService
 from app.services.pb_probability_calibration_service import PbProbabilityCalibrationService
 from app.services.ppap_metrics_service import PpapMetricsService
-from app.services.training_response_service import TrainingResponseService, _pearson
+from unittest.mock import MagicMock, patch
+
+from app.services.training_response_service import (
+    TrainingResponseService,
+    _pearson,
+    clear_training_response_cache,
+)
 
 
 class PbProbabilityCalibrationTests(unittest.TestCase):
@@ -122,9 +128,95 @@ class TrainingResponseZoneTests(unittest.TestCase):
             date(2026, 5, 14),
         )
         db.close()
+        engine.dispose()
         tmpdir.cleanup()
         self.assertIsNotNone(val)
         self.assertGreater(val, 0)
+
+    def test_threshold_bounds_are_estimated_once_per_day(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{Path(tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        service = TrainingResponseService(db, None)
+        with patch.object(
+            service._thresholds,
+            "estimate_lt1",
+            return_value={"lt1_hr": 150},
+        ) as estimate:
+            first = service._threshold_hr_bounds(date(2026, 5, 14))
+            second = service._threshold_hr_bounds(date(2026, 5, 14))
+        db.close()
+        engine.dispose()
+        tmpdir.cleanup()
+        self.assertEqual(first, second)
+        self.assertEqual(estimate.call_count, 1)
+
+    def test_stimulus_window_is_reused_across_calls(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{Path(tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        service = TrainingResponseService(db, None)
+        with patch.object(service, "_stimulus_value_uncached", return_value=42.0) as compute:
+            first = service._stimulus_value("easy_volume", date(2026, 5, 1), date(2026, 5, 14))
+            second = service._stimulus_value("easy_volume", date(2026, 5, 1), date(2026, 5, 14))
+        db.close()
+        engine.dispose()
+        tmpdir.cleanup()
+        self.assertEqual(first, 42.0)
+        self.assertEqual(second, 42.0)
+        self.assertEqual(compute.call_count, 1)
+
+    def test_critical_speed_prefill_avoids_daily_refits(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{Path(tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        storage = MagicMock()
+        service = TrainingResponseService(db, storage)
+        day = date(2026, 5, 1)
+        perf = MagicMock()
+        perf.critical_speed_series.return_value = [(day, 4.0, 12.0)]
+        service._ppap.storage = storage
+        service._ppap._perf_service = lambda: perf
+        service._prefill_critical_speed([day])
+        cs, w_prime = service._ppap.get_critical_speed_snapshot(day)
+        db.close()
+        engine.dispose()
+        tmpdir.cleanup()
+        self.assertEqual(cs, 4.0)
+        self.assertEqual(w_prime, 12.0)
+        perf.critical_speed_series.assert_called_once()
+        perf.calculate_critical_speed.assert_not_called()
+
+    def test_analyze_responses_reuses_recent_result(self):
+        clear_training_response_cache()
+        tmpdir = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{Path(tmpdir.name) / 'test.db'}")
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        service = TrainingResponseService(db, None)
+        payload = {
+            "end_date": "2026-05-01",
+            "lookback_days": 90,
+            "relationships": [],
+            "ranking_eligible_relationships": [],
+            "multiple_testing": {},
+            "training_context_applied": False,
+            "disclaimer": "observational",
+        }
+        with patch.object(service, "_analyze_responses_uncached", return_value=payload) as compute:
+            first = service.analyze_responses(end_date=date(2026, 5, 1), lookback_days=90)
+            second = service.analyze_responses(end_date=date(2026, 5, 1), lookback_days=90)
+        db.close()
+        engine.dispose()
+        tmpdir.cleanup()
+        clear_training_response_cache()
+        self.assertEqual(first, second)
+        self.assertEqual(compute.call_count, 1)
+        first["relationships"].append({"stimulus": "mutated"})
+        self.assertEqual(second["relationships"], [])
 
 
 if __name__ == "__main__":

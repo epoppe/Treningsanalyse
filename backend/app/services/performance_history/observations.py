@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ...database.models.activity import Activity
 from ...database.models.route import RouteMembership
@@ -31,6 +31,7 @@ def _speed_kmh(effort: SegmentEffort) -> Optional[float]:
 def load_segment_efforts(db: Session) -> list[dict[str, Any]]:
     rows = (
         db.query(SegmentEffort, Segment, Activity)
+        .options(defer(Activity.detailed_metrics))
         .join(Segment, Segment.segment_id == SegmentEffort.segment_id)
         .join(Activity, Activity.activity_id == SegmentEffort.activity_id)
         .filter(SegmentEffort.rejected.is_(False), Segment.is_hidden.is_(False))

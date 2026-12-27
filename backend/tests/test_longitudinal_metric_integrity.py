@@ -139,7 +139,7 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
         self.perf = PerformanceMetricsService(self.db, self.storage)
         self.speeds = {}
 
-        def extract(activity):
+        def extract(activity, speed_only=False):
             return _speed_efforts(activity, self.speeds[activity.activity_id])
 
         self.perf.extract_activity_best_efforts = extract  # type: ignore[method-assign]
@@ -185,6 +185,15 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
         for current, cs, _w_prime in series:
             expected = self.perf.calculate_critical_speed(days=365, end_date=current)
             self.assertEqual(cs, None if expected["critical_speed_mps"] is None else round(float(expected["critical_speed_mps"]), 4))
+        sampled = self.perf.critical_speed_series(
+            day,
+            day + timedelta(days=3),
+            on_days=[day, day + timedelta(days=3)],
+        )
+        self.assertEqual([point[0] for point in sampled], [day, day + timedelta(days=3)])
+        by_day = {point[0]: point[1] for point in series}
+        for current, cs, _w_prime in sampled:
+            self.assertEqual(cs, by_day[current])
 
     def test_snapshot_uses_end_date_not_current_snapshot(self):
         day = date(2026, 5, 1)

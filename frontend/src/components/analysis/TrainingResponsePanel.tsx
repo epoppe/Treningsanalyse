@@ -1,7 +1,7 @@
 "use client";
 
 import type { TrainingResponsePayload } from "@/types/analysis";
-import { EvidenceBadge } from "./ui";
+import { AnalysisError, EvidenceBadge } from "./ui";
 
 const OUTCOME_OPTIONS = [
   { key: "fitness.ef_30d", label: "Aerob effektivitet" },
@@ -15,12 +15,18 @@ export function TrainingResponsePanel({
   onOutcomeChange,
   data,
   isLoading,
+  isError,
+  onRetry,
 }: {
   outcome: string;
   onOutcomeChange: (key: string) => void;
   data?: TrainingResponsePayload;
   isLoading?: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
 }) {
+  const visible = data?.outcome === outcome ? data : undefined;
+  const waiting = Boolean(isLoading) || Boolean(data && data.outcome !== outcome);
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="text-sm font-semibold text-slate-900">Trening → respons</h2>
@@ -43,14 +49,19 @@ export function TrainingResponsePanel({
           </button>
         ))}
       </div>
-      {isLoading ? <p className="mt-3 text-xs text-slate-500">Laster…</p> : null}
-      {data?.suggested_predictors?.length ? (
+      {waiting ? <p className="mt-3 text-xs text-slate-500">Laster…</p> : null}
+      {isError && !waiting ? (
+        <div className="mt-2">
+          <AnalysisError title="Kunne ikke hente trening og respons" onRetry={onRetry} />
+        </div>
+      ) : null}
+      {visible?.suggested_predictors?.length ? (
         <p className="mt-2 text-[11px] text-slate-600">
-          Foreslåtte prediktorer: {data.suggested_predictors.join(", ")}
+          Foreslåtte prediktorer: {visible.suggested_predictors.join(", ")}
         </p>
       ) : null}
       <ul className="mt-2 space-y-1.5">
-        {(data?.relationships || []).slice(0, 8).map((r, i) => (
+        {(visible?.relationships || []).slice(0, 8).map((r, i) => (
           <li
             key={`${r.stimulus}-${r.outcome}-${i}`}
             className="rounded-md border border-slate-100 px-2 py-1.5 text-xs text-slate-700"
@@ -70,11 +81,11 @@ export function TrainingResponsePanel({
           </li>
         ))}
       </ul>
-      {!isLoading && !(data?.relationships || []).length ? (
+      {!waiting && !isError && !(visible?.relationships || []).length ? (
         <p className="mt-2 text-xs text-slate-500">Ingen støttede sammenhenger for valgt utfall.</p>
       ) : null}
-      {data?.disclaimer ? (
-        <p className="mt-2 text-[11px] text-slate-500">{data.disclaimer}</p>
+      {visible?.disclaimer ? (
+        <p className="mt-2 text-[11px] text-slate-500">{visible.disclaimer}</p>
       ) : null}
     </section>
   );

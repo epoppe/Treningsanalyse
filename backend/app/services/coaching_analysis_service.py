@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models import HRV, RestingHeartRate, Sleep
 from ..database.models.activity import Activity, AnalyticsSnapshot
@@ -134,6 +134,105 @@ class CoachingAnalysisService:
             return _compute()
         return get_or_set("lt_heart_rates", key, _compute)
 
+    def resolve_lt_heart_rates_many(
+        self,
+        end_dates: List[date],
+        *,
+        include_treadmill: bool = False,
+        days: int = 90,
+    ) -> Dict[date, Tuple[Optional[float], Optional[float]]]:
+        """Resolve LT1/LT2 for many as-of dates from one history and activity load."""
+        dates = sorted(set(end_dates))
+        if not dates:
+            return {}
+        history_rows = (
+            self.db.query(LactateThresholdHistory)
+            .order_by(LactateThresholdHistory.observed_at.asc())
+            .all()
+        )
+        earliest = dates[0] - timedelta(days=(days - 1) + self.FITNESS_TAU_DAYS * 2)
+        activities = (
+            self.db.query(Activity)
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+            .filter(
+                and_(
+                    func.date(Activity.start_time) >= earliest,
+                    func.date(Activity.start_time) <= dates[-1],
+                )
+            )
+            .order_by(Activity.start_time.asc())
+            .all()
+        )
+        resolved: Dict[date, Tuple[Optional[float], Optional[float]]] = {}
+        for end_date in dates:
+            history = None
+            for row in history_rows:
+                observed = row.observed_at.date() if row.observed_at is not None else None
+                if observed is not None and observed <= end_date:
+                    history = row
+                elif observed is not None and observed > end_date:
+                    break
+            if history is not None and history.lactate_threshold_heart_rate:
+                lt2 = float(history.lactate_threshold_heart_rate)
+                value = (round(lt2 * 0.85, 0), round(lt2, 0))
+            else:
+                start_date = end_date - timedelta(days=days - 1)
+                warmup_start = start_date - timedelta(days=self.FITNESS_TAU_DAYS * 2)
+                window = []
+                for activity in activities:
+                    if activity.start_time is None:
+                        continue
+                    activity_day = activity.start_time.date()
+                    if activity_day < warmup_start or activity_day > end_date:
+                        continue
+                    if not include_treadmill and activity.activity_type and activity.activity_type.type_key in {
+                        "treadmill_running",
+                        "indoor_running",
+                    }:
+                        continue
+                    window.append(activity)
+                running_activities = [
+                    activity
+                    for activity in window
+                    if is_running_activity(activity, include_treadmill=include_treadmill)
+                ]
+                thresholds = self._threshold_estimates_from(running_activities, history)
+                value = (
+                    thresholds.get("lt1", {}).get("heart_rate_bpm"),
+                    thresholds.get("lt2", {}).get("heart_rate_bpm"),
+                )
+            key = f"{end_date.isoformat()}|{days}|{int(bool(include_treadmill))}"
+            cached_set("lt_heart_rates", key, value)
+            resolved[end_date] = value
+        return resolved
+
+    def _threshold_estimates_from(
+        self,
+        running_activities: List[Activity],
+        history: Optional[LactateThresholdHistory],
+    ) -> Dict[str, Any]:
+        lt2_hr = history.lactate_threshold_heart_rate if history else None
+        lt2_speed = history.lactate_threshold_speed if history else None
+        if lt2_hr is None:
+            hr_values = [
+                activity.lactate_threshold_heart_rate
+                for activity in running_activities
+                if activity.lactate_threshold_heart_rate
+            ]
+            lt2_hr = hr_values[-1] if hr_values else None
+        if lt2_speed is None:
+            speed_values = [
+                activity.lactate_threshold_speed
+                for activity in running_activities
+                if activity.lactate_threshold_speed
+            ]
+            lt2_speed = speed_values[-1] if speed_values else None
+        lt1_hr = lt2_hr * 0.85 if lt2_hr else None
+        return {
+            "lt1": {"heart_rate_bpm": round(lt1_hr, 0) if lt1_hr else None},
+            "lt2": {"heart_rate_bpm": round(lt2_hr, 0) if lt2_hr else None},
+        }
+
     def get_snapshot_payload(self) -> Optional[Dict[str, Any]]:
         snapshot = self.db.query(AnalyticsSnapshot).filter_by(metric_key=self.SNAPSHOT_KEY).first()
         return snapshot.payload if snapshot else None
@@ -167,6 +266,7 @@ class CoachingAnalysisService:
     ) -> List[Activity]:
         query = (
             self.db.query(Activity)
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start_date,

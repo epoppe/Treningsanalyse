@@ -7,7 +7,7 @@ from statistics import mean, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models import HRV
 from ..database.models.activity import Activity
@@ -45,6 +45,13 @@ class CoachingDecisionMetricsService:
     def __init__(self, db: Session, ppap: Any):
         self.db = db
         self._ppap = ppap
+        self._long_run_cache: Optional[List[Activity]] = None
+        self._long_run_span: Optional[Tuple[date, date]] = None
+
+    def prime_long_runs(self, start: date, end: date) -> None:
+        """Load long runs once so repeated durability lookups stay in memory."""
+        self._long_run_cache = self._query_long_runs(start, end)
+        self._long_run_span = (start, end)
 
     def running_training_dates(self, start: date, end: date) -> set[date]:
         activities = (
@@ -188,9 +195,10 @@ class CoachingDecisionMetricsService:
             score -= 15.0
         return round(max(0.0, min(100.0, score)), 1)
 
-    def _long_runs(self, start: date, end: date) -> List[Activity]:
+    def _query_long_runs(self, start: date, end: date) -> List[Activity]:
         activities = (
             self.db.query(Activity)
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -203,6 +211,20 @@ class CoachingDecisionMetricsService:
             .all()
         )
         return [a for a in activities if is_running_activity(a)]
+
+    def _long_runs(self, start: date, end: date) -> List[Activity]:
+        if (
+            self._long_run_cache is not None
+            and self._long_run_span is not None
+            and self._long_run_span[0] <= start
+            and end <= self._long_run_span[1]
+        ):
+            return [
+                activity
+                for activity in self._long_run_cache
+                if activity.start_time is not None and start <= activity.start_time.date() <= end
+            ]
+        return self._query_long_runs(start, end)
 
     def compute_long_run_quality(self, activity: Activity) -> Optional[float]:
         if not is_running_activity(activity) or not activity.duration:

@@ -6,7 +6,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models.activity import Activity, AnalyticsSnapshot
 from ..storage import DataStorage
@@ -53,6 +53,7 @@ class PerformanceMetricsService:
         self._power_service = PowerService(storage)
         self._details_cache: Dict[str, Optional[pd.DataFrame]] = {}
         self._effort_cache: Dict[str, List[Dict[str, Any]]] = {}
+        self._speed_effort_cache: Dict[str, List[Dict[str, Any]]] = {}
 
     @property
     def _speed_duration_seconds(self) -> List[int]:
@@ -192,6 +193,7 @@ class PerformanceMetricsService:
         details_df: pd.DataFrame,
         drop_warmup: bool = True,
         reference_speed_mps: Optional[float] = None,
+        estimate_power: bool = True,
     ) -> pd.DataFrame:
         if details_df is None or details_df.empty:
             return pd.DataFrame()
@@ -238,7 +240,7 @@ class PerformanceMetricsService:
         df["dt_s"] = dt.fillna(fallback_dt).clip(lower=0.1, upper=10)
         df["distance_delta_m"] = df["speed_mps"] * df["dt_s"]
         df["cum_distance_m"] = df["distance_delta_m"].cumsum()
-        if df["power"].isna().all():
+        if estimate_power and df["power"].isna().all():
             df["power"] = self._estimate_power_series(df)
         return df
 
@@ -318,24 +320,21 @@ class PerformanceMetricsService:
             dt = samples["dt_s"].to_numpy()
             cumulative = np.nancumsum(np.nan_to_num(values, nan=0.0) * dt)
 
-        best_value = None
-        best_start_idx = None
-        best_end_idx = None
-        for start_idx, start_s in enumerate(elapsed):
-            target = start_s + duration_s
-            end_idx = int(np.searchsorted(elapsed, target, side="left"))
-            if end_idx >= len(elapsed):
-                break
-            start_cum = cumulative[start_idx - 1] if start_idx > 0 else 0.0
-            window_sum = cumulative[end_idx] - start_cum
-            avg_value = window_sum / duration_s
-            if best_value is None or avg_value > best_value:
-                best_value = float(avg_value)
-                best_start_idx = start_idx
-                best_end_idx = end_idx
-
-        if best_value is None:
+        targets = elapsed + float(duration_s)
+        end_indices = np.searchsorted(elapsed, targets, side="left")
+        valid = end_indices < len(elapsed)
+        # Same stop rule as the earlier scan: later starts cannot finish once a window runs past the last sample.
+        invalid = np.flatnonzero(~valid)
+        limit = int(invalid[0]) if len(invalid) else len(elapsed)
+        if limit <= 0:
             return None
+        start_indices = np.arange(limit)
+        chosen_end = end_indices[:limit]
+        start_cum = np.where(start_indices > 0, cumulative[start_indices - 1], 0.0)
+        averages = (cumulative[chosen_end] - start_cum) / float(duration_s)
+        best_start_idx = int(np.argmax(averages))
+        best_end_idx = int(chosen_end[best_start_idx])
+        best_value = float(averages[best_start_idx])
 
         if value_col == "speed_mps":
             speed_cap = self._max_plausible_avg_speed(duration_s)
@@ -349,24 +348,39 @@ class PerformanceMetricsService:
             "end_time": samples["timestamp"].iloc[best_end_idx].isoformat(),
         }
 
-    def extract_activity_best_efforts(self, activity: Activity) -> List[Dict[str, Any]]:
+    def extract_activity_best_efforts(
+        self,
+        activity: Activity,
+        *,
+        speed_only: bool = False,
+    ) -> List[Dict[str, Any]]:
         cache_key = None if activity.activity_id is None else str(activity.activity_id)
-        if cache_key is not None and cache_key in self._effort_cache:
-            return [dict(item) for item in self._effort_cache[cache_key]]
+        cache = self._speed_effort_cache if speed_only else self._effort_cache
+        if cache_key is not None and cache_key in cache:
+            return [dict(item) for item in cache[cache_key]]
         details = self._details_for_activity(activity)
         ref_speed = float(activity.average_speed) if activity.average_speed else None
         samples = (
-            self._prepare_samples(details, drop_warmup=True, reference_speed_mps=ref_speed)
+            self._prepare_samples(
+                details,
+                drop_warmup=True,
+                reference_speed_mps=ref_speed,
+                estimate_power=not speed_only,
+            )
             if details is not None
             else pd.DataFrame()
         )
         efforts: List[Dict[str, Any]] = []
         if samples.empty:
             if cache_key is not None:
-                self._effort_cache[cache_key] = []
+                cache[cache_key] = []
             return efforts
 
-        durations = sorted(set(self.SPEED_CURVE_DURATIONS + self.CRITICAL_SPEED_DURATIONS))
+        durations = (
+            list(self.CRITICAL_SPEED_DURATIONS)
+            if speed_only
+            else sorted(set(self.SPEED_CURVE_DURATIONS + self.CRITICAL_SPEED_DURATIONS))
+        )
         for duration_s in durations:
             speed_effort = self._best_average_for_duration(samples, duration_s, "speed_mps")
             if speed_effort and self._is_plausible_speed_effort(
@@ -382,6 +396,8 @@ class PerformanceMetricsService:
                 })
                 efforts.append(speed_effort)
 
+            if speed_only:
+                continue
             power_effort = self._best_average_for_duration(samples, duration_s, "power")
             if (
                 power_effort
@@ -399,7 +415,7 @@ class PerformanceMetricsService:
                 })
                 efforts.append(power_effort)
         if cache_key is not None:
-            self._effort_cache[cache_key] = efforts
+            cache[cache_key] = efforts
         return [dict(item) for item in efforts]
 
     def calculate_fatigue_resistance_for_activity(
@@ -888,13 +904,17 @@ class PerformanceMetricsService:
         *,
         days: Optional[int] = CRITICAL_SPEED_LOOKBACK_DAYS,
         include_treadmill: bool = False,
+        on_days: Optional[Iterable[date]] = None,
     ) -> List[tuple[date, Optional[float], Optional[float]]]:
-        """Daglig kritisk fart med samme lookback og tilpasning som calculate_critical_speed."""
+        """Kritisk fart med samme lookback og tilpasning som calculate_critical_speed.
+
+        `on_days` begrenser hvilke datoer som tilpasses. Uten den fylles hver dag i [start, end].
+        """
         range_cutoff, range_end = self._cs_window_bounds(start, days)
         _, series_end = self._cs_window_bounds(end, days)
         query = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(Activity.start_time <= series_end)
             .order_by(Activity.start_time.asc())
         )
@@ -908,19 +928,36 @@ class PerformanceMetricsService:
         ]
         self._prefetch_details(activities)
         efforts_by_id = {
-            str(activity.activity_id): self.extract_activity_best_efforts(activity)
+            str(activity.activity_id): self.extract_activity_best_efforts(activity, speed_only=True)
             for activity in activities
             if activity.activity_id is not None
         }
+        dated_activities = []
+        for activity in activities:
+            stamp = activity.start_time
+            if stamp is None:
+                continue
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            dated_activities.append((stamp, efforts_by_id.get(str(activity.activity_id), [])))
+        if on_days is None:
+            targets = []
+            current = start
+            while current <= end:
+                targets.append(current)
+                current += timedelta(days=1)
+        else:
+            targets = sorted({day for day in on_days if start <= day <= end})
         points: List[tuple[date, Optional[float], Optional[float]]] = []
-        current = start
-        while current <= end:
+        for current in targets:
             cutoff, end_dt = self._cs_window_bounds(current, days)
             efforts: List[Dict[str, Any]] = []
-            for activity in activities:
-                if not self._start_time_in_window(activity.start_time, cutoff, end_dt):
+            for stamp, activity_efforts in dated_activities:
+                if stamp > end_dt:
                     continue
-                efforts.extend(efforts_by_id.get(str(activity.activity_id), []))
+                if cutoff is not None and stamp < cutoff:
+                    continue
+                efforts.extend(activity_efforts)
             payload = self._fit_critical_speed(
                 efforts,
                 days=days,
@@ -936,7 +973,6 @@ class PerformanceMetricsService:
                     None if w_prime is None else round(float(w_prime), 1),
                 )
             )
-            current += timedelta(days=1)
         return points
 
     def resolve_critical_speed_payload(

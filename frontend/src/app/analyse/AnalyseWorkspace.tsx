@@ -314,7 +314,9 @@ function SammenhengerPanel() {
         outcome={state.outcome}
         onOutcomeChange={(key) => setParams({ outcome: key })}
         data={training.data}
-        isLoading={training.isLoading}
+        isLoading={training.isLoading || training.isFetching || training.isPlaceholderData}
+        isError={training.isError}
+        onRetry={() => training.refetch()}
       />
 
       <div className="flex items-center justify-between gap-2">
@@ -333,7 +335,10 @@ function SammenhengerPanel() {
             />
             Avansert (vis advarsler for delte komponenter)
           </label>
-          {matrix.isLoading ? <AnalysisSkeleton className="h-40" /> : null}
+          {matrix.isLoading || matrix.isFetching ? <AnalysisSkeleton className="h-40" /> : null}
+          {matrix.isError ? (
+            <AnalysisError title="Kunne ikke hente matrisen" onRetry={() => matrix.refetch()} />
+          ) : null}
           {matrix.data ? (
             <RelationshipMatrixView
               predictors={matrix.data.predictors}

@@ -69,3 +69,40 @@ def cached_activity_details(storage: Any, activity_id: Any) -> Any:
     if store is not None:
         store[cache_id] = frame
     return frame
+
+
+def prefetch_activity_details(storage: Any, activity_ids: Any) -> None:
+    """Load many FIT frames with one parquet read and keep them for this request."""
+    store = get_cache()
+    if store is None or storage is None:
+        return
+    missing = []
+    seen = set()
+    for activity_id in activity_ids:
+        if activity_id is None or activity_id in seen:
+            continue
+        seen.add(activity_id)
+        if f"activity_details:{activity_id}" not in store:
+            missing.append(activity_id)
+    if not missing:
+        return
+    getter = getattr(storage, "get_activity_details_map", None)
+    if getter is None:
+        return
+    try:
+        result = getter(missing)
+    except Exception:
+        return
+    if not isinstance(result, tuple) or len(result) != 2:
+        return
+    found, status = result
+    if not isinstance(found, dict) or not isinstance(status, dict):
+        return
+    absent = {"activity_not_found", "empty_timeseries", "file_missing", "missing_columns"}
+    for activity_id in missing:
+        key = str(activity_id)
+        cache_id = f"activity_details:{activity_id}"
+        if key in found:
+            store[cache_id] = found[key]
+        elif status.get(key) in absent:
+            store[cache_id] = None

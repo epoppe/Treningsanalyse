@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import copy
 import math
-from datetime import date, timedelta
+import threading
+import time
+from datetime import date, datetime, timedelta
+from datetime import time as dt_time
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, defer, joinedload
 
 from ..database.models.activity import Activity
 from .load_windows import complete_sum
 from ..storage import DataStorage
-from ..utils.activity_filters import is_running_activity
+from ..utils.activity_filters import apply_running_activity_filter, is_running_activity
 from .adaptive_threshold_service import AdaptiveThresholdService
 from .coaching_analysis_service import CoachingAnalysisService
 from .mcp_derived_metrics_service import McpDerivedMetricsService
@@ -28,6 +32,43 @@ from .temporal_metric_contract import (
 )
 
 DEFAULT_LAG_WINDOWS = (7, 14, 21, 28)
+_ANALYSIS_CACHE_TTL_S = 90.0
+_CS_SERIES_TTL_S = 600.0
+_analysis_guard = threading.Lock()
+_analysis_locks: Dict[Tuple[Any, ...], threading.Lock] = {}
+_analysis_cache: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
+_cs_series_lock = threading.Lock()
+_cs_series_cache: Dict[Tuple[str, ...], Tuple[float, List[Tuple[date, Optional[float], Optional[float]]]]] = {}
+
+
+def clear_training_response_cache() -> None:
+    with _analysis_guard:
+        _analysis_cache.clear()
+        _analysis_locks.clear()
+    with _cs_series_lock:
+        _cs_series_cache.clear()
+
+
+def _analysis_lock_for(cache_key: Tuple[Any, ...]) -> threading.Lock:
+    with _analysis_guard:
+        lock = _analysis_locks.get(cache_key)
+        if lock is None:
+            lock = threading.Lock()
+            _analysis_locks[cache_key] = lock
+        return lock
+
+
+def _cached_analysis(cache_key: Tuple[Any, ...]) -> Optional[Dict[str, Any]]:
+    hit = _analysis_cache.get(cache_key)
+    if hit is None:
+        return None
+    stored_at, payload = hit
+    if time.monotonic() - stored_at > _ANALYSIS_CACHE_TTL_S:
+        _analysis_cache.pop(cache_key, None)
+        return None
+    return copy.deepcopy(payload)
+
+
 # Aggregation length is owned by metric metadata (STIMULUS_AGGREGATION_DAYS).
 # Lag is a separate offset: the stimulus window ends `lag` days before the outcome.
 MIN_EFFECT_FOR_RANKING = 0.25
@@ -143,8 +184,15 @@ class TrainingResponseService:
         self.storage = storage
         self._ppap = ppap or PpapMetricsService(db, storage)
         self._derived = McpDerivedMetricsService(db, storage)
+        # Outcome metrics must reuse the same critical-speed cache as the prefill.
+        self._derived._ppap = self._ppap
         self._coaching = CoachingAnalysisService(db, storage)
         self._thresholds = AdaptiveThresholdService(db, storage)
+        self._threshold_cache: Dict[date, Tuple[Optional[float], Optional[float]]] = {}
+        self._zone_cache: Dict[Tuple[date, date, float, float], Dict[str, float]] = {}
+        self._stimulus_cache: Dict[Tuple[str, date, date], Optional[float]] = {}
+        self._outcome_cache: Dict[Tuple[str, date], Optional[float]] = {}
+        self._durability = None
 
     def analyze_responses(
         self,
@@ -155,12 +203,61 @@ class TrainingResponseService:
         training_context=None,
     ) -> Dict[str, Any]:
         from .as_of_training_context import resolve_history_end
+        from .coaching_request_cache import coaching_request_cache
 
         end = resolve_history_end(end_date, training_context=training_context)
+        cache_key = None
+        if training_context is None:
+            cache_key = self._analysis_cache_key(end, lookback_days, lag_windows)
+
+        lock = _analysis_lock_for(cache_key) if cache_key is not None else threading.Lock()
+        with lock:
+            if cache_key is not None:
+                cached = _cached_analysis(cache_key)
+                if cached is not None:
+                    start = end - timedelta(days=lookback_days)
+                    if training_context is not None and hasattr(training_context, "train_start"):
+                        start = max(start, training_context.train_start)
+                    self._ppap.prime_load_series(start, end)
+                    self._prefill_critical_speed(self._response_sample_dates(start, end, lag_windows))
+                    self._prime_durability(start, end)
+                    return cached
+            with coaching_request_cache():
+                result = self._analyze_responses_uncached(
+                    end=end,
+                    lookback_days=lookback_days,
+                    lag_windows=lag_windows,
+                    training_context=training_context,
+                )
+            if cache_key is not None:
+                with _analysis_guard:
+                    _analysis_cache[cache_key] = (time.monotonic(), copy.deepcopy(result))
+            return copy.deepcopy(result)
+
+    def _analysis_cache_key(
+        self,
+        end: date,
+        lookback_days: int,
+        lag_windows: Tuple[int, ...],
+    ) -> Tuple[Any, ...]:
+        bind = self.db.get_bind()
+        return (str(bind.url), end.isoformat(), int(lookback_days), tuple(lag_windows))
+
+    def _analyze_responses_uncached(
+        self,
+        *,
+        end: date,
+        lookback_days: int,
+        lag_windows: Tuple[int, ...],
+        training_context,
+    ) -> Dict[str, Any]:
         start = end - timedelta(days=lookback_days)
         if training_context is not None and hasattr(training_context, "train_start"):
             start = max(start, training_context.train_start)
         self._ppap.prime_load_series(start, end)
+        self._prefill_critical_speed(self._response_sample_dates(start, end, lag_windows))
+        self._prime_durability(start, end)
+        self._prime_zone_windows(start, end, lag_windows)
         # Conservative family size for stimulus × outcome × lag search.
         family_size = max(1, len(STIMULUS_METRICS) * len(OUTCOME_METRICS) * len(lag_windows))
         relationships: List[Dict[str, Any]] = []
@@ -196,6 +293,189 @@ class TrainingResponseService:
             "training_context_applied": training_context is not None,
             "disclaimer": "Correlations describe historical co-movement — not causal training effects.",
         }
+
+    def _response_sample_dates(
+        self,
+        start: date,
+        end: date,
+        lag_windows: Tuple[int, ...],
+    ) -> List[date]:
+        days: List[date] = []
+        seen = set()
+        schedules = [
+            (aggregation_window_days(stimulus_key), lag_windows)
+            for stimulus_key in STIMULUS_METRICS
+        ]
+        # Matrix also correlates 28-day TSS on these lags.
+        schedules.append((aggregation_window_days("tss_28d"), (14, 21, 28)))
+        for window_days, lags in schedules:
+            for lag in lags:
+                current = start + timedelta(days=lag + window_days - 1)
+                while current <= end:
+                    if current not in seen:
+                        seen.add(current)
+                        days.append(current)
+                    current += timedelta(days=7)
+        return days
+
+    def _prime_zone_windows(
+        self,
+        start: date,
+        end: date,
+        lag_windows: Tuple[int, ...],
+    ) -> None:
+        windows: List[Tuple[date, date]] = []
+        seen = set()
+        for stimulus_key in STIMULUS_METRICS:
+            if stimulus_producer_family(stimulus_key) not in {"zone_low", "zone_threshold", "zone_high"}:
+                continue
+            window_days = aggregation_window_days(stimulus_key)
+            for lag in lag_windows:
+                current = start + timedelta(days=lag + window_days - 1)
+                while current <= end:
+                    bounds = stimulus_bounds(current, lag, aggregation_days=window_days)
+                    key = (bounds["stimulus_start"], bounds["stimulus_end"])
+                    if key not in seen:
+                        seen.add(key)
+                        windows.append(key)
+                    current += timedelta(days=7)
+        if not windows:
+            return
+
+        self._thresholds.estimate_lt1_many(
+            [window_end for _window_start, window_end in windows]
+        )
+        span_start = min(window_start for window_start, _window_end in windows)
+        span_end = max(window_end for _window_start, window_end in windows)
+        activities = (
+            apply_running_activity_filter(
+                self.db.query(Activity)
+                .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
+                .filter(
+                    and_(
+                        Activity.start_time >= datetime.combine(span_start, dt_time.min),
+                        Activity.start_time <= datetime.combine(span_end, dt_time.max),
+                    )
+                )
+            )
+            .all()
+        )
+        dated = []
+        for activity in activities:
+            if not is_running_activity(activity) or activity.start_time is None:
+                continue
+            dated.append((activity.start_time.date(), activity))
+
+        from .coaching_request_cache import prefetch_activity_details
+
+        prefetch_activity_details(self.storage, [activity.activity_id for _day, activity in dated])
+
+        bucket_cache: Dict[Tuple[Any, float, float], Dict[str, float]] = {}
+        missing_threshold_windows: List[Tuple[date, date]] = []
+        for window_start, window_end in windows:
+            lt1, lt2 = self._threshold_hr_bounds(window_end)
+            if lt1 is None or lt2 is None:
+                missing_threshold_windows.append((window_start, window_end))
+                continue
+            cache_key = (window_start, window_end, float(lt1), float(lt2))
+            if cache_key in self._zone_cache:
+                continue
+            totals = {"low": 0.0, "threshold": 0.0, "high": 0.0}
+            for activity_day, activity in dated:
+                if activity_day < window_start or activity_day > window_end:
+                    continue
+                bucket_key = (activity.activity_id, float(lt1), float(lt2))
+                buckets = bucket_cache.get(bucket_key)
+                if buckets is None:
+                    buckets, _method = self._coaching.get_activity_intensity_buckets(activity, lt1, lt2)
+                    bucket_cache[bucket_key] = buckets
+                for zone_key in totals:
+                    totals[zone_key] += float(buckets.get(zone_key, 0.0))
+            self._zone_cache[cache_key] = totals
+        pending_fallback = [
+            window
+            for window in missing_threshold_windows
+            if ("easy_volume", window[0], window[1]) not in self._stimulus_cache
+        ]
+        if pending_fallback:
+            self._prime_fallback_stimuli(pending_fallback, dated)
+
+    def _prime_durability(self, start: date, end: date) -> None:
+        from .coaching_decision_metrics_service import CoachingDecisionMetricsService
+
+        if self._durability is None:
+            self._durability = CoachingDecisionMetricsService(self.db, self._ppap)
+        self._durability.prime_long_runs(start - timedelta(days=90), end)
+
+    def _prime_fallback_stimuli(
+        self,
+        windows: List[Tuple[date, date]],
+        dated: List[Tuple[date, Activity]],
+    ) -> None:
+        from .session_classifier_service import SessionClassifierService
+
+        proxy_map = {
+            "easy_volume": {"recovery_run", "easy_aerobic", "long_aerobic"},
+            "threshold_volume": {"steady", "tempo", "threshold"},
+            "high_intensity_volume": {"vo2_intervals", "anaerobic", "race"},
+        }
+        classifier = SessionClassifierService(self.db, self.storage, self._coaching)
+        resolved = self._coaching.resolve_lt_heart_rates_many(
+            [window_end for _window_start, window_end in windows]
+        )
+        for window_start, window_end in windows:
+            lt1_hr, lt2_hr = resolved.get(window_end, (None, None))
+            totals = {stimulus: 0.0 for stimulus in proxy_map}
+            for activity_day, activity in dated:
+                if activity_day < window_start or activity_day > window_end:
+                    continue
+                if not activity.duration:
+                    continue
+                classification = classifier.classify_activity(
+                    activity,
+                    end_date=window_end,
+                    lt1_hr=lt1_hr,
+                    lt2_hr=lt2_hr,
+                )
+                session_type = classification.get("session_type")
+                for stimulus, allowed in proxy_map.items():
+                    if session_type in allowed:
+                        totals[stimulus] += float(activity.duration) / 60.0
+            for stimulus, total_min in totals.items():
+                self._stimulus_cache[(stimulus, window_start, window_end)] = (
+                    round(total_min, 1) if total_min > 0 else None
+                )
+
+    def _prefill_critical_speed(self, days: List[date]) -> None:
+        if not days or self.storage is None:
+            return
+        start = min(days)
+        end = max(days)
+        series = self._critical_speed_series(start, end, days)
+        for day, cs, w_prime in series:
+            if day in self._ppap._critical_speed_cache:
+                continue
+            self._ppap._critical_speed_cache[day] = (
+                (None, None) if cs is None else (cs, w_prime)
+            )
+
+    def _critical_speed_series(
+        self,
+        start: date,
+        end: date,
+        days: List[date],
+    ) -> List[Tuple[date, Optional[float], Optional[float]]]:
+        bind = self.db.get_bind()
+        day_key = ",".join(day.isoformat() for day in sorted(days))
+        cache_key = (str(bind.url), start.isoformat(), end.isoformat(), day_key)
+        with _cs_series_lock:
+            hit = _cs_series_cache.get(cache_key)
+            if hit is not None and time.monotonic() - hit[0] <= _CS_SERIES_TTL_S:
+                return list(hit[1])
+        series = self._ppap._perf_service().critical_speed_series(start, end, on_days=days)
+        with _cs_series_lock:
+            _cs_series_cache[cache_key] = (time.monotonic(), list(series))
+        return series
 
     def analyze_dose_response(
         self,
@@ -477,6 +757,14 @@ class TrainingResponseService:
         }
 
     def _stimulus_value(self, stimulus: str, start: date, end: date) -> Optional[float]:
+        cache_key = (stimulus, start, end)
+        if cache_key in self._stimulus_cache:
+            return self._stimulus_cache[cache_key]
+        value = self._stimulus_value_uncached(stimulus, start, end)
+        self._stimulus_cache[cache_key] = value
+        return value
+
+    def _stimulus_value_uncached(self, stimulus: str, start: date, end: date) -> Optional[float]:
         family = stimulus_producer_family(stimulus)
         kind = _stimulus_kind(stimulus)
         if family == "tss_sum":
@@ -503,11 +791,16 @@ class TrainingResponseService:
         return round(seconds / 60.0, 1) if seconds > 0 else None
 
     def _threshold_hr_bounds(self, end: date) -> Tuple[Optional[float], Optional[float]]:
+        cached = self._threshold_cache.get(end)
+        if cached is not None:
+            return cached
         adaptive = self._thresholds.estimate_lt1(end_date=end)
         history = self._coaching._latest_threshold_history(end)
         lt2 = history.lactate_threshold_heart_rate if history else None
         lt1 = adaptive.get("lt1_hr")
-        return (float(lt1) if lt1 else None, float(lt2) if lt2 else None)
+        bounds = (float(lt1) if lt1 else None, float(lt2) if lt2 else None)
+        self._threshold_cache[end] = bounds
+        return bounds
 
     def _zone_seconds_in_window(
         self,
@@ -516,10 +809,14 @@ class TrainingResponseService:
         lt1: float,
         lt2: float,
     ) -> Dict[str, float]:
+        cache_key = (start, end, float(lt1), float(lt2))
+        cached = self._zone_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached)
         totals = {"low": 0.0, "threshold": 0.0, "high": 0.0}
         activities = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -534,7 +831,8 @@ class TrainingResponseService:
             buckets, _method = self._coaching.get_activity_intensity_buckets(activity, lt1, lt2)
             for key in totals:
                 totals[key] += float(buckets.get(key, 0.0))
-        return totals
+        self._zone_cache[cache_key] = totals
+        return dict(totals)
 
     def _weekly_tss_sum(self, start: date, end: date) -> Optional[float]:
         total = complete_sum(self._ppap.daily_tss(end, (end - start).days + 1))
@@ -554,7 +852,7 @@ class TrainingResponseService:
         total_min = 0.0
         activities = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -586,7 +884,7 @@ class TrainingResponseService:
         total_min = 0.0
         activities = (
             self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
+            .options(joinedload(Activity.activity_type), defer(Activity.detailed_metrics))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
@@ -610,10 +908,20 @@ class TrainingResponseService:
         return round(total_min, 1) if total_min > 0 else None
 
     def _outcome_value(self, outcome: str, day: date) -> Optional[float]:
+        cache_key = (outcome, day)
+        if cache_key in self._outcome_cache:
+            return self._outcome_cache[cache_key]
+        value = self._outcome_value_uncached(outcome, day)
+        self._outcome_cache[cache_key] = value
+        return value
+
+    def _outcome_value_uncached(self, outcome: str, day: date) -> Optional[float]:
         if outcome == "durability":
             from .coaching_decision_metrics_service import CoachingDecisionMetricsService
 
-            return CoachingDecisionMetricsService(self.db, self._ppap).get_durability_score(day)
+            if self._durability is None:
+                self._durability = CoachingDecisionMetricsService(self.db, self._ppap)
+            return self._durability.get_durability_score(day)
         if outcome == "vo2max":
             from ..database.models.activity import GarminPerformanceMetric
 
