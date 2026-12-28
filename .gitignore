@@ -45,6 +45,9 @@ backend/data/
 .run/
 *.parquet
 .garmin_tokens/
+garmin_personal_token.json
+garmin_personal_token.json.lock
+garmin_personal_import_checkpoint.json
 *.log
 
 # Jetbrains
@@ -117,6 +120,7 @@ Thumbs.db
 !frontend/src/hooks/useDisplayPeriod.test.ts
 !frontend/src/lib/queryInvalidation.test.ts
 !frontend/src/lib/moduleBoundaries.test.ts
+!frontend/src/components/garmin/GarminPersonalPanel.test.tsx
 *.spec.js
 *.spec.ts
 
@@ -286,6 +290,9 @@ test_*.py
 !backend/tests/test_health_timeline.py
 !backend/tests/test_analysis_basis.py
 !backend/tests/test_local_health_reads.py
+!backend/tests/test_garmin_personal_api.py
+!docs/GARMIN_PERSONAL_API.md
+!frontend/src/components/garmin/GarminPersonalPanel.test.tsx
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md

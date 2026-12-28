@@ -45,6 +45,13 @@ from .steady_running_segment import SteadyRunningSegmentRecord, SteadyRunningSeg
 from .lactate_threshold_history import LactateThresholdHistory
 from .session_type_review import SessionTypeReview
 from .garmin_health import GarminDailyWellness, GarminHealthTimeseries, GarminHistoryCheckpoint
+from .garmin_personal import (
+    GarminPersonalActivityWorkoutCheck,
+    GarminPersonalHrZone,
+    GarminPersonalSleepExtra,
+    GarminPersonalWeight,
+    GarminPersonalWorkout,
+)
 from .dashboard_snapshot import DashboardSnapshot
 from .analysis_result_snapshot import AnalysisResultSnapshot
 from .data_repair import DataRepairAttempt, DataRepairCheckpoint, DataRepairJob
@@ -110,6 +117,11 @@ __all__ = [
     'GarminHealthTimeseries',
     'GarminDailyWellness',
     'GarminHistoryCheckpoint',
+    'GarminPersonalHrZone',
+    'GarminPersonalWeight',
+    'GarminPersonalWorkout',
+    'GarminPersonalActivityWorkoutCheck',
+    'GarminPersonalSleepExtra',
     'RecommendationRecord',
     'TrainingPlan',
     'TrainingPlanVersion',

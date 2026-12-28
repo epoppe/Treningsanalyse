@@ -24,6 +24,7 @@ import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection"
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
 import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
 import { ActivityQualityPanel } from "@/components/quality/ActivityQualityPanel";
+import { ActivityWorkoutPanel } from "@/components/garmin/ActivityWorkoutPanel";
 import {
   formatDateTimeNb,
   formatDistance,
@@ -165,6 +166,9 @@ function ActivityDetailInner() {
           </SectionErrorBoundary>
           <SectionErrorBoundary title="Prestasjonene kunne ikke vises.">
             <ActivityAchievements activityId={rawId} />
+          </SectionErrorBoundary>
+          <SectionErrorBoundary title="Den planlagte økten kunne ikke vises.">
+            <ActivityWorkoutPanel activityId={rawId} />
           </SectionErrorBoundary>
           {geometry.data?.points?.length ? (
             <section className="rounded-xl border border-slate-200 bg-white p-3">

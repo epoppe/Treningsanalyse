@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from .services.garmin_client import GarminClient
 from .storage import DataStorage
 from .config import settings
-from .routers import activities, analysis, analytics, garmin_data, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history, performance_adjustments, records, data_quality
+from .routers import activities, analysis, analytics, garmin_data, garmin_personal, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history, performance_adjustments, records, data_quality
 from .database.session import engine as db_engine, SessionLocal
 from .database.migrations import get_schema_version, run_migrations
 from .dependencies import get_db, get_garmin_client, get_data_storage
@@ -134,6 +134,7 @@ if _allowed_hosts:
 # Inkluder alle routere med korrekt prefix
 app.include_router(activities.router, prefix="/api", tags=["Aktiviteter"])
 app.include_router(garmin_data.router, prefix="/api", tags=["Garmin Data"])
+app.include_router(garmin_personal.router, prefix="/api", tags=["Garmin Personal API"])
 app.include_router(sync.router, prefix="/api/sync", tags=["sync"])
 
 app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])

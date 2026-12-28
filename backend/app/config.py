@@ -177,6 +177,16 @@ class Settings(BaseSettings):
     # Tom => <TOKEN_DIR>/garmin_tokens.json
     GARMIN_TOKEN_FILE: Optional[str] = None
     GARMIN_IS_CN: bool = False
+    # Personal API er valgfri og adskilt fra garminconnect-innlogging.
+    # Tom nøkkel betyr at adapteren er avslått. Produksjonssynk bruker fortsatt garminconnect.
+    GARMIN_PERSONAL_API_KEY: str = ""
+    GARMIN_PERSONAL_API_KEY_FILE: Optional[str] = None
+    GARMIN_PERSONAL_TOKEN_FILE: Optional[str] = None
+    GARMIN_SYNC_PROVIDER: str = "garminconnect"
+    # JSON-objekt, f.eks. {"weight":"garmin_personal"}. Påvirker ikke produksjonsskriving
+    # for eksisterende datatyper før kompatibilitet er live-dokumentert.
+    GARMIN_PROVIDER_OVERRIDES: str = ""
+    GARMIN_PERSONAL_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=4)
     ACTIVITY_SYNC_OVERLAP_DAYS: int = Field(default=7, ge=0)
     ACTIVITY_TIMEZONE: str = "Europe/Oslo"
     STRESS_DETAIL_BACKFILL_BATCH_DAYS: int = Field(default=30, ge=1, le=90)
@@ -362,6 +372,25 @@ class Settings(BaseSettings):
     def allowed_host_list(self) -> List[str]:
         """Parse ALLOWED_HOSTS. Tom liste = middleware ikke aktiv."""
         return [part.strip() for part in self.ALLOWED_HOSTS.split(",") if part.strip()]
+
+    @field_validator("GARMIN_SYNC_PROVIDER")
+    @classmethod
+    def validate_sync_provider(cls, value: str) -> str:
+        cleaned = (value or "garminconnect").strip().lower()
+        if cleaned not in {"garminconnect", "garmin_personal"}:
+            raise ValueError("GARMIN_SYNC_PROVIDER må være garminconnect eller garmin_personal")
+        return cleaned
+
+    def personal_api_key_configured(self) -> bool:
+        if (self.GARMIN_PERSONAL_API_KEY or "").strip():
+            return True
+        path = (self.GARMIN_PERSONAL_API_KEY_FILE or "").strip()
+        if not path:
+            return False
+        try:
+            return bool(Path(path).expanduser().read_text(encoding="utf-8").strip())
+        except OSError:
+            return False
 
     def masked_garmin_email(self) -> str:
         """Maskert e-post for logger (aldri full adresse)."""

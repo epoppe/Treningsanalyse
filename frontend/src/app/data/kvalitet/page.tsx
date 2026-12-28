@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { DeepDive } from "@/components/analysis/DeepDive";
 import { AnalysisSkeleton } from "@/components/analysis/ui";
+import { GarminPersonalPanel } from "@/components/garmin/GarminPersonalPanel";
 
 const DataQualityWorkspace = dynamic(
   () => import("@/components/quality/DataQualityWorkspace").then((m) => m.DataQualityWorkspace),
@@ -19,6 +20,7 @@ export default function DataQualityPage() {
         <p className="text-sm text-slate-600">Hvor pålitelig datagrunnlaget er, og hva som mangler.</p>
       </header>
       <DataQualityWorkspace />
+      <GarminPersonalPanel />
       <DeepDive title="Hvor godt kjenner appen treningen din?">
         <SessionClassificationQuality />
       </DeepDive>
