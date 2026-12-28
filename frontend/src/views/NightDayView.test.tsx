@@ -27,6 +27,10 @@ jest.mock("@/components/quality/AnalysisBasisPanel", () => ({
   AnalysisBasisPanel: () => null,
 }));
 
+jest.mock("@/components/garmin/SleepExtrasPanel", () => ({
+  SleepExtrasPanel: () => null,
+}));
+
 function payload(overrides: Partial<TimelineResponse> = {}): TimelineResponse {
   return {
     mode: "night",

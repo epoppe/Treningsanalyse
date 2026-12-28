@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useHealthTimeline } from "@/hooks/useHealthTimeline";
 import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
+import { SleepExtrasPanel } from "@/components/garmin/SleepExtrasPanel";
 import {
   STATUS_LABEL,
   formatLocalClock,
@@ -213,6 +214,7 @@ export default function NightDayView({ mode }: { mode: "night" | "day" }) {
       {query.isError ? <p className="text-sm text-red-700">Kunne ikke lese den lokale visningen.</p> : null}
       {failed.length ? <p className="text-sm text-amber-800">Noen spor kunne ikke leses. De andre vises likevel.</p> : null}
       <AnalysisBasisPanel analysis={mode === "night" ? "night" : "day"} date={date} />
+      {mode === "night" ? <SleepExtrasPanel date={date} /> : null}
 
       {data ? (
         <>

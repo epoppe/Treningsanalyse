@@ -268,6 +268,19 @@ const healthApi = {
     if (tracks) params.set("tracks", tracks);
     return apiCall('get', `/health/timeline?${params.toString()}`, { signal });
   },
+  getGarminPersonalStatus: () => apiCall('get', '/garmin/personal/status'),
+  getGarminPersonalZones: () => apiCall('get', '/garmin/personal/zones'),
+  getGarminPersonalWeight: (startDate: string, endDate: string) =>
+    apiCall('get', `/garmin/personal/weight?start_date=${startDate}&end_date=${endDate}`),
+  getGarminPersonalWorkouts: (activityId: string) => apiCall('get', `/garmin/personal/workouts/${activityId}`),
+  getGarminPersonalSleepExtras: (date: string) => apiCall('get', `/garmin/personal/sleep-extras/${date}`),
+  compareGarminPersonal: (body: {
+    training_date: string;
+    rest_date: string;
+    overnight_date: string;
+    older_date?: string;
+    activity_id?: string;
+  }) => apiCall('post', '/garmin/personal/compare', { ...body, timeout: 60000 }),
 };
 
 export interface BodyBatteryByActivityResponse {

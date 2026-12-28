@@ -28,6 +28,10 @@ jest.mock("@/components/GarminCoveragePanel", () => ({
   default: () => <div>Garmin-dekning</div>,
 }));
 
+jest.mock("@/components/garmin/ActivityWorkoutPanel", () => ({
+  ActivityWorkoutPanel: () => null,
+}));
+
 function renderWithQuery(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
