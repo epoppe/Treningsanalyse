@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useUrlState } from '@/hooks/useUrlState';
 import { activitiesApi } from '@/utils/api';
 import ReadinessChat from '@/components/ReadinessChat';
@@ -40,27 +41,25 @@ export default function DagligReadinessPage() {
   const { get, pushParams } = useUrlState();
   const selectedDate = get('date') || todayIso();
   const setSelectedDate = (value: string) => pushParams({ date: value });
-  const [readinessData, setReadinessData] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchReadiness(selectedDate);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate]);
-
-  const fetchReadiness = async (date: string) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await activitiesApi.getTrainingReadiness(date);
-      setReadinessData(response.data || response);
-    } catch {
-      setError('Kunne ikke hente daglig readiness-data');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const readinessQuery = useQuery({
+    queryKey: ['training-readiness', selectedDate],
+    queryFn: async ({ signal }) => {
+      const response = await activitiesApi.getTrainingReadiness(selectedDate, signal);
+      return (response as { data?: unknown }).data || response;
+    },
+    enabled: Boolean(selectedDate),
+    staleTime: 5 * 60 * 1000,
+    placeholderData: keepPreviousData,
+  });
+  const readinessData = readinessQuery.data as {
+    total_score: number;
+    details?: { form_value?: number | null };
+    readiness_status?: string;
+    has_trained_on_date?: boolean;
+    components?: Record<string, number>;
+  } | undefined;
+  const loading = readinessQuery.isLoading;
+  const error = readinessQuery.isError ? 'Kunne ikke hente daglig readiness-data' : null;
 
   const handleTodayClick = () => {
     const today = todayIso();
@@ -119,7 +118,7 @@ export default function DagligReadinessPage() {
             <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
               <strong className="font-semibold text-slate-900">Anbefaling:</strong>{' '}
               {getReadinessRecommendation(
-                readinessData.readiness_status,
+                readinessData.readiness_status || '',
                 readinessData.has_trained_on_date,
               )}
             </div>

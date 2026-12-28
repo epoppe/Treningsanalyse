@@ -6,15 +6,35 @@ import { api } from '../utils/api';
  */
 export const healthKeys = {
   all: ['health'] as const,
-  hrv: (startDate: string, endDate: string) => 
+  hrv: (startDate: string, endDate: string) =>
     [...healthKeys.all, 'hrv', startDate, endDate] as const,
-  bodyBattery: (startDate: string, endDate: string) => 
+  bodyBattery: (startDate: string, endDate: string) =>
     [...healthKeys.all, 'bodyBattery', startDate, endDate] as const,
-  sleep: (startDate: string, endDate: string) => 
+  bodyBatteryOverview: (startDate: string, endDate: string) =>
+    [...healthKeys.all, 'bodyBatteryOverview', startDate, endDate] as const,
+  bodyBatteryStatistics: () => [...healthKeys.all, 'bodyBatteryStatistics'] as const,
+  sleep: (startDate: string, endDate: string) =>
     [...healthKeys.all, 'sleep', startDate, endDate] as const,
-  stress: (startDate: string, endDate: string) => 
+  stress: (startDate: string, endDate: string) =>
     [...healthKeys.all, 'stress', startDate, endDate] as const,
 };
+
+export interface HrvRangeRow {
+  date?: string;
+  last_night_avg?: number | null;
+  [key: string]: unknown;
+}
+
+export interface StressRangeRow {
+  date: string;
+  stress_level: number | null;
+  total_time: number | null;
+  stress_time: number | null;
+  rest_time: number | null;
+  low_stress_time: number | null;
+  medium_stress_time: number | null;
+  high_stress_time: number | null;
+}
 
 /**
  * Hook for å hente HRV-data for en periode
@@ -22,24 +42,24 @@ export const healthKeys = {
 export function useHrvData(startDate: string, endDate: string, enabled: boolean = true) {
   return useQuery({
     queryKey: healthKeys.hrv(startDate, endDate),
-    queryFn: async () => {
-      const data = await api.getHrvRange(startDate, endDate);
+    queryFn: async ({ signal }) => {
+      const data = await api.getHrvRange(startDate, endDate, signal);
       // Backend returnerer en flat array, men komponenten forventer { hrv_data: [...] }
-      // Transformer til forventet format hvis nødvendig
       if (Array.isArray(data)) {
         return {
-          hrv_data: data.map((item: any) => ({
+          hrv_data: data.map((item: HrvRangeRow) => ({
             ...item,
-            date: item.date?.split('T')[0] || item.date // Normaliser dato
+            date: item.date?.split('T')[0] || item.date,
           })),
-          total_records: data.length
+          total_records: data.length,
         };
       }
       return data;
     },
     enabled: enabled && !!startDate && !!endDate,
-    staleTime: 10 * 60 * 1000, // 10 minutter
+    staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -49,8 +69,30 @@ export function useHrvData(startDate: string, endDate: string, enabled: boolean 
 export function useBodyBatteryData(startDate: string, endDate: string, enabled: boolean = true) {
   return useQuery({
     queryKey: healthKeys.bodyBattery(startDate, endDate),
-    queryFn: () => api.getBodyBatteryRange(startDate, endDate),
+    queryFn: ({ signal }) => api.getBodyBatteryRange(startDate, endDate, signal),
     enabled: enabled && !!startDate && !!endDate,
+    staleTime: 10 * 60 * 1000,
+    retry: 1,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useBodyBatteryOverview(startDate: string, endDate: string, enabled: boolean = true) {
+  return useQuery({
+    queryKey: healthKeys.bodyBatteryOverview(startDate, endDate),
+    queryFn: ({ signal }) => api.getBodyBatteryData(startDate, endDate, signal),
+    enabled: enabled && !!startDate && !!endDate,
+    staleTime: 10 * 60 * 1000,
+    retry: 1,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useBodyBatteryStatistics(enabled: boolean = true) {
+  return useQuery({
+    queryKey: healthKeys.bodyBatteryStatistics(),
+    queryFn: ({ signal }) => api.getBodyBatteryStatistics(signal),
+    enabled,
     staleTime: 10 * 60 * 1000,
     retry: 1,
   });
@@ -76,10 +118,10 @@ export function useSleepData(startDate: string, endDate: string, enabled: boolea
 export function useStressData(startDate: string, endDate: string, enabled: boolean = true) {
   return useQuery({
     queryKey: healthKeys.stress(startDate, endDate),
-    queryFn: () => api.getStressRange(startDate, endDate),
+    queryFn: ({ signal }) => api.getStressRange(startDate, endDate, signal) as Promise<StressRangeRow[]>,
     enabled: enabled && !!startDate && !!endDate,
     staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: keepPreviousData,
   });
 }
-

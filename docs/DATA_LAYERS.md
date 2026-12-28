@@ -38,6 +38,10 @@ cd backend && PYTHONPATH=. .venv/bin/python -m pytest tests/test_layer_boundarie
 
 `scan_derived_layer_violations` feiler CI hvis lag 3-moduler igjen leser Garmin JSON.
 
+## Lesing og synk
+
+Vanlige GET-ruter leser lagrede rader. De starter ikke Garmin-synk og skriver ikke. Synk og `fill_gaps=true` på stress- og HRV-range er egne, eksplisitte flyter. Sammensetting av dagens råd ligger i `app/services/today_payload.py`, slik at snapshot-tjenesten ikke importerer HTTP-routeren.
+
 ## FIT-normalisering før Parquet
 
 Parsed FIT-records normaliseres i `app/services/fit_record_normalizer.py` før lagring. Ordinær FIT-synk, aktivitetsendepunktet `/api/activities/{id}/details` og materialisering fra rå JSON bruker samme funksjon.

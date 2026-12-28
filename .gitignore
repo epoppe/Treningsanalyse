@@ -115,6 +115,8 @@ Thumbs.db
 !frontend/src/lib/displayPeriod.test.ts
 !frontend/src/content/analysisFilters.test.ts
 !frontend/src/hooks/useDisplayPeriod.test.ts
+!frontend/src/lib/queryInvalidation.test.ts
+!frontend/src/lib/moduleBoundaries.test.ts
 *.spec.js
 *.spec.ts
 
@@ -283,6 +285,7 @@ test_*.py
 !backend/tests/test_followup_publish_queue.py
 !backend/tests/test_health_timeline.py
 !backend/tests/test_analysis_basis.py
+!backend/tests/test_local_health_reads.py
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md

@@ -5,16 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAppDispatch } from "@/store/hooks";
 import { useSyncListener } from "@/hooks/useSyncListener";
 import { todayKeys } from "@/hooks/useTodayDashboard";
-import { garminCoverageKeys } from "@/hooks/useGarminCoverage";
-import {
-  comparableSessionsKeys,
-  historicalSupportKeys,
-  whatChangedKeys,
-} from "@/hooks/useDashboard";
-import { planKeys } from "@/hooks/usePlan";
+import { whatChangedKeys } from "@/hooks/useDashboard";
 import { todayApi } from "@/dashboard/todayApi";
 import { refreshActivitiesAfterSync } from "@/utils/syncRefresh";
 import { activityKeys } from "@/hooks/useActivityQueries";
+import { invalidateAfterSync } from "@/lib/queryInvalidation";
 import type { SyncJobStatusResponse } from "@/types/syncJob";
 import { useCockpitSync } from "@/components/cockpit/CockpitSyncProvider";
 
@@ -31,7 +26,6 @@ export function SyncRefreshBridge() {
 
       queryClient.invalidateQueries({ queryKey: activityKeys.all });
       queryClient.invalidateQueries({ queryKey: activityKeys.latest() });
-      queryClient.invalidateQueries({ queryKey: ["activities"] });
       queryClient.invalidateQueries({ queryKey: todayKeys.all });
 
       try {
@@ -68,21 +62,7 @@ export function SyncRefreshBridge() {
         });
       }
 
-      queryClient.invalidateQueries({ queryKey: todayKeys.all });
-      queryClient.invalidateQueries({ queryKey: whatChangedKeys.all });
-      queryClient.invalidateQueries({ queryKey: ["analysis"] });
-      queryClient.invalidateQueries({ queryKey: planKeys.all });
-      queryClient.invalidateQueries({ queryKey: ["records"] });
-      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
-      queryClient.invalidateQueries({ queryKey: ["route-statistics"] });
-      queryClient.invalidateQueries({ queryKey: ["route-matches"] });
-      queryClient.invalidateQueries({ queryKey: ["segment-library"] });
-      queryClient.invalidateQueries({ queryKey: ["activity-segments"] });
-      queryClient.invalidateQueries({ queryKey: ["performance-history"] });
-      queryClient.invalidateQueries({ queryKey: ["recommendation-history"] });
-      queryClient.invalidateQueries({ queryKey: historicalSupportKeys.all });
-      queryClient.invalidateQueries({ queryKey: comparableSessionsKeys.all });
-      queryClient.invalidateQueries({ queryKey: garminCoverageKeys.all, refetchType: "none" });
+      invalidateAfterSync(queryClient);
     },
     [dispatch, pushToast, queryClient, setLastWhatChanged, setPostSyncSummary],
   );

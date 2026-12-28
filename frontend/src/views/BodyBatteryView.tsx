@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
-import { api } from '@/utils/api';
+import { useBodyBatteryOverview, useBodyBatteryStatistics } from '@/hooks/useHealthData';
 import BodyBatteryChart from '@/components/BodyBatteryChart';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import {
@@ -42,43 +42,20 @@ interface BodyBatteryStatistics {
 }
 
 const BodyBatteryPage: React.FC = () => {
-  const [data, setData] = useState<BodyBatteryData[]>([]);
-  const [statistics, setStatistics] = useState<BodyBatteryStatistics | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'day',
     defaultPeriod: '30d',
   });
-
-  const fetchBodyBatteryData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = (await api.getBodyBatteryData(startDate, endDate)) as BodyBatteryResponse;
-      setData(response.body_battery_data || []);
-    } catch (err: any) {
-      setError(err.message || 'Feil ved henting av Body Battery-data');
-    } finally {
-      setLoading(false);
-    }
-  }, [startDate, endDate]);
-
-  const fetchStatistics = useCallback(async () => {
-    try {
-      const response = (await api.getBodyBatteryStatistics()) as BodyBatteryStatistics;
-      setStatistics(response);
-    } catch {
-      // Statistikk er valgfri
-    }
-  }, []);
-
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchBodyBatteryData();
-      fetchStatistics();
-    }
-  }, [startDate, endDate, fetchBodyBatteryData, fetchStatistics]);
+  const overview = useBodyBatteryOverview(startDate, endDate, Boolean(startDate && endDate));
+  const statisticsQuery = useBodyBatteryStatistics(Boolean(startDate && endDate));
+  const data = ((overview.data as BodyBatteryResponse | undefined)?.body_battery_data) || [];
+  const statistics = (statisticsQuery.data as BodyBatteryStatistics | undefined) || null;
+  const loading = overview.isLoading;
+  const error = overview.error instanceof Error ? overview.error.message : overview.error ? 'Feil ved henting av Body Battery-data' : null;
+  const fetchBodyBatteryData = () => {
+    void overview.refetch();
+    void statisticsQuery.refetch();
+  };
 
   const handleQuickFilter = (_days: number, filterName: string) => {
     setPeriod(filterName);

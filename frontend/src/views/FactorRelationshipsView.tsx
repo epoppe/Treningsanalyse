@@ -6,7 +6,7 @@ import { useUrlState } from '@/hooks/useUrlState';
 import { analysisApi, FactorRelationshipMetricMeta, FactorRelationshipsResponse } from '@/utils/api';
 import PlotlyChart from '@/components/PlotlyChart';
 import { ChartShell } from '@/components/charts/ChartShell';
-import { FACTOR_RELATIONSHIP_METRICS } from '@/app/sammenhenger/metricsCatalog';
+import { FACTOR_RELATIONSHIP_METRICS } from '@/content/factorRelationshipMetrics';
 import { regressionLinePoints } from '@/lib/linearRegression';
 import { chartColor } from '@/components/charts/chartTheme';
 

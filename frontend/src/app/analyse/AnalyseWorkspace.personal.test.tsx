@@ -73,7 +73,7 @@ jest.mock("@/views/BodyBatteryView", () => ({ __esModule: true, default: () => <
 jest.mock("@/views/StressView", () => ({ __esModule: true, default: () => <div>Stress</div> }));
 jest.mock("@/views/ReadinessView", () => ({ __esModule: true, default: () => <div>Dagsform</div> }));
 jest.mock("@/views/FactorRelationshipsView", () => ({ __esModule: true, default: () => <div>Faktorer</div> }));
-jest.mock("@/app/analyse/AnalyseWorkspace", () => ({
+jest.mock("@/components/analysis/AnalyseWorkspacePanels", () => ({
   UtviklingPanel: () => <div>Utvikling</div>,
   SammenhengerPanel: () => <div>Sammenhenger</div>,
   HistorikkPanel: () => <div>Historikk</div>,

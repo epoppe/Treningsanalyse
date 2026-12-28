@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useMemo } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { analysisKeys } from '@/hooks/useAnalysis';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import styled from 'styled-components';
 import { Line, LineChart, ReferenceLine, ResponsiveContainer } from 'recharts';
@@ -176,34 +178,23 @@ interface VO2MaxResponse {
 const vo2Def = getMetricDefinition('vo2max');
 
 export default function VO2MaxPage() {
-  const [data, setData] = useState<VO2MaxData[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'month',
     defaultPeriod: '12m',
   });
-
-  const fetchVO2MaxData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      const response: VO2MaxResponse = await analysisApi.getVo2MaxHistory(startDate, endDate) as VO2MaxResponse;
-      setData(response.vo2max_history || []);
-    } catch (err: any) {
-      setError(err.message || 'Feil ved henting av VO2Max-data');
-      console.error('Feil ved henting av VO2Max-data:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [startDate, endDate]);
-
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchVO2MaxData();
-    }
-  }, [startDate, endDate, fetchVO2MaxData]);
+  const vo2Query = useQuery({
+    queryKey: analysisKeys.vo2maxHistory(startDate, endDate),
+    queryFn: ({ signal }) => analysisApi.getVo2MaxHistory(startDate, endDate, signal) as Promise<VO2MaxResponse>,
+    enabled: Boolean(startDate && endDate),
+    staleTime: 10 * 60 * 1000,
+    placeholderData: keepPreviousData,
+  });
+  const data = useMemo(() => vo2Query.data?.vo2max_history || [], [vo2Query.data]);
+  const loading = vo2Query.isLoading;
+  const error = vo2Query.error instanceof Error ? vo2Query.error.message : vo2Query.error ? 'Feil ved henting av VO2Max-data' : null;
+  const fetchVO2MaxData = () => {
+    void vo2Query.refetch();
+  };
 
   const handleQuickFilter = (_months: number, filterName: string) => {
     setPeriod(filterName);

@@ -18,6 +18,7 @@ import {
 } from '@/lib/chartFormatters';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { AnalysisBasisPanel } from '@/components/quality/AnalysisBasisPanel';
+import { analysisKeys } from '@/hooks/useAnalysis';
 
 interface Summary {
   current_ctl: number | null;
@@ -333,7 +334,7 @@ export default function TrainingStressPage() {
   const today = format(new Date(), 'yyyy-MM-dd');
   const valid = Boolean(start && end && start <= end && end <= today);
   const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ['analysis', 'training-stress', start, end],
+    queryKey: analysisKeys.trainingStress(start, end),
     queryFn: ({ signal }) => fetchLoad(start, end, signal),
     enabled: valid,
     retry: false,

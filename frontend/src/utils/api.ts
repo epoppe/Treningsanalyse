@@ -213,10 +213,9 @@ export const activitiesApi = {
   },
 
   // Training Readiness API
-  getTrainingReadiness: async (date?: string) => {
-    const timestamp = new Date().getTime();
-    const params = date ? `?target_date=${date}&_t=${timestamp}` : `?_t=${timestamp}`;
-    const response = await apiClient.get<ApiResponse<any>>(`/training-readiness${params}`);
+  getTrainingReadiness: async (date?: string, signal?: AbortSignal) => {
+    const params = date ? `?target_date=${date}` : '';
+    const response = await apiClient.get<ApiResponse<unknown>>(`/training-readiness${params}`, { signal });
     return response.data;
   },
 
@@ -251,18 +250,18 @@ const healthApi = {
   
   // Nye metrics basert på Garmy
   getBodyBattery: (date: string) => apiCall('get', `/health/body-battery/${date}`),
-  getBodyBatteryRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/body-battery/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getBodyBatteryRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/body-battery/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
   
   getSleep: (date: string) => apiCall('get', `/health/sleep/${date}`),
   getSleepRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
     apiCall('get', `/health/sleep/range?start_date=${startDate}&end_date=${endDate}`, { signal }),
   
-  getStressRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/stress/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getStressRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/stress/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
   
-  getHrvRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/hrv/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getHrvRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/hrv/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
   getHealthTimeline: (mode: string, date: string, timeZone: string, tracks: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ mode, date });
     if (timeZone) params.set("timezone", timeZone);
@@ -540,11 +539,11 @@ export const analyticsApi = {
 };
 
 export const analysisApi = {
-  getVo2MaxHistory: (startDate?: string, endDate?: string) => {
+  getVo2MaxHistory: (startDate?: string, endDate?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
-    return apiCall('get', `/analysis/vo2max/history?${params.toString()}`);
+    return apiCall('get', `/analysis/vo2max/history?${params.toString()}`, { signal });
   },
   
   getTrainingOverview: (days: number = 30) => 
@@ -557,15 +556,15 @@ export const analysisApi = {
   getBodyBatteryByActivity: (activityId: number): Promise<BodyBatteryByActivityResponse> => apiCall<BodyBatteryByActivityResponse>('get', `/analysis/body-battery/by-activity/${activityId}`),
   
   // Body Battery fra database
-  getBodyBatteryData: (startDate?: string, endDate?: string) => {
+  getBodyBatteryData: (startDate?: string, endDate?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
     const queryString = params.toString();
     const url = `/analysis/body-battery${queryString ? `?${queryString}` : ''}`;
-    return apiCall('get', url);
+    return apiCall('get', url, { signal });
   },
-  getBodyBatteryStatistics: () => apiCall('get', '/analysis/body-battery/statistics'),
+  getBodyBatteryStatistics: (signal?: AbortSignal) => apiCall('get', '/analysis/body-battery/statistics', { signal }),
   getFactorRelationships: async (params: {
     xMetric: string;
     yMetric: string;

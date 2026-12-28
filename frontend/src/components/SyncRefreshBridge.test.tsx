@@ -59,5 +59,7 @@ describe("SyncRefreshBridge", () => {
     await listeners[0]({ status: "completed" });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: activityKeys.latest() });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: activityKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["health"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["data-quality", "analysis-basis"] });
   });
 });

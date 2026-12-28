@@ -2,6 +2,14 @@
 
 Autorativ modell ligger i `frontend/src/content/navigation.ts` og `frontend/src/content/analysisAreas.ts`.
 
+## Modulgrenser
+
+- Ruter eier URL og sammensetning.
+- Visninger og paneler ligger utenfor `app/`. `AnalysisAreaPage` importerer utviklings-, sammenhengs- og historikkpanelene fra `components/analysis/AnalyseWorkspacePanels`.
+- Faktorkatalogen ligger i `content/factorRelationshipMetrics.ts`.
+- Serverdata hentes med React Query. Stress, Body Battery, VO2max og daglig readiness bruker samme mønster som søvn og HRV, med periode i query key og `AbortSignal` ved filterbytte.
+- Vanlig GET leser lokale data. Eldre Garmin-lesestier under `/api/heart-rate`, `/api/training-status`, `/api/resting-heart-rate` og `/api/all` er beholdt, men leser lagrede rader.
+
 ## Primærområder
 
 1. I dag — `/`

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useState, useMemo } from 'react';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import styled from 'styled-components';
 import {
@@ -22,7 +22,7 @@ import {
 import { LegacyChartFrame, LegacyChartToggle } from '@/components/charts/ChartShell';
 import { axisLabelProps } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
-import { api } from '@/utils/api';
+import { useStressData } from '@/hooks/useHealthData';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
@@ -205,35 +205,18 @@ const calculateMovingAverage = (data: StressData[], period: number, field: keyof
 };
 
 export default function StressPage() {
-  const [data, setData] = useState<StressData[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [showTrend, setShowTrend] = useState(true);
   const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'day',
     defaultPeriod: '30d',
   });
-
-  const fetchStressData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      const response = await api.getStressRange(startDate, endDate) as StressData[];
-      setData(response || []);
-    } catch (err: any) {
-      setError(err.message || 'Feil ved henting av stress-data');
-      console.error('Feil ved henting av stress-data:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [startDate, endDate]);
-
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchStressData();
-    }
-  }, [startDate, endDate, fetchStressData]);
+  const stressQuery = useStressData(startDate, endDate, Boolean(startDate && endDate));
+  const data = useMemo(() => (stressQuery.data || []) as StressData[], [stressQuery.data]);
+  const loading = stressQuery.isLoading;
+  const error = stressQuery.error instanceof Error ? stressQuery.error.message : stressQuery.error ? 'Feil ved henting av stress-data' : null;
+  const fetchStressData = () => {
+    void stressQuery.refetch();
+  };
 
   const handleQuickFilter = (_days: number, filterName: string) => {
     setPeriod(filterName);
@@ -252,7 +235,7 @@ export default function StressPage() {
       return {
         date: format(new Date(item.date), 'dd.MM.yyyy'),
         fullDate: item.date,
-        stress_level: item.stress_level || null,
+        stress_level: item.stress_level == null ? null : item.stress_level,
         stress_time: stressTime,
         rest_time: restTime,
         low_stress_time: item.low_stress_time || 0,
