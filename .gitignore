@@ -105,6 +105,10 @@ Thumbs.db
 !frontend/src/components/SyncRefreshBridge.test.tsx
 !frontend/src/components/analysis/AnalyseWorkspace.performance.test.tsx
 !frontend/src/components/navigation/AppShell.test.tsx
+!frontend/src/content/legacyRoutes.test.ts
+!frontend/src/content/analysisAreas.test.ts
+!frontend/src/components/analysis/AnalysisAreaPage.test.tsx
+!frontend/src/components/analysis/DeepDive.test.tsx
 *.spec.js
 *.spec.ts
 

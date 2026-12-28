@@ -1,24 +1,26 @@
 import { render, screen } from "@testing-library/react";
-import AnalyseWorkspace from "./AnalyseWorkspace";
+import { AnalysisAreaPage } from "@/components/analysis/AnalysisAreaPage";
 
-const tabState = { tab: "utvikling" };
+let pathname = "/analyse/form";
+let search = "";
 const qualityMounts: string[] = [];
 const responseMounts: string[] = [];
 
 jest.mock("next/navigation", () => ({
-  usePathname: () => "/analyse",
+  usePathname: () => pathname,
   useRouter: () => ({ replace: jest.fn() }),
-  useSearchParams: () => new URLSearchParams(`tab=${tabState.tab}`),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 jest.mock("@/components/analysis/AnalysisShell", () => ({
   useAnalysisUrlState: () => ({
     state: {
-      tab: tabState.tab,
+      tab: "utvikling",
       period: "90d",
       sport: "running",
       session: "all",
       metrics: [],
+      metricsExplicit: false,
       outcome: "",
       preset: "",
       backtrace: "",
@@ -29,7 +31,6 @@ jest.mock("@/components/analysis/AnalysisShell", () => ({
     setParams: jest.fn(),
   }),
   AnalysisFiltersBar: () => null,
-  AnalysisTabs: () => null,
 }));
 
 jest.mock("@/components/adjustments/EnvironmentAdjustments", () => ({
@@ -54,111 +55,63 @@ jest.mock("@/components/analysis/SegmentSpeedAtHr", () => ({
 jest.mock("@/components/analysis/TrainingResponseOverview", () => ({
   __esModule: true,
   default: () => {
-    responseMounts.push(tabState.tab);
+    responseMounts.push(pathname);
     return <div>Hva henger sammen med din løpsfremgang?</div>;
   },
 }));
-jest.mock("@/components/analysis/SessionClassificationQuality", () => ({
-  __esModule: true,
-  default: () => {
-    qualityMounts.push(tabState.tab);
-    return <div>Hvor godt kjenner appen treningen din?</div>;
-  },
+jest.mock("@/views/FormDevelopmentView", () => ({ __esModule: true, default: () => <div>Formutvikling</div> }));
+jest.mock("@/views/Vo2MaxView", () => ({ __esModule: true, default: () => <div>VO2</div> }));
+jest.mock("@/views/RunningEconomyView", () => ({ __esModule: true, default: () => <div>Økonomi</div> }));
+jest.mock("@/views/RecordsView", () => ({ __esModule: true, default: () => <div>Rekorder</div> }));
+jest.mock("@/views/TrainingStressView", () => ({ __esModule: true, default: () => <div>Stressmål</div> }));
+jest.mock("@/views/StatisticsView", () => ({ __esModule: true, default: () => <div>Statistikk</div> }));
+jest.mock("@/views/AdvancedRunningView", () => ({ __esModule: true, default: () => <div>Avansert</div> }));
+jest.mock("@/views/TrainingStatusView", () => ({ __esModule: true, default: () => <div>Status</div> }));
+jest.mock("@/views/HrvView", () => ({ __esModule: true, default: () => <div>HRV</div> }));
+jest.mock("@/views/SleepView", () => ({ __esModule: true, default: () => <div>Søvn</div> }));
+jest.mock("@/views/BodyBatteryView", () => ({ __esModule: true, default: () => <div>Body</div> }));
+jest.mock("@/views/StressView", () => ({ __esModule: true, default: () => <div>Stress</div> }));
+jest.mock("@/views/ReadinessView", () => ({ __esModule: true, default: () => <div>Dagsform</div> }));
+jest.mock("@/views/FactorRelationshipsView", () => ({ __esModule: true, default: () => <div>Faktorer</div> }));
+jest.mock("@/app/analyse/AnalyseWorkspace", () => ({
+  UtviklingPanel: () => <div>Utvikling</div>,
+  SammenhengerPanel: () => <div>Sammenhenger</div>,
+  HistorikkPanel: () => <div>Historikk</div>,
 }));
-jest.mock("@/components/analysis/GoalHistory", () => ({
-  __esModule: true,
-  default: () => <div>Målhistorikk</div>,
+jest.mock("@/hooks/useAnalysisWorkspace", () => ({
+  useIntensityDistribution: () => ({ data: null, isLoading: false }),
+  useHistoryPerformanceRecovery: () => ({ data: null, isLoading: false }),
 }));
-jest.mock("@/components/analysis/AdviceHistory", () => ({
-  __esModule: true,
-  default: () => <div>Rådshistorikk</div>,
-}));
-jest.mock("@/components/analysis/CoachingEvidencePanel", () => ({
-  CoachingEvidencePanel: () => null,
-}));
-jest.mock("@/components/analysis/AnalysisPresets", () => ({ AnalysisPresets: () => null }));
-jest.mock("@/components/analysis/SavedAnalysisViews", () => ({ SavedAnalysisViews: () => null }));
-jest.mock("@/components/analysis/BestPeriodBacktracePanel", () => ({ BestPeriodBacktracePanel: () => null }));
-jest.mock("@/components/analysis/DevelopmentTimeline", () => ({ DevelopmentTimeline: () => null }));
-jest.mock("@/components/analysis/DurationCurvePanel", () => ({
-  DurationCurvePanel: () => null,
-  IntensityDistributionPanel: () => null,
-}));
-jest.mock("@/components/analysis/HistoryTimeline", () => ({ HistoryTimeline: () => null }));
-jest.mock("@/components/analysis/HistoryAnnotationsPanel", () => ({ HistoryAnnotationsPanel: () => null }));
-jest.mock("@/components/analysis/PerformanceRecoveryHistoryPanel", () => ({
-  PerformanceRecoveryHistoryPanel: () => null,
-}));
-jest.mock("@/components/analysis/YoYComparisonPanel", () => ({ YoYComparisonPanel: () => null }));
-jest.mock("@/components/analysis/WeekExplorer", () => ({ WeekExplorer: () => null }));
-jest.mock("@/components/analysis/MetricPicker", () => ({ MetricPicker: () => null }));
-jest.mock("@/components/analysis/PeriodComparison", () => ({ PeriodComparison: () => null }));
-jest.mock("@/components/analysis/PeriodInspector", () => ({ PeriodInspector: () => null }));
-jest.mock("@/components/analysis/RelationshipCard", () => ({ RelationshipCard: () => null }));
-jest.mock("@/components/analysis/RelationshipMatrixView", () => ({ RelationshipMatrixView: () => null }));
-jest.mock("@/components/analysis/TrainingResponsePanel", () => ({ TrainingResponsePanel: () => null }));
-jest.mock("@/components/analysis/TrendSummaryCard", () => ({ TrendSummaryCard: () => null }));
-
-jest.mock("@/hooks/useAnalysisWorkspace", () => {
-  const stub = () => ({ data: undefined, isLoading: false, isError: false });
-  return {
-    useAnalysisCatalog: () => ({ data: { metrics: [] }, isLoading: false, isError: false }),
-    useDevelopment: stub,
-    useTimeseries: stub,
-    useRelationships: stub,
-    useRelationshipMatrix: stub,
-    useTrainingResponse: stub,
-    useIntensityDistribution: stub,
-    useDurationCurveHistory: stub,
-    useBestPeriodBacktrace: stub,
-    useHistory: stub,
-    usePeriodComparison: stub,
-    useWeekExplorer: stub,
-    useHighlights: stub,
-    useHistoryYoy: stub,
-    useHistoryPerformanceRecovery: stub,
-    useHistoryAnnotations: stub,
-  };
-});
 
 beforeEach(() => {
   qualityMounts.length = 0;
   responseMounts.length = 0;
-  tabState.tab = "utvikling";
+  pathname = "/analyse/form";
+  search = "";
 });
 
-it("henter ikke klassifiseringskvalitet på andre analysefaner", () => {
-  const { rerender } = render(<AnalyseWorkspace />);
-  expect(screen.queryByText("Hvor godt kjenner appen treningen din?")).not.toBeInTheDocument();
-  expect(qualityMounts).toEqual([]);
+it("henter ikke treningsrespons på formoversikten", async () => {
+  render(<AnalysisAreaPage areaId="form" />);
+  expect(await screen.findByText("Personlige normalverdier")).toBeInTheDocument();
   expect(responseMounts).toEqual([]);
+  expect(screen.queryByText("Hva henger sammen med din løpsfremgang?")).not.toBeInTheDocument();
+});
 
-  tabState.tab = "sammenhenger";
-  rerender(<AnalyseWorkspace />);
-  expect(qualityMounts).toEqual([]);
-  expect(responseMounts).toEqual([]);
-
-  tabState.tab = "historikk";
-  rerender(<AnalyseWorkspace />);
-  expect(qualityMounts).toEqual([]);
-  expect(responseMounts).toEqual([]);
-
-  tabState.tab = "coaching";
-  rerender(<AnalyseWorkspace />);
-  expect(qualityMounts).toEqual([]);
+it("åpner fart ved puls uten å montere treningsrespons", async () => {
+  search = "visning=fart-puls";
+  render(<AnalysisAreaPage areaId="form" />);
+  expect(await screen.findByText("Fart ved samme puls")).toBeInTheDocument();
   expect(responseMounts).toEqual([]);
 });
 
-it("viser treningsrespons etter fart ved samme puls og før klassifiseringskvalitet", async () => {
-  tabState.tab = "personlig";
-  render(<AnalyseWorkspace />);
-  const speed = await screen.findByText("Fart ved samme puls");
-  const response = await screen.findByText("Hva henger sammen med din løpsfremgang?");
-  const quality = await screen.findByText("Hvor godt kjenner appen treningen din?");
-  const goals = await screen.findByText("Målhistorikk");
-  expect(speed.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(response.compareDocumentPosition(quality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(quality.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(qualityMounts).toEqual(["personlig"]);
-  expect(responseMounts).toEqual(["personlig"]);
+it("monterer treningsrespons først i sammenhenger-fordypningen", async () => {
+  pathname = "/analyse/sammenhenger";
+  const { rerender } = render(<AnalysisAreaPage areaId="sammenhenger" />);
+  expect(screen.getAllByText("Sammenhenger").length).toBeGreaterThan(0);
+  expect(responseMounts).toEqual([]);
+
+  search = "visning=treningsrespons";
+  rerender(<AnalysisAreaPage areaId="sammenhenger" />);
+  expect(await screen.findByText("Hva henger sammen med din løpsfremgang?")).toBeInTheDocument();
+  expect(responseMounts.length).toBeGreaterThan(0);
 });

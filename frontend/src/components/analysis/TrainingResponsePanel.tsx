@@ -3,6 +3,11 @@
 import type { TrainingResponsePayload } from "@/types/analysis";
 import { AnalysisError, EvidenceBadge } from "./ui";
 
+function readableMetric(key?: string) {
+  if (!key) return "ukjent måltall";
+  return key.replace(/^[a-z0-9_]+\./i, "").replace(/_/g, " ");
+}
+
 const OUTCOME_OPTIONS = [
   { key: "fitness.ef_30d", label: "Aerob effektivitet" },
   { key: "running.critical_speed", label: "Critical speed" },
@@ -57,7 +62,7 @@ export function TrainingResponsePanel({
       ) : null}
       {visible?.suggested_predictors?.length ? (
         <p className="mt-2 text-[11px] text-slate-600">
-          Foreslåtte prediktorer: {visible.suggested_predictors.join(", ")}
+          Analysen foreslår hvilke treningsfaktorer som historisk har fulgt utfallet. Det er samvariasjon, ikke årsak.
         </p>
       ) : null}
       <ul className="mt-2 space-y-1.5">
@@ -68,7 +73,7 @@ export function TrainingResponsePanel({
           >
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-medium">
-                {(r.stimulus || "?").replace(/_/g, " ")} → {(r.outcome || "?").replace(/_/g, " ")}
+                {readableMetric(r.stimulus)} → {readableMetric(r.outcome)}
               </span>
               <span className="rounded bg-slate-100 px-1 text-[10px]">{r.association}</span>
               {r.evidence ? <EvidenceBadge evidence={String(r.evidence)} /> : null}

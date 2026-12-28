@@ -24,17 +24,18 @@ describe("AppShell", () => {
     expect(screen.getByText("Innhold")).toBeInTheDocument();
   });
 
-  it("markerer bare ett hovedområde som aktivt på rekordsiden", () => {
-    pathname = "/rekorder";
+  it("markerer Analyse som aktivt hovedområde på rekordsiden", () => {
+    pathname = "/analyse/form";
     render(
       <AppShell>
         <p>Rekorder</p>
       </AppShell>,
     );
-    const analyseLinks = screen.getAllByRole("link", { name: "Analyse" });
-    analyseLinks.forEach((link) => expect(link).not.toHaveAttribute("aria-current", "page"));
+    screen.getAllByRole("link", { name: "Analyse" }).forEach((link) => {
+      expect(link).toHaveAttribute("aria-current", "page");
+    });
     screen.getAllByRole("button", { name: "Mer" }).forEach((button) => {
-      expect(button).toHaveAttribute("aria-current", "page");
+      expect(button).not.toHaveAttribute("aria-current", "page");
     });
   });
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import TrainingStressPage from './page';
+import TrainingStressPage from '@/views/TrainingStressView';
 
 jest.mock('@/components/charts/TrainingStressCharts', () => ({
   TrainingLoadChart: () => <div>Belastningsgraf</div>,

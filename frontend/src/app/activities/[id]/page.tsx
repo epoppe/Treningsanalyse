@@ -221,7 +221,7 @@ function ActivityDetailInner() {
           <ExpandableSection title="Hvor belastende var økten?">
             <p className="text-sm text-slate-700">
               Restitusjonsbehov vurderes via HRV og belastning.{" "}
-              <Link href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl" className="underline">Åpne restitusjon i analyse</Link>
+              <Link href="/analyse/restitusjon" className="underline">Åpne restitusjon i analyse</Link>
             </p>
           </ExpandableSection>
           <ExpandableSection title="Betydning for treningsplanen">

@@ -11,7 +11,7 @@ export function RecentAchievements() {
     <section className="rounded-lg border border-slate-200 p-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-900">Nye prestasjoner</h2>
-        <Link href="/rekorder" className="text-xs underline">Vis alle prestasjoner</Link>
+        <Link href="/analyse/form?visning=rekorder" className="text-xs underline">Vis alle prestasjoner</Link>
       </div>
       <ul className="mt-2 space-y-1 text-sm">
         {rows.map((row: any) => (
