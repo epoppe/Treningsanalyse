@@ -389,6 +389,14 @@ class ThresholdTimeCoverageTests(unittest.TestCase):
         self.assertTrue(all(row["fit_coverage_pct"] is not None for row in diag["monthly_coverage"]))
         self.assertNotIn("2020-01", {row["month"] for row in diag["monthly_coverage"]})
 
+    def test_diagnostics_omit_lt2_dates_when_period_has_no_runs(self):
+        self.add_lt2(datetime(2024, 1, 1, 8, tzinfo=timezone.utc))
+        self.db.commit()
+        diag = self.diagnostics()
+        self.assertEqual(diag["total_running_activity_count"], 0)
+        self.assertIsNone(diag["first_historical_lt2_date"])
+        self.assertIsNone(diag["last_historical_lt2_date"])
+
     def test_no_valid_blocks_still_returns_diagnostics(self):
         self.seed_load_blocks([1.0], lt2=False)
         payload = self.payload()

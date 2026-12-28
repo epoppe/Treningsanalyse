@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -422,6 +424,30 @@ class RemainingRepairScenarioTests(unittest.IsolatedAsyncioTestCase):
         result = await service.execute_job(second["job_id"])
         self.assertEqual(result["garmin_calls"], 0)
         self.assertEqual(result["progress"]["locally_recovered"], 0)
+
+    async def test_local_repair_scan_does_not_block_event_loop(self):
+        service = DataRepairService(self.db)
+        started = service.start({
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-01",
+            "local_only": True,
+            "recalculate": False,
+            "metric_ids": ["activity.aerobic_te"],
+        })
+        original_scan = scan
+
+        def slow_scan(db, params=None):
+            time.sleep(0.4)
+            return original_scan(db, params)
+
+        with patch("app.services.data_repair.repair_executor.scan", side_effect=slow_scan):
+            job = asyncio.create_task(service.execute_job(started["job_id"]))
+            started_wait = time.perf_counter()
+            await asyncio.sleep(0.05)
+            waited = time.perf_counter() - started_wait
+            result = await job
+        self.assertLess(waited, 0.25)
+        self.assertEqual(result["garmin_calls"], 0)
 
     async def test_ordinary_sync_lock_blocks_garmin_repair(self):
         from app.services.sync_lock_service import GLOBAL_SYNC_LOCK, try_acquire_lock

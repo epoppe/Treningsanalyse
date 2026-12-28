@@ -950,7 +950,7 @@ def threshold_time_response(
     coverage_diagnostics = build_coverage_diagnostics(
         measurements=measurements,
         blocks=blocks,
-        history=history,
+        history=history if activities else [],
         as_of=as_of,
         load_days=load_days,
     )
