@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { format, subMonths, startOfYear } from 'date-fns';
+import { useMemo } from 'react';
+import { format } from 'date-fns';
+import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import { nb } from 'date-fns/locale';
 import Link from 'next/link';
 import { useSleepData } from '@/hooks/useHealthData';
@@ -58,19 +59,10 @@ const PERIODS = [
 const formatDateShort = (iso: string) => format(new Date(iso), 'dd.MM', { locale: nb });
 
 export default function SovnPage() {
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
-  const [activePeriod, setActivePeriod] = useState<string>('');
-
-  // Sett standard datoer - siste 3 måneder
-  useEffect(() => {
-    const today = new Date();
-    const threeMonthsAgo = subMonths(today, 3);
-
-    setStartDate(format(threeMonthsAgo, 'yyyy-MM-dd'));
-    setEndDate(format(today, 'yyyy-MM-dd'));
-    setActivePeriod('3m');
-  }, []);
+  const { period: activePeriod, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
+    vocabulary: 'month',
+    defaultPeriod: '3m',
+  });
 
   // Bruk React Query for data fetching med automatisk caching
   const { data: sleepData, isLoading: loading, error: queryError } = useSleepData(
@@ -101,39 +93,11 @@ export default function SovnPage() {
   }, [days, startDate, endDate]);
 
   const handlePeriodChange = (period: string) => {
-    const today = new Date();
-    let newStartDate: Date;
-
-    switch (period) {
-      case '3m':
-        newStartDate = subMonths(today, 3);
-        break;
-      case '6m':
-        newStartDate = subMonths(today, 6);
-        break;
-      case 'ytd':
-        newStartDate = startOfYear(today);
-        break;
-      case '12m':
-        newStartDate = subMonths(today, 12);
-        break;
-      case '3y':
-        newStartDate = subMonths(today, 36);
-        break;
-      case 'all':
-        newStartDate = new Date('2020-01-01');
-        break;
-      default:
-        newStartDate = subMonths(today, 3);
-    }
-
-    setStartDate(format(newStartDate, 'yyyy-MM-dd'));
-    setEndDate(format(today, 'yyyy-MM-dd'));
-    setActivePeriod(period);
+    setPeriod(period);
   };
 
   const handleFilterSubmit = () => {
-    setActivePeriod('');
+    if (startDate && endDate) setRange(startDate, endDate);
   };
 
   // Mapp for grafer: konverter minutter til timer for faser og søvntid
@@ -201,8 +165,7 @@ export default function SovnPage() {
               label="Fra dato"
               value={startDate}
               onChange={(v) => {
-                setStartDate(v);
-                setActivePeriod('');
+                setRange(v, endDate);
               }}
             />
             <MetricDateField
@@ -210,8 +173,7 @@ export default function SovnPage() {
               label="Til dato"
               value={endDate}
               onChange={(v) => {
-                setEndDate(v);
-                setActivePeriod('');
+                setRange(startDate, v);
               }}
             />
             <MetricPrimaryButton

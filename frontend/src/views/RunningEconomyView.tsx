@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import styled from 'styled-components';
 import { fetchActivitiesByDateRange, selectAllActivities, selectActivitiesStatus } from '@/store/slices/activitiesSlice';
@@ -8,6 +8,8 @@ import { AppDispatch, RootState } from '@/store';
 import RunningEconomyTable from '@/components/RunningEconomyTable';
 import { LegacyChartToggle } from '@/components/charts/ChartShell';
 import { useSyncListener } from '@/hooks/useSyncListener';
+import { useUrlState } from '@/hooks/useUrlState';
+import { translatePeriod } from '@/lib/displayPeriod';
 
 import RunningEconomyChart from '@/components/RunningEconomyChart';
 import PowerPerHeartRateChart from '@/components/PowerPerHeartRateChart';
@@ -57,9 +59,19 @@ export default function RunningEconomyPage() {
   const dispatch = useDispatch<AppDispatch>();
   const activities = useSelector(selectAllActivities);
   const status = useSelector(selectActivitiesStatus);
-  const [timeFilter, setTimeFilter] = useState('12m');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
+  const { get, pushParams, replaceParams } = useUrlState();
+  const from = get('from');
+  const to = get('to');
+  const translated = translatePeriod(get('period'), 'month');
+  const timeFilter = from && to ? 'custom' : (translated === '12m' || !translated ? (get('period') || '12m') : translated);
+  const customFrom = from || '';
+  const customTo = to || '';
+  const setTimeFilter = (value: string) => {
+    if (value === 'custom') replaceParams({ period: null });
+    else pushParams({ period: value === 'year' ? 'ytd' : value, from: null, to: null });
+  };
+  const setCustomFrom = (value: string) => replaceParams({ from: value, to: customTo || value, period: null });
+  const setCustomTo = (value: string) => replaceParams({ from: customFrom || value, to: value, period: null });
 
   // Callback for å oppdatere data når synkronisering er fullført
   const handleSyncComplete = useCallback(() => {

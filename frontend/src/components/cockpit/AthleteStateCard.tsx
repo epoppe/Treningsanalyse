@@ -65,7 +65,7 @@ function drilldownFor(key?: string): string | undefined {
   if (k.includes("durab") || k.includes("holdbar")) {
     return "/analyse/form?visning=utvikling&metrics=running.durability_score,fitness.ef_30d";
   }
-  if (k.includes("load") || k.includes("ctl") || k.includes("atl") || k.includes("stress")) {
+  if (k.includes("fatigue") || k.includes("utmatt") || k.includes("load") || k.includes("ctl") || k.includes("atl") || k.includes("stress")) {
     return "/analyse/belastning";
   }
   return "/analyse/form";

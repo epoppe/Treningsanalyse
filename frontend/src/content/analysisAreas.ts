@@ -1,3 +1,5 @@
+import { compatibleViewParams } from "@/content/analysisFilters";
+
 export type AnalysisAreaId = "form" | "belastning" | "restitusjon" | "sammenhenger";
 
 export interface AnalysisView {
@@ -91,9 +93,7 @@ export function parseAreaView(area: AnalysisArea, value: string | null): string 
 }
 
 export function viewHref(pathname: string, viewId: string, current?: URLSearchParams | string): string {
-  const next = new URLSearchParams(typeof current === "string" ? current : current?.toString() || "");
-  if (!viewId || viewId === "oversikt") next.delete("visning");
-  else next.set("visning", viewId);
+  const next = compatibleViewParams(pathname, viewId, current);
   const query = next.toString();
   return query ? `${pathname}?${query}` : pathname;
 }

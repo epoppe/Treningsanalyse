@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
 import { AnalyseHub } from "@/components/analysis/AnalyseHub";
+import { LegacyAnalyseRedirect } from "@/components/navigation/LegacyAnalyseRedirect";
 import { AnalysisSkeleton } from "@/components/analysis/ui";
 import { mapLegacyAnalyseQuery } from "@/content/legacyRoutes";
 
@@ -10,7 +10,13 @@ export default function AnalysePage({
   searchParams: Record<string, string | string[] | undefined>;
 }) {
   const destination = mapLegacyAnalyseQuery(searchParams);
-  if (destination) redirect(destination);
+  if (destination) {
+    return (
+      <Suspense fallback={<AnalysisSkeleton className="h-24 w-full" />}>
+        <LegacyAnalyseRedirect />
+      </Suspense>
+    );
+  }
 
   return (
     <Suspense

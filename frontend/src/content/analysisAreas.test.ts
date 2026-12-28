@@ -22,5 +22,10 @@ describe("analyseområder", () => {
     expect(viewHref("/analyse/form", "vo2max", "period=6m&visning=formutvikling")).toBe("/analyse/form?period=6m&visning=vo2max");
     expect(viewHref("/analyse/belastning", "oversikt", "period=90d&visning=historikk")).toBe("/analyse/belastning?period=90d");
   });
+
+  it("oversetter eller fjerner filtre som betyr noe annet i målvisningen", () => {
+    expect(viewHref("/analyse/restitusjon", "sovn", "period=90d&metrics=fitness.ctl&visning=oversikt")).toBe("/analyse/restitusjon?period=3m&visning=sovn");
+    expect(viewHref("/analyse/form", "vo2max", "period=6m&metrics=fitness.ctl")).toBe("/analyse/form?period=6m&visning=vo2max");
+  });
 });
 

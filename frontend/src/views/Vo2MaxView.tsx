@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import styled from 'styled-components';
 import { Line, LineChart, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { CHART_MARGIN, LEGACY_SERIES_COLORS } from '@/components/charts/chartTheme';
@@ -178,18 +179,10 @@ export default function VO2MaxPage() {
   const [data, setData] = useState<VO2MaxData[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
-  const [activeFilter, setActiveFilter] = useState<string>('');
-
-  useEffect(() => {
-    // Sett standard tidsperiode (siste 12 måneder)
-    const end = new Date();
-    const start = subMonths(end, 12);
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter('12m');
-  }, []);
+  const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
+    vocabulary: 'month',
+    defaultPeriod: '12m',
+  });
 
   const fetchVO2MaxData = useCallback(async () => {
     setLoading(true);
@@ -212,12 +205,8 @@ export default function VO2MaxPage() {
     }
   }, [startDate, endDate, fetchVO2MaxData]);
 
-  const handleQuickFilter = (months: number, filterName: string) => {
-    const end = new Date();
-    const start = subMonths(end, months);
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter(filterName);
+  const handleQuickFilter = (_months: number, filterName: string) => {
+    setPeriod(filterName);
   };
 
   const chartData = useMemo(() => {
@@ -268,7 +257,7 @@ export default function VO2MaxPage() {
           <Input
             type="date"
             value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+            onChange={(e) => setRange(e.target.value, endDate)}
           />
         </FilterGroup>
 
@@ -277,7 +266,7 @@ export default function VO2MaxPage() {
           <Input
             type="date"
             value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+            onChange={(e) => setRange(startDate, e.target.value)}
           />
         </FilterGroup>
 
@@ -312,11 +301,7 @@ export default function VO2MaxPage() {
           </QuickFilterButton>
           <QuickFilterButton
             $active={activeFilter === 'all'}
-            onClick={() => {
-              setStartDate('2020-01-01');
-              setEndDate(format(new Date(), 'yyyy-MM-dd'));
-              setActiveFilter('all');
-            }}
+            onClick={() => setPeriod('all')}
           >
             All historikk
           </QuickFilterButton>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ANALYSIS_AREAS, areaById, parseAreaView, viewHref, type AnalysisAreaId } from "@/content/analysisAreas";
+import { areaSwitchHref } from "@/content/analysisFilters";
 import { cn } from "@/lib/utils";
 
 export function AnalysisAreaShell({
@@ -25,7 +26,7 @@ export function AnalysisAreaShell({
           return (
             <Link
               key={item.id}
-              href={item.href}
+              href={areaSwitchHref(item.id, searchParams.toString())}
               aria-current={active ? "page" : undefined}
               className={cn(
                 "whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900",

@@ -90,9 +90,20 @@ export default function TodayCockpitPage() {
   const todayStatus = query.data?.coaching_status;
   useEffect(() => {
     const next = statusQuery.data?.coaching_status;
-    if (!next || todayStatus === next) return;
+    const nextJob = statusQuery.data?.job_id;
+    const nextVersion = statusQuery.data?.data_version;
+    if (!next && !nextJob) return;
+    if (todayStatus === next && query.data?.job_id === nextJob && query.data?.data_version === nextVersion) return;
     void refetchToday();
-  }, [refetchToday, statusQuery.data?.coaching_status, todayStatus]);
+  }, [query.data?.data_version, query.data?.job_id, refetchToday, statusQuery.data?.coaching_status, statusQuery.data?.data_version, statusQuery.data?.job_id, todayStatus]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refetchToday();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [refetchToday]);
   const weekQuery = useTodayWeek();
   const qualityQuery = useTodayDataQuality();
   const whatChangedQuery = useWhatChanged(false);
@@ -112,10 +123,15 @@ export default function TodayCockpitPage() {
   );
   const asOf = data?.as_of || new Date().toISOString().slice(0, 10);
   const pendingText = coachingMessage(data);
-  const recommendationReady = Boolean(
-    (data?.coaching_status === "READY" || data?.coaching_status === "STALE" || !data?.coaching_status)
-    && (data?.recommendation?.workout_type || data?.athlete_state),
+  const hasPreviousResult = Boolean(data?.recommendation?.workout_type || data?.athlete_state);
+  const updateSucceeded = data?.coaching_status === "READY" || !data?.coaching_status;
+  const showingPrevious = Boolean(
+    hasPreviousResult
+    && (data?.coaching_status === "STALE" || data?.coaching_status === "FAILED" || data?.coaching_status === "TIMEOUT"),
   );
+  const recommendationReady = Boolean(hasPreviousResult && (updateSucceeded || showingPrevious));
+  const previousBasis = data?.result_as_of || data?.as_of;
+  const statusAligned = !statusQuery.data?.job_id || !data?.job_id || statusQuery.data.job_id === data.job_id;
 
   return (
     <div className="space-y-4">
@@ -163,6 +179,16 @@ export default function TodayCockpitPage() {
           <p className="text-sm text-slate-600" role="status">
             {pendingText}
             {data?.last_successful_at ? ` Sist beregnet: ${formatDateNb(data.last_successful_at)}.` : ""}
+          </p>
+        ) : null}
+        {showingPrevious && !query.isError ? (
+          <p className="text-sm text-amber-900" role="status">
+            Viser tidligere anbefaling
+            {previousBasis ? ` for ${formatDateNb(previousBasis)}` : ""}
+            {data?.last_successful_at ? `, beregnet ${formatDateNb(data.last_successful_at)}` : ""}.
+            {data?.result_data_version || data?.data_version ? ` Datagrunnlag ${data.result_data_version || data.data_version}.` : ""}
+            {" "}Dette er ikke en ny anbefaling for dagens situasjon.
+            {!statusAligned ? " Status og lagret resultat er ikke samordnet ennå." : ""}
           </p>
         ) : null}
         {(data?.coaching_status === "FAILED" || data?.coaching_status === "TIMEOUT") && !query.isError ? (

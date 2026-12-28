@@ -2,6 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import TrainingStressPage from '@/views/TrainingStressView';
 
+jest.mock('next/navigation', () => ({
+  usePathname: () => '/analyse/belastning',
+  useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
+  useSearchParams: () => new URLSearchParams('visning=training-stress'),
+}));
+
 jest.mock('@/components/charts/TrainingStressCharts', () => ({
   TrainingLoadChart: () => <div>Belastningsgraf</div>,
   TrainingFormChart: () => <div>Balansegraf</div>,

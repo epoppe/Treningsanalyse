@@ -150,6 +150,8 @@ export interface TodayDashboardPayload {
   job_id?: string | null;
   last_successful_at?: string | null;
   data_version?: string;
+  result_data_version?: string;
+  result_as_of?: string;
   data_quality_overview?: DataQualityOverview;
   generated_at?: string;
   status?: string;

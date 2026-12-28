@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import { useQuery } from '@tanstack/react-query';
-import { format, startOfYear, subMonths } from 'date-fns';
+import { format } from 'date-fns';
 import styled from 'styled-components';
 import {
   TrainingFormChart,
@@ -170,19 +171,6 @@ const presets = {
 };
 type Preset = keyof typeof presets;
 
-function localPeriod(preset: Preset) {
-  const now = new Date();
-  const starts = {
-    '3m': subMonths(now, 3),
-    '6m': subMonths(now, 6),
-    ytd: startOfYear(now),
-    '12m': subMonths(now, 12),
-    '3y': subMonths(now, 36),
-    all: new Date(2008, 0, 1),
-  };
-  return { start: format(starts[preset], 'yyyy-MM-dd'), end: format(now, 'yyyy-MM-dd') };
-}
-
 async function fetchLoad(start: string, end: string, signal: AbortSignal): Promise<TrainingStressData> {
   const response = await fetch(
     `/api/training-stress/metrics?start_date=${start}&end_date=${end}`,
@@ -337,11 +325,10 @@ function ActivityList({ activities }: { activities: Activity[] }) {
 }
 
 export default function TrainingStressPage() {
-  const [preset, setPreset] = useState<Preset | null>('6m');
-  const [period, setPeriod] = useState<{ start: string; end: string } | null>(null);
-  // Bruk nettleserens kalenderdag også når Next-serveren står i en annen tidssone.
-  useEffect(() => { setPeriod(localPeriod('6m')); }, []);
-  const { start, end } = period ?? { start: '', end: '' };
+  const display = useDisplayPeriod({ vocabulary: 'month', defaultPeriod: '6m', minDate: '2008-01-01' });
+  const preset = display.period && display.period in presets ? (display.period as Preset) : null;
+  const start = display.startDate;
+  const end = display.endDate;
   const today = format(new Date(), 'yyyy-MM-dd');
   const valid = Boolean(start && end && start <= end && end <= today);
   const { data, error, isFetching, refetch } = useQuery({
@@ -360,7 +347,6 @@ export default function TrainingStressPage() {
           ellers et estimat når vi har nok data. EPOC og Garmins treningsbelastning har egne skalaer og inngår ikke.
         </p>
       </header>
-      {period && (
         <Panel aria-label="Velg periode">
           <Controls>
             {(Object.keys(presets) as Preset[]).map((key) => (
@@ -368,7 +354,7 @@ export default function TrainingStressPage() {
                 key={key}
                 type="button"
                 aria-pressed={preset === key}
-                onClick={() => { setPreset(key); setPeriod(localPeriod(key)); }}
+                onClick={() => { display.setPeriod(key); }}
               >
                 {presets[key]}
               </button>
@@ -382,7 +368,7 @@ export default function TrainingStressPage() {
                   type="date"
                   value={start}
                   max={end || today}
-                  onChange={(event) => { setPreset(null); setPeriod({ start: event.target.value, end }); }}
+                  onChange={(event) => { display.setRange(event.target.value, end); }}
                 />
               </label>
               <label>
@@ -392,7 +378,7 @@ export default function TrainingStressPage() {
                   value={end}
                   min={start}
                   max={today}
-                  onChange={(event) => { setPreset(null); setPeriod({ start, end: event.target.value }); }}
+                  onChange={(event) => { display.setRange(start, event.target.value); }}
                 />
               </label>
               <button type="submit" disabled={!valid || isFetching}>Oppdater</button>
@@ -400,8 +386,7 @@ export default function TrainingStressPage() {
           </form>
           {!valid && <p role="alert">Velg en gyldig periode fra og med startdato til senest i dag.</p>}
         </Panel>
-      )}
-      {(!period || isFetching) && <p role="status">Henter treningsbelastning …</p>}
+      {valid && isFetching && <p role="status">Henter treningsbelastning …</p>}
       {error && <p role="alert">{error.message} Prøv å oppdatere eller velg en annen periode.</p>}
       {valid && data && (
         <>

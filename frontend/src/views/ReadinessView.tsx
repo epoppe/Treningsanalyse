@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useUrlState } from '@/hooks/useUrlState';
 import { activitiesApi } from '@/utils/api';
 import ReadinessChat from '@/components/ReadinessChat';
 import {
@@ -36,16 +37,17 @@ function todayIso(): string {
 }
 
 export default function DagligReadinessPage() {
-  const [selectedDate, setSelectedDate] = useState(todayIso);
+  const { get, pushParams } = useUrlState();
+  const selectedDate = get('date') || todayIso();
+  const setSelectedDate = (value: string) => pushParams({ date: value });
   const [readinessData, setReadinessData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchReadiness(selectedDate);
-    // Initial load for today's date only
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [selectedDate]);
 
   const fetchReadiness = async (date: string) => {
     try {
@@ -63,7 +65,6 @@ export default function DagligReadinessPage() {
   const handleTodayClick = () => {
     const today = todayIso();
     setSelectedDate(today);
-    fetchReadiness(today);
   };
 
   return (
@@ -79,7 +80,6 @@ export default function DagligReadinessPage() {
             value={selectedDate}
             onChange={(date) => {
               setSelectedDate(date);
-              fetchReadiness(date);
             }}
           />
           <MetricPrimaryButton onClick={handleTodayClick}>I dag</MetricPrimaryButton>
