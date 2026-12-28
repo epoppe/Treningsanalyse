@@ -15,6 +15,17 @@ const GROUP_ORDER = [
   "Other",
 ];
 
+const GROUP_LABELS: Record<string, string> = {
+  All: "Alle",
+  Training: "Trening",
+  Load: "Belastning",
+  Recovery: "Restitusjon",
+  Fitness: "Form",
+  Performance: "Prestasjon",
+  Advanced: "Avansert",
+  Other: "Annet",
+};
+
 export function MetricPicker({
   metrics,
   selected,
@@ -80,7 +91,7 @@ export function MetricPicker({
               group === g ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"
             )}
           >
-            {g}
+            {GROUP_LABELS[g] || g}
           </button>
         ))}
       </div>
@@ -100,10 +111,7 @@ export function MetricPicker({
                   on ? "bg-slate-900 text-white" : "hover:bg-slate-50 text-slate-800"
                 )}
               >
-                <span className="font-medium">{m.label || m.key}</span>
-                <span className={cn("text-[10px]", on ? "text-slate-300" : "text-slate-500")}>
-                  {m.key}
-                </span>
+                <span className="font-medium">{m.label || "Ukjent måltall"}</span>
               </button>
             </li>
           );

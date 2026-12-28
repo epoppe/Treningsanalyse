@@ -23,7 +23,7 @@ export function MetricPageLayout({
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
           {eyebrow}
         </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
+        <h2 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h2>
         {subtitle ? <p className="text-sm text-slate-600">{subtitle}</p> : null}
       </header>
       {children}

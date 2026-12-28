@@ -3,13 +3,9 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import {
-  AnalysisFiltersBar,
-  AnalysisTabs,
-  useAnalysisUrlState,
-} from "@/components/analysis/AnalysisShell";
+import { useRouter } from "next/navigation";
+import { useAnalysisUrlState } from "@/components/analysis/AnalysisShell";
 import { AnalysisPresets } from "@/components/analysis/AnalysisPresets";
-import { SavedAnalysisViews } from "@/components/analysis/SavedAnalysisViews";
 import { MetricPicker } from "@/components/analysis/MetricPicker";
 import { TrendSummaryCard } from "@/components/analysis/TrendSummaryCard";
 import {
@@ -36,6 +32,7 @@ import {
 } from "@/hooks/useAnalysisWorkspace";
 import { analysisApi } from "@/analysis/analysisApi";
 import { normalizeRange, rangeToPeriod } from "@/lib/analysisRange";
+import { AnalyseHub } from "@/components/analysis/AnalyseHub";
 import type { AnalysisPreset } from "@/types/analysis";
 
 const DevelopmentTimeline = dynamic(
@@ -55,22 +52,22 @@ const HistoryAnnotationsPanel = dynamic(() => import("@/components/analysis/Hist
 const PerformanceRecoveryHistoryPanel = dynamic(() => import("@/components/analysis/PerformanceRecoveryHistoryPanel").then((m) => m.PerformanceRecoveryHistoryPanel));
 const YoYComparisonPanel = dynamic(() => import("@/components/analysis/YoYComparisonPanel").then((m) => m.YoYComparisonPanel));
 const WeekExplorer = dynamic(() => import("@/components/analysis/WeekExplorer").then((m) => m.WeekExplorer));
-const CoachingEvidencePanel = dynamic(() => import("@/components/analysis/CoachingEvidencePanel").then((m) => m.CoachingEvidencePanel));
-const DataQualityWorkspace = dynamic(() => import("@/components/quality/DataQualityWorkspace").then((m) => m.DataQualityWorkspace));
-const PersonalBaselines = dynamic(() => import("@/components/analysis/PersonalBaselines"));
-const EnvironmentAdjustments = dynamic(() => import("@/components/adjustments/EnvironmentAdjustments").then((m) => m.EnvironmentAdjustments));
-const SegmentHrTrend = dynamic(() => import("@/components/analysis/SegmentHrTrend"));
-const SegmentHrHistory = dynamic(() => import("@/components/analysis/SegmentHrHistory"));
-const SegmentSpeedAtHr = dynamic(() => import("@/components/analysis/SegmentSpeedAtHr"));
-const TrainingResponseOverview = dynamic(() => import("@/components/analysis/TrainingResponseOverview"));
-const SessionClassificationQuality = dynamic(() => import("@/components/analysis/SessionClassificationQuality"));
-const GoalHistory = dynamic(() => import("@/components/analysis/GoalHistory"));
-const AdviceHistory = dynamic(() => import("@/components/analysis/AdviceHistory"));
 
 const DEFAULT_METRICS = ["fitness.ctl", "cardio.hrv_7d", "fitness.ef_30d", "running.durability_score"];
 
-function UtviklingPanel() {
+function historyHref(week: string, from?: string, to?: string) {
+  const params = new URLSearchParams();
+  params.set("visning", "historikk");
+  if (week) params.set("week", week);
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  return `/analyse/belastning?${params.toString()}`;
+}
+
+export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] } = {}) {
   const { state, setParams } = useAnalysisUrlState();
+  const router = useRouter();
+  const activeMetrics = defaultMetrics && !state.metricsExplicit ? defaultMetrics : state.metrics;
   const catalog = useAnalysisCatalog();
   const brushRange = normalizeRange(state.from, state.to);
   const selectedRange = brushRange
@@ -84,7 +81,7 @@ function UtviklingPanel() {
   const [showDuration, setShowDuration] = useState(false);
   const [showBacktrace, setShowBacktrace] = useState(false);
 
-  const timeseries = useTimeseries(panelPeriod, state.metrics, selectedRange);
+  const timeseries = useTimeseries(panelPeriod, activeMetrics, selectedRange);
   const development = useDevelopment(panelPeriod, !brushRange, selectedRange, true);
   const comparison = usePeriodComparison(panelPeriod, showComparison || Boolean(brushRange), selectedRange);
   const intensity = useIntensityDistribution(panelPeriod, showIntensity, selectedRange);
@@ -96,7 +93,7 @@ function UtviklingPanel() {
   );
 
   const toggleMetric = (metric: string) => {
-    const set = new Set(state.metrics);
+    const set = new Set(activeMetrics);
     if (set.has(metric)) {
       if (set.size <= 1) return;
       set.delete(metric);
@@ -168,18 +165,18 @@ function UtviklingPanel() {
       </section>
 
       <div className="grid gap-3 lg:grid-cols-[240px_1fr]">
-        <MetricPicker metrics={metrics} selected={state.metrics} onToggle={toggleMetric} />
+        <MetricPicker metrics={metrics} selected={activeMetrics} onToggle={toggleMetric} />
         <DevelopmentTimeline
           data={timeseries.data}
-          selected={state.metrics}
+          selected={activeMetrics}
           onToggleMetric={toggleMetric}
           available={
-            state.metrics.length
-              ? state.metrics
+            activeMetrics.length
+              ? activeMetrics
               : development.data?.available_metrics?.slice(0, 8) || DEFAULT_METRICS
           }
           onSelectDate={(isoDate) =>
-            setParams({ tab: "historikk", week: isoDate.slice(0, 10) })
+            router.push(historyHref(isoDate.slice(0, 10), state.from, state.to))
           }
           rangeFrom={brushRange?.from}
           rangeTo={brushRange?.to}
@@ -196,12 +193,7 @@ function UtviklingPanel() {
           comparison={comparison.data}
           isLoading={development.isLoading || comparison.isLoading}
           onViewWeeks={() =>
-            setParams({
-              tab: "historikk",
-              week: brushRange.from,
-              from: brushRange.from,
-              to: brushRange.to,
-            })
+            router.push(historyHref(brushRange.from, brushRange.from, brushRange.to))
           }
           onViewActivities={() => {
             window.location.assign(
@@ -242,7 +234,7 @@ function UtviklingPanel() {
           data={backtrace.data}
           metric={state.backtrace}
           onMetricChange={(m) => setParams({ backtrace: m })}
-          onSelectRange={(from, to) => setParams({ from, to, tab: "utvikling" })}
+          onSelectRange={(from, to) => setParams({ from, to })}
         />
       ) : null}
 
@@ -263,17 +255,17 @@ function UtviklingPanel() {
       <p className="text-xs text-slate-500">
         Flere analyser:{" "}
         <Link
-          href="/analyse?tab=utvikling&metrics=running.critical_speed,fitness.ef_30d"
+          href="/analyse/form?visning=utvikling&metrics=running.critical_speed,fitness.ef_30d"
           className="underline"
         >
           terskel / EF
         </Link>
         {" · "}
-        <Link href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl" className="underline">
+        <Link href="/analyse/belastning" className="underline">
           belastning
         </Link>
         {" · "}
-        <Link href="/analytics" className="underline">
+        <Link href="/analyse/belastning?visning=avansert" className="underline">
           avansert løpeanalyse
         </Link>
       </p>
@@ -281,7 +273,7 @@ function UtviklingPanel() {
   );
 }
 
-function SammenhengerPanel() {
+export function SammenhengerPanel() {
   const { state, setParams } = useAnalysisUrlState();
   const catalog = useAnalysisCatalog();
   const brushRange = normalizeRange(state.from, state.to);
@@ -304,7 +296,6 @@ function SammenhengerPanel() {
       .filter((k) => !k.startsWith("stimulus."))
       .slice(0, 4);
     setParams({
-      tab: "sammenhenger",
       preset: preset.id,
       outcome: preset.outcome,
       metrics: metrics.join(",") || null,
@@ -397,23 +388,23 @@ function SammenhengerPanel() {
       ))}
       <p className="text-xs text-slate-500">
         Avansert manuell X/Y:{" "}
-        <Link href="/formutvikling" className="underline">
+        <Link href="/analyse/form?visning=formutvikling" className="underline">
           Formutvikling
         </Link>
         {" · "}
-        <Link href="/rekorder" className="underline">
+        <Link href="/analyse/form?visning=rekorder" className="underline">
           Mine rekorder
         </Link>
         {" · "}
-        <Link href="/sammenhenger" className="underline">
-          /sammenhenger
+        <Link href="/analyse/sammenhenger?visning=faktorer" className="underline">
+          Faktorsammenligning
         </Link>
       </p>
     </div>
   );
 }
 
-function HistorikkPanel() {
+export function HistorikkPanel() {
   const { state, setParams } = useAnalysisUrlState();
   const historyPeriod =
     state.period === "28d" || state.period === "90d" ? "2y" : state.period;
@@ -445,7 +436,7 @@ function HistorikkPanel() {
           isLoading={weekQuery.isLoading}
           onPreviousWeek={(weekStart) => setParams({ week: weekStart })}
           onFollowingRange={(from, to) =>
-            setParams({ tab: "utvikling", from, to, week: from })
+            setParams({ from, to, week: from })
           }
         />
       ) : null}
@@ -462,7 +453,7 @@ function HistorikkPanel() {
       {query.data ? <HistoryTimeline data={query.data} /> : null}
       <p className="text-xs text-slate-500">
         Full volumstatistikk:{" "}
-        <Link href="/statistikk" className="underline">
+        <Link href="/analyse/belastning?visning=statistikk" className="underline">
           Statistikk
         </Link>
       </p>
@@ -471,60 +462,5 @@ function HistorikkPanel() {
 }
 
 export default function AnalyseWorkspace() {
-  const { state } = useAnalysisUrlState();
-
-  return (
-    <div className="mx-auto max-w-6xl min-w-0 space-y-4 px-3 py-4 md:px-4">
-      <header className="space-y-1">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          Analyse
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Analyse</h1>
-        <p className="max-w-2xl text-sm text-slate-600">
-          Se hvordan treningen, restitusjonen og prestasjonene dine utvikler seg over tid.
-        </p>
-        <ul className="grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
-          <li><Link className="underline" href="/analyse?tab=utvikling">Hvordan utvikler formen min seg?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Hvordan tåler jeg treningsbelastningen?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Hvordan restituerer jeg?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=sammenhenger">Hva påvirker prestasjonene mine?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=datakvalitet">Hvor pålitelige er dataene?</Link></li>
-          <li><Link className="underline" href="/analyse/lopsokonomi">Løpsøkonomi</Link></li>
-        </ul>
-      </header>
-
-      {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <AnalysisFiltersBar />}
-      {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <SavedAnalysisViews />}
-      <AnalysisTabs />
-      {state.tab === "datakvalitet" ? null : (
-        <p className="text-sm text-slate-600">
-          Begrensninger i datagrunnlaget vises i de analysene som allerede beregner pulsdekning,
-          og samlet under{" "}
-          <Link className="underline" href="/analyse?tab=datakvalitet">
-            Datakvalitet
-          </Link>
-          . Vanlig navigasjon starter ingen historisk kvalitetsgjennomgang.
-        </p>
-      )}
-
-      {state.tab === "utvikling" ? <UtviklingPanel /> : null}
-      {state.tab === "sammenhenger" ? <SammenhengerPanel /> : null}
-      {state.tab === "historikk" ? <HistorikkPanel /> : null}
-      {state.tab === "coaching" ? <CoachingEvidencePanel /> : null}
-      {state.tab === "datakvalitet" ? <DataQualityWorkspace /> : null}
-      {state.tab === "personlig" ? (
-        <div className="space-y-3">
-          <PersonalBaselines />
-          <EnvironmentAdjustments />
-          <SegmentHrTrend />
-          <SegmentHrHistory />
-          <SegmentSpeedAtHr />
-          <TrainingResponseOverview />
-          <SessionClassificationQuality />
-          <GoalHistory />
-          <AdviceHistory />
-        </div>
-      ) : null}
-    </div>
-  );
+  return <AnalyseHub />;
 }

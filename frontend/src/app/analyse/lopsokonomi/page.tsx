@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { LegacyRedirect } from "@/components/navigation/LegacyRedirect";
 
-export default function LopsokonomiAliasPage() {
-  redirect("/ukesanalyse");
+export default function LegacyRoutePage() {
+  return <LegacyRedirect to="/analyse/form?visning=lopsokonomi" />;
 }

@@ -18,7 +18,7 @@ export function InsightFeed({ data }: { data?: HighlightsPayload }) {
           </p>
           <h2 className="mt-1 text-lg font-semibold text-slate-900">Dette skjer i dataene</h2>
         </div>
-        <Link href="/analyse?tab=utvikling" className="text-xs font-medium text-slate-900 underline">
+        <Link href="/analyse/form" className="text-xs font-medium text-slate-900 underline">
           Åpne analyse
         </Link>
       </div>

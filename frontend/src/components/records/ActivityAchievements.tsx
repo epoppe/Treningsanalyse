@@ -44,7 +44,7 @@ export function ActivityAchievements({ activityId }: { activityId: string }) {
       ) : null}
       <p className="mt-2 text-xs text-slate-500">
         Distanserekorder på økten kan åpnes i{" "}
-        <Link href="/rekorder" className="underline">Mine rekorder</Link>.
+        <Link href="/analyse/form?visning=rekorder" className="underline">Mine rekorder</Link>.
       </p>
     </section>
   );

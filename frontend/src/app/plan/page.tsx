@@ -10,6 +10,9 @@ import { MesocycleOverview } from "@/components/cockpit/MesocycleOverview";
 import { NextWorkoutCard } from "@/components/cockpit/NextWorkoutCard";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { RecommendationHistoryPanel } from "@/components/cockpit/RecommendationHistoryPanel";
+import { DeepDive } from "@/components/analysis/DeepDive";
+import GoalHistory from "@/components/analysis/GoalHistory";
+import AdviceHistory from "@/components/analysis/AdviceHistory";
 import { phaseLabel, planReasonLabel, workoutTypeLabel } from "@/components/cockpit/cockpitUtils";
 import { usePlan } from "@/hooks/usePlan";
 import { planApi } from "@/dashboard/planApi";
@@ -207,6 +210,12 @@ export default function PlanPage() {
       ) : null}
 
       <RecommendationHistoryPanel />
+      <DeepDive title="Målhistorikk">
+        <GoalHistory />
+      </DeepDive>
+      <DeepDive title="Rådshistorikk">
+        <AdviceHistory />
+      </DeepDive>
 
       <Link href="/" className="inline-block text-sm font-medium text-slate-900 underline">
         Tilbake til I dag

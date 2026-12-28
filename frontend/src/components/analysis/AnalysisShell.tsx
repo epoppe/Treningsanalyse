@@ -15,6 +15,27 @@ import { isValidIsoDate, normalizeRange } from "@/lib/analysisRange";
 const PERIODS: AnalysisPeriod[] = ["28d", "90d", "6m", "1y", "2y", "all"];
 const SPORTS: AnalysisSport[] = ["running", "cycling", "all"];
 const SESSIONS: AnalysisSession[] = ["all", "easy", "long", "threshold", "vo2", "race"];
+const PERIOD_LABELS: Record<AnalysisPeriod, string> = {
+  "28d": "28 dager",
+  "90d": "90 dager",
+  "6m": "6 måneder",
+  "1y": "1 år",
+  "2y": "2 år",
+  all: "Hele historikken",
+};
+const SPORT_LABELS: Record<AnalysisSport, string> = {
+  running: "Løping",
+  cycling: "Sykling",
+  all: "Alle",
+};
+const SESSION_LABELS: Record<AnalysisSession, string> = {
+  all: "Alle økter",
+  easy: "Rolig",
+  long: "Langtur",
+  threshold: "Terskel",
+  vo2: "VO₂",
+  race: "Konkurranse",
+};
 const TABS: Array<{ id: AnalysisTab; label: string }> = [
   { id: "utvikling", label: "Utvikling" },
   { id: "sammenhenger", label: "Sammenhenger" },
@@ -52,6 +73,7 @@ export function useAnalysisUrlState() {
       period: parsePeriod(searchParams.get("period")),
       sport: parseSport(searchParams.get("sport")),
       session: parseSession(searchParams.get("session")),
+      metricsExplicit: Boolean(searchParams.get("metrics")),
       metrics: (searchParams.get("metrics") || "fitness.ctl,cardio.hrv_7d")
         .split(",")
         .map((m) => m.trim())
@@ -135,7 +157,7 @@ export function AnalysisFiltersBar() {
             active={!customRange && state.period === p}
             onClick={() => setParams({ period: p, from: null, to: null })}
           >
-            {p}
+            {PERIOD_LABELS[p]}
           </Chip>
         ))}
       </div>
@@ -174,7 +196,7 @@ export function AnalysisFiltersBar() {
         </span>
         {SPORTS.map((s) => (
           <Chip key={s} active={state.sport === s} onClick={() => setParams({ sport: s })}>
-            {s}
+            {SPORT_LABELS[s]}
           </Chip>
         ))}
         <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -182,15 +204,16 @@ export function AnalysisFiltersBar() {
         </span>
         {SESSIONS.map((s) => (
           <Chip key={s} active={state.session === s} onClick={() => setParams({ session: s })}>
-            {s}
+            {SESSION_LABELS[s]}
           </Chip>
         ))}
       </div>
       <p className="text-[11px] text-slate-500">
         Filter lagres i URL. Velg datoer fritt, eller dra i tidslinjebørsten for å kryssfiltrere paneler uten reload.{" "}
-        <Link href="/sammenhenger" className="underline">
-          Avansert scatter
+        <Link href="/analyse/sammenhenger?visning=faktorer" className="underline">
+          Faktorsammenligning
         </Link>
+        . Vist periode er det du ser nå. Enkelte modeller bruker lengre historikk enn den valgte perioden.
       </p>
     </div>
   );

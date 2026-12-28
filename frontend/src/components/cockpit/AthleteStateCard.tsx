@@ -57,18 +57,18 @@ function DimensionRow({
 function drilldownFor(key?: string): string | undefined {
   const k = (key || "").toLowerCase();
   if (k.includes("recover") || k.includes("hrv") || k.includes("sleep")) {
-    return "/analyse?tab=utvikling&metrics=cardio.hrv_7d,cardio.rhr_7d";
+    return "/analyse/restitusjon";
   }
   if (k.includes("threshold") || k.includes("critical") || k.includes("terskel")) {
-    return "/analyse?tab=utvikling&metrics=running.critical_speed,fitness.ef_30d";
+    return "/analyse/form?visning=utvikling&metrics=running.critical_speed,fitness.ef_30d";
   }
   if (k.includes("durab") || k.includes("holdbar")) {
-    return "/analyse?tab=utvikling&metrics=running.durability_score,fitness.ef_30d";
+    return "/analyse/form?visning=utvikling&metrics=running.durability_score,fitness.ef_30d";
   }
   if (k.includes("load") || k.includes("ctl") || k.includes("atl") || k.includes("stress")) {
-    return "/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl";
+    return "/analyse/belastning";
   }
-  return "/analyse?tab=utvikling";
+  return "/analyse/form";
 }
 
 export function AthleteStateCard({ state }: { state?: AthleteStatePayload }) {

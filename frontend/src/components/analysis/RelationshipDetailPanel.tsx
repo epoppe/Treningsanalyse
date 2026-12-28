@@ -211,8 +211,8 @@ export function RelationshipDetailPanel({
 
       <div>
         <p className="text-xs font-semibold text-slate-800">3. Scatter (avansert)</p>
-        <Link href="/sammenhenger" className="mt-1 inline-block text-xs font-medium text-slate-800 underline">
-          Åpne avansert scatter på /sammenhenger
+        <Link href="/analyse/sammenhenger?visning=faktorer" className="mt-1 inline-block text-xs font-medium text-slate-800 underline">
+          Åpne faktorsammenligning
         </Link>
       </div>
     </div>
