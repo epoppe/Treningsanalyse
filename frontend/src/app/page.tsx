@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { AthleteStateCard } from "@/components/cockpit/AthleteStateCard";
 import { DataQualityCard } from "@/components/cockpit/DataQualityCard";
+import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import { DevelopmentStrip, WeeklyPlanStrip } from "@/components/cockpit/WeeklyPlanStrip";
 import { NextWorkoutCard } from "@/components/cockpit/NextWorkoutCard";
 import { WhyThisWorkout } from "@/components/cockpit/WhyThisWorkout";
@@ -239,6 +240,7 @@ export default function TodayCockpitPage() {
         ) : null}
       </SectionErrorBoundary>
 
+      <AnalysisBasisPanel analysis="today" endDate={asOf} compact />
       {qualityQuery.isLoading ? <p className="text-sm text-slate-600" role="status">Laster datakvalitet…</p> : null}
       {qualityNeedsAttention && quality ? <DataQualityCard overview={quality} forceOpen /> : null}
 

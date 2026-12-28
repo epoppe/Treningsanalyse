@@ -12,4 +12,6 @@ CTL/ATL er rekursive. Historisk endring oppdaterer derfor senere dager, ikke bar
 
 Aktivitets-TSS følger gjeldende `TrainingStressService`: original TSS først, deretter varighet og intensitetsfaktor eller forholdet mellom snittpuls og terskelpuls. Eldre `legacy_training_stress_score` brukes ikke som erstatning for gjeldende TSS.
 
+Analysepanelet bruker den eksisterende avhengighetsgrafen når reparasjonen beregner avhengige verdier. Søvn- og HRV-reparasjon rekalkulerer ikke løpssegmenter. Belastningsreparasjon rekalkulerer TSS og daglig last. Formanalysens manglende FIT-serie ligger utenfor dagens reparasjonsmetrikker og merkes derfor som forklaring, ikke som Garmin-henting.
+
 Se også `docs/METRIC_DEPENDENCIES.md` og `docs/INCREMENTAL_COMPUTATION.md`.

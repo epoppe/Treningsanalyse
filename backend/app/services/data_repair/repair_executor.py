@@ -240,6 +240,9 @@ async def execute(
         "garmin_calls": progress["actual_garmin_requests"],
         "outcome": outcome_hint if outcome_hint != "COMPLETED" or progress["remaining_missing"] == 0 else "PARTIAL_SUCCESS",
     }
+    from .repair_service import summarize_repair_result
+
+    result["summary"] = summarize_repair_result(result)
     if garmin_result.get("status") == "failed":
         result["outcome"] = garmin_result.get("outcome") or "FAILED"
     elif garmin_result.get("status") == "stopped":

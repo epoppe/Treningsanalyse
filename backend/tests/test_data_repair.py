@@ -350,7 +350,7 @@ class RemainingRepairScenarioTests(unittest.IsolatedAsyncioTestCase):
         )
         by_id = {row["metric_id"]: row for row in report["metrics"]}
         self.assertEqual(by_id["health.heart_rate_day"]["available"], 1)
-        self.assertEqual(by_id["health.sleep"]["available"], 1)
+        self.assertEqual(by_id["health.sleep"]["missing"], 1)
         self.assertEqual(by_id["health.hrv_night"]["missing"], 1)
 
     async def test_missing_garmin_value_is_fetched_when_allowed(self):

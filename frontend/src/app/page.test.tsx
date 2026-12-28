@@ -80,6 +80,10 @@ jest.mock("@/components/cockpit/DataQualityCard", () => ({
   DataQualityCard: () => <div>Datakvalitet</div>,
 }));
 
+jest.mock("@/components/quality/AnalysisBasisPanel", () => ({
+  AnalysisBasisPanel: () => null,
+}));
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(

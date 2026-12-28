@@ -680,6 +680,9 @@ export const syncApi = {
   getDataQualityReadiness: () =>
     apiCall('get', '/data-quality/readiness', { timeout: 60000 }),
 
+  getAnalysisBasis: (params: Record<string, string>, signal?: AbortSignal) =>
+    apiCall('get', '/data-quality/analysis-basis', { params, timeout: 30000, signal }),
+
   getDataQualityDeviations: (params?: Record<string, string | number>) =>
     apiCall('get', '/data-quality/deviations', { params, timeout: 60000 }),
 

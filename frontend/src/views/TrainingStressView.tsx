@@ -17,6 +17,7 @@ import {
   formatDurationMinutes,
 } from '@/lib/chartFormatters';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { AnalysisBasisPanel } from '@/components/quality/AnalysisBasisPanel';
 
 interface Summary {
   current_ctl: number | null;
@@ -388,6 +389,7 @@ export default function TrainingStressPage() {
         </Panel>
       {valid && isFetching && <p role="status">Henter treningsbelastning …</p>}
       {error && <p role="alert">{error.message} Prøv å oppdatere eller velg en annen periode.</p>}
+      {valid ? <AnalysisBasisPanel analysis="load" startDate={start} endDate={end} /> : null}
       {valid && data && (
         <>
           <LoadSummary summary={data.summary} end={end} />

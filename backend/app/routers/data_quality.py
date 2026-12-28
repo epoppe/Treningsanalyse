@@ -12,6 +12,7 @@ from typing import List, Optional as OptionalType
 
 from ..database.session import SessionLocal
 from ..dependencies import get_data_storage, get_db, get_garmin_client
+from ..services.analysis_basis import AnalysisBasisError, build_analysis_basis
 from ..services.data_quality.analysis_readiness import build_analysis_readiness
 from ..services.data_quality.health_quality import build_health_quality
 from ..services.data_quality.quality_report_service import (
@@ -66,6 +67,22 @@ def data_quality_readiness(db: Session = Depends(get_db)):
     return build_analysis_readiness(db)
 
 
+@router.get("/data-quality/analysis-basis")
+def data_quality_analysis_basis(
+    analysis: str = Query(...),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    date: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    try:
+        return build_analysis_basis(db, analysis, start_date=start_date, end_date=end_date, day=date)
+    except AnalysisBasisError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Ugyldig dato.") from exc
+
+
 @router.get("/data-quality/deviations")
 def data_quality_deviations(
     limit: int = Query(50, ge=1, le=200),
@@ -106,6 +123,7 @@ class RepairRequest(BaseModel):
     max_runtime_seconds: OptionalType[int] = 600
     dry_run: bool = False
     mode: str = "automatic"
+    preview_fingerprint: OptionalType[str] = None
 
 
 def _repair_service(db: Session, garmin_client=None, storage=None):
@@ -152,6 +170,10 @@ async def repair_start(
     if payload.dry_run:
         return _repair_service(db).preview(payload.model_dump())
     started = _repair_service(db).start(payload.model_dump())
+    if started.get("basis_changed"):
+        raise HTTPException(status_code=409, detail=started["message"])
+    if started.get("blocked"):
+        raise HTTPException(status_code=409, detail=started["message"])
     if not started.get("reused"):
         background_tasks.add_task(_run_repair_job, started["job_id"], garmin_client, storage, False)
     return started
