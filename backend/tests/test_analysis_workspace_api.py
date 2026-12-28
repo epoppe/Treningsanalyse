@@ -62,10 +62,9 @@ class AnalysisWorkspaceApiTests(unittest.TestCase):
         }
         with patch("app.services.analysis_compute.TrendAnalysisService") as trend:
             trend.return_value.analyze_all.return_value = trends
-            client = TestClient(app)
-            res = client.get("/api/analysis/development", params={"period": "90d", "wait": "true"})
-        self.assertEqual(res.status_code, 200)
-        body = res.json()
+            from app.services.analysis_compute import compute_development_payload
+
+            body = compute_development_payload(MagicMock(), MagicMock(), period="90d")
         self.assertTrue(body["domains"])
         fitness = next(d for d in body["domains"] if d["domain"] == "fitness")
         self.assertEqual(fitness["direction"], "improving")
@@ -86,13 +85,22 @@ class AnalysisWorkspaceApiTests(unittest.TestCase):
         }
         with patch("app.services.analysis_compute.TrendAnalysisService") as trend:
             trend.return_value.analyze_all.return_value = trends
-            client = TestClient(app)
-            res = client.get("/api/analysis/development", params={"period": "90d", "multi_horizon": "true", "wait": "true"})
-        self.assertEqual(res.status_code, 200)
-        body = res.json()
+            from app.services.analysis_compute import compute_development_payload
+
+            body = compute_development_payload(MagicMock(), MagicMock(), period="90d", multi_horizon=True)
         fitness = next(d for d in body["domains"] if d["domain"] == "fitness")
         self.assertIn("horizons", fitness)
         self.assertIn("28d", fitness["horizons"])
+
+    def test_development_wait_uses_background_job(self):
+        from app.main import app
+
+        self._override(app)
+        with patch("app.services.analysis_result_service.AnalysisResultService.read_or_schedule", return_value={"analysis_status": "READY", "domains": []}) as read:
+            client = TestClient(app)
+            res = client.get("/api/analysis/development", params={"period": "90d", "wait": "true"})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(read.call_args.kwargs.get("wait"))
 
     def test_relationship_lag_profile(self):
         from app.main import app

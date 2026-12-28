@@ -27,6 +27,20 @@ def execute_job_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     if kind == "publish_guard_test":
         time.sleep(float(spec.get("seconds") or 0.2))
         return {"published": True, "token": spec.get("token")}
+    if kind == "publish_db_test":
+        import sqlite3
+
+        time.sleep(float(spec.get("seconds") or 0.2))
+        conn = sqlite3.connect(spec["db_path"])
+        try:
+            conn.execute(
+                "INSERT INTO published (token, payload) VALUES (?, ?)",
+                (spec.get("token"), spec.get("payload") or "partial"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return {"published": True, "token": spec.get("token")}
 
     db = SessionLocal()
     try:

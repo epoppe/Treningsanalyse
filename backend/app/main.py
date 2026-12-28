@@ -103,6 +103,11 @@ async def lifespan(app: FastAPI):
     yield
     if repair_task is not None:
         repair_task.cancel()
+    try:
+        from .services.coaching_job_runner import RUNNER
+        RUNNER.shutdown()
+    except Exception:
+        logger.exception("Kunne ikke stoppe bakgrunnsjobber")
     logger.info("Stopper applikasjonen...")
 
 # Opprett FastAPI app

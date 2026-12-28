@@ -566,9 +566,14 @@ class TrainingStressService:
 
     calculate_tss_for_activity = staticmethod(activity_tss)
 
-    def daily_load(self, start_date: date, end_date: date) -> list[dict]:
+    def daily_load(
+        self,
+        start_date: date,
+        end_date: date,
+        history: list[LactateThresholdHistory] | None = None,
+    ) -> list[dict]:
         """Read-only view. Changing the requested start never changes the EMA seed."""
-        return self._series(start_date, end_date, persist=False)[0]
+        return self._series(start_date, end_date, persist=False, history=history)[0]
 
     def refresh_daily_load(self, end_date: date) -> int:
         """Stage only the changed suffix, including already stored subsequent days."""
@@ -580,7 +585,14 @@ class TrainingStressService:
         with measure_phase("training_load.incremental"):
             return self._series(through, through, persist=True)[1]
 
-    def _series(self, start: date, end: date, *, persist: bool) -> tuple[list[dict], int]:
+    def _series(
+        self,
+        start: date,
+        end: date,
+        *,
+        persist: bool,
+        history: list[LactateThresholdHistory] | None = None,
+    ) -> tuple[list[dict], int]:
         if end < start:
             raise ValueError("Sluttdato må være på eller etter startdato")
         # Validate the input chain even for out-of-order imports, deletions and
@@ -591,7 +603,8 @@ class TrainingStressService:
             .filter(activity_date_bounds(None, end))
             .order_by(Activity.start_time, Activity.activity_id)
         )
-        history = threshold_history_rows(self.db)
+        if history is None:
+            history = threshold_history_rows(self.db)
         by_day = defaultdict(list)
         for row in rows:
             local_day = activity_local_date(row)

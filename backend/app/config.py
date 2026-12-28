@@ -209,6 +209,10 @@ class Settings(BaseSettings):
     # Logging
     LOG_LEVEL: str = "INFO"
 
+    # Bakgrunnsjobber. Én kjørende prosess er standard for lokal Windows-desktop.
+    COACHING_MAX_RUNNING: int = Field(default=1, ge=1, le=4)
+    COACHING_MAX_PENDING: int = Field(default=8, ge=1, le=32)
+
     # Redis (valgfritt — default av for lokal boot uten Redis)
     REDIS_ENABLED: bool = False
     REDIS_HOST: str = "localhost"

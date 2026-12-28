@@ -21,6 +21,7 @@ from app.services.analysis_result_service import AnalysisResultService
 from app.services.coaching_job_runner import CoachingJobRunner
 from app.services.dashboard_data_version import collect_versions
 from app.services.dashboard_snapshot_service import DashboardSnapshotService
+from app.services.result_publish import StaleResultError
 from app.services.next_best_workout_service import NextBestWorkoutService
 from app.services.plan_dashboard_service import PlanDashboardService
 from app.services.sleep_range_read import read_sleep_range
@@ -157,7 +158,7 @@ class JobRunnerTests(unittest.TestCase):
         runner.reset_for_tests()
 
     def test_queue_is_bounded(self):
-        runner = CoachingJobRunner(max_job_seconds=5, max_queue=2)
+        runner = CoachingJobRunner(max_job_seconds=5, max_running=1, max_pending=1)
         runner.submit("q1", spec={"kind": "hang_test", "seconds": 3}, auto_retry=False)
         runner.submit("q2", spec={"kind": "hang_test", "seconds": 3}, auto_retry=False)
         third = runner.submit("q3", spec={"kind": "ok_test"}, auto_retry=False)
@@ -271,10 +272,12 @@ class DataVersionTests(unittest.TestCase):
         self.db.commit()
         with patch.object(service, "compute_today_payload", return_value={"marker": "old"}), \
              patch("app.services.dashboard_snapshot_service.collect_versions", return_value={**VERSIONS, "data_version": "v2"}):
-            result = service.compute_and_store(date.today(), persist=False, versions={**VERSIONS, "data_version": "v1"})
-        self.assertEqual(result["marker"], "old")
+            with self.assertRaises(StaleResultError):
+                service.compute_and_store(date.today(), persist=False, versions={**VERSIONS, "data_version": "v1"})
         stored = service.matching(date.today(), "preview", "v1")
         self.assertIsNone(stored)
+        kept = service.matching(date.today(), "preview", "v2")
+        self.assertEqual(kept.payload["marker"], "new")
 
 
 class DurableAnalysisTests(unittest.TestCase):

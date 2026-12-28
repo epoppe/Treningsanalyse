@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
+import { useUrlState } from '@/hooks/useUrlState';
 import { analysisApi, FactorRelationshipMetricMeta, FactorRelationshipsResponse } from '@/utils/api';
 import PlotlyChart from '@/components/PlotlyChart';
 import { ChartShell } from '@/components/charts/ChartShell';
@@ -11,6 +12,32 @@ import { chartColor } from '@/components/charts/chartTheme';
 
 const MIN_PERIOD_DAYS = 14;
 const MAX_PERIOD_DAYS = 2000;
+const PERIOD_DAYS: Record<string, number> = {
+  '28d': 28,
+  '90d': 90,
+  '6m': 180,
+  '1y': 365,
+  '2y': 730,
+  all: 2000,
+};
+
+function clampDays(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 90;
+  return Math.min(MAX_PERIOD_DAYS, Math.max(MIN_PERIOD_DAYS, Math.round(value)));
+}
+
+function daysFromUrl(period: string | null, days: string | null, from: string | null, to: string | null): number {
+  if (days) return clampDays(Number(days));
+  if (from && to) {
+    const start = Date.parse(`${from}T12:00:00`);
+    const end = Date.parse(`${to}T12:00:00`);
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+      return clampDays(Math.round((end - start) / 86400000) + 1);
+    }
+  }
+  if (period && PERIOD_DAYS[period]) return PERIOD_DAYS[period];
+  return 90;
+}
 
 const CORRELATION_STRENGTH_NB: Record<string, string> = {
   insufficient: 'For få datapunkter',
@@ -62,11 +89,18 @@ export default function SammenhengerPage() {
   const [data, setData] = useState<FactorRelationshipsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [xMetric, setXMetric] = useState('sleep_score');
-  const [yMetric, setYMetric] = useState('training_stress_score');
-  const [days, setDays] = useState(90);
-  const [activityType, setActivityType] = useState('');
-  const [minDistanceKm, setMinDistanceKm] = useState(3);
+  const { get, replaceParams } = useUrlState();
+  const xMetric = get('x') || 'sleep_score';
+  const yMetric = get('y') || 'training_stress_score';
+  const days = daysFromUrl(get('period'), get('days'), get('from'), get('to'));
+  const activityType = get('activity') || '';
+  const minDistanceKm = Number(get('minDistance') || 3) || 0;
+  const setXMetric = (value: string) => replaceParams({ x: value });
+  const setYMetric = (value: string) => replaceParams({ y: value });
+  const writeMetric = replaceParams;
+  const setDays = (value: number) => replaceParams({ days: String(clampDays(value)), period: null, from: null, to: null });
+  const setActivityType = (value: string) => replaceParams({ activity: value || null });
+  const setMinDistanceKm = (value: number) => replaceParams({ minDistance: String(value) });
 
   useEffect(() => {
     let active = true;
@@ -103,7 +137,7 @@ export default function SammenhengerPage() {
     if (currentX?.selectable === false) {
       const fallback = selectableMetricOptions.find(([key]) => key !== yMetric)?.[0] ?? selectableMetricOptions[0][0];
       if (fallback && fallback !== xMetric) {
-        setXMetric(fallback);
+        writeMetric({ x: fallback });
       }
     }
 
@@ -111,10 +145,10 @@ export default function SammenhengerPage() {
     if (currentY?.selectable === false) {
       const fallback = selectableMetricOptions.find(([key]) => key !== xMetric)?.[0] ?? selectableMetricOptions[0][0];
       if (fallback && fallback !== yMetric) {
-        setYMetric(fallback);
+        writeMetric({ y: fallback });
       }
     }
-  }, [metricLookup, metricOptions, selectableMetricOptions, xMetric, yMetric]);
+  }, [metricLookup, metricOptions, selectableMetricOptions, writeMetric, xMetric, yMetric]);
 
   const scatterData = useMemo(() => {
     if (!data?.points?.length) return [];

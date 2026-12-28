@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -20,6 +21,7 @@ from .plan_stability import PlanStabilityService
 from .plan_vs_actual_service import PlanVsActualService
 from .ppap_metrics_service import PpapMetricsService
 from .training_phase_service import TrainingPhaseService
+from .result_publish import ResultPublishError, StaleResultError, publish_missing_error
 from .training_plan_store import TrainingPlanStore
 
 PLAN_KIND = "plan_dashboard"
@@ -120,14 +122,7 @@ class PlanDashboardService:
         return f"{day.isoformat()}|weeks={mesocycle_weeks}"
 
     def stored_weekly(self, day: date) -> Optional[Dict[str, Any]]:
-        store = TrainingPlanStore(self.db)
-        stored = store.get_active_plan(day)
-        if stored:
-            return stored
-        monday = _week_start(day)
-        if monday != day:
-            return store.get_active_plan(monday)
-        return store.get_active_plan()
+        return TrainingPlanStore(self.db).get_plan_for_date(day)
 
     def matching(self, cache_key: str, data_version: str) -> Optional[AnalysisResultSnapshot]:
         return (
@@ -156,10 +151,7 @@ class PlanDashboardService:
     def read_fast(self, day: date, *, mesocycle_weeks: int = 5, retry: bool = False) -> Dict[str, Any]:
         versions = collect_versions(self.db)
         key = self.cache_key(day, mesocycle_weeks)
-        try:
-            ready = self.matching(key, versions["data_version"])
-        except Exception:
-            ready = None
+        ready = self.matching(key, versions["data_version"])
         stored = self.stored_weekly(day)
         store = TrainingPlanStore(self.db)
         version_history: List[Dict[str, Any]] = []
@@ -208,24 +200,28 @@ class PlanDashboardService:
             job = RUNNER.submit(job_key, spec=spec, family=family, force=True)
         elif job is None or job.status == "CANCELLED":
             job = RUNNER.submit(job_key, spec=spec, family=family)
-        elif job.status == "COMPLETE":
+        elif job.status in {"FAILED", "TIMEOUT"}:
+            pass
+        elif job.status not in {"PENDING", "RUNNING", "RETRYING", "COMPLETE"}:
+            job = RUNNER.submit(job_key, spec=spec, family=family)
+
+        if job.status == "COMPLETE":
             ready = self.matching(key, versions["data_version"])
-            if ready and ready.payload:
+            if ready and isinstance(ready.payload, dict):
                 payload = dict(ready.payload)
                 payload["plan_status"] = "READY"
                 payload["cache_status"] = "hit"
                 return payload
+            job.error_type = job.error_type or "ResultNotPublished"
 
-        try:
-            previous = self.latest(key)
-        except Exception:
-            previous = None
+        previous = self.latest(key)
         pending_status = {
             "PENDING": "QUEUED",
             "RUNNING": "REFRESHING",
             "RETRYING": "REFRESHING",
             "FAILED": "FAILED",
             "TIMEOUT": "TIMEOUT",
+            "COMPLETE": "FAILED",
         }.get(job.status, "REFRESHING")
 
         vs_actual = {"days": [], "summary": None}
@@ -271,12 +267,50 @@ class PlanDashboardService:
         payload["last_successful_at"] = _iso(previous.calculated_at) if previous else None
         payload["data_version"] = versions["data_version"]
         if pending_status in {"FAILED", "TIMEOUT"}:
-            payload["error"] = {
-                "code": "PLAN_UPDATE_FAILED",
-                "message": "Kunne ikke oppdatere plandetaljene. Lagret ukeplan er fortsatt tilgjengelig.",
-                "retryable": True,
-            }
+            payload["error"] = (
+                publish_missing_error()
+                if job.error_type == "ResultNotPublished" or job.status == "COMPLETE"
+                else {
+                    "code": "PLAN_UPDATE_FAILED",
+                    "message": "Kunne ikke oppdatere plandetaljene. Lagret ukeplan er fortsatt tilgjengelig.",
+                    "retryable": True,
+                }
+            )
+            payload["result_data_version"] = previous.data_version if previous else None
         return payload
+
+    def wait_for_result(self, day: date, *, mesocycle_weeks: int = 5) -> Dict[str, Any]:
+        versions = collect_versions(self.db)
+        key = self.cache_key(day, mesocycle_weeks)
+        ready = self.matching(key, versions["data_version"])
+        if ready and isinstance(getattr(ready, "payload", None), dict):
+            payload = dict(ready.payload)
+            payload["plan_status"] = "READY"
+            payload["cache_status"] = "hit"
+            payload["last_successful_at"] = _iso(ready.calculated_at)
+            return payload
+        job_key = f"plan|{key}|{versions['data_version']}"
+        family = f"plan|{key}"
+        job = RUNNER.submit(
+            job_key,
+            spec={
+                "kind": "plan",
+                "day": day.isoformat(),
+                "mesocycle_weeks": mesocycle_weeks,
+                "versions": versions,
+            },
+            family=family,
+        )
+        RUNNER.wait(job)
+        ready = self.matching(key, versions["data_version"])
+        if ready and isinstance(getattr(ready, "payload", None), dict):
+            payload = dict(ready.payload)
+            payload["plan_status"] = "READY"
+            payload["cache_status"] = "computed"
+            payload["last_successful_at"] = _iso(ready.calculated_at)
+            payload["job_id"] = ready.job_id or job.job_id
+            return payload
+        return self.read_fast(day, mesocycle_weeks=mesocycle_weeks)
 
     def compute_and_store(
         self,
@@ -287,10 +321,7 @@ class PlanDashboardService:
     ) -> Dict[str, Any]:
         versions = versions or collect_versions(self.db)
         key = self.cache_key(day, mesocycle_weeks)
-        try:
-            existing = self.matching(key, versions["data_version"])
-        except Exception:
-            existing = None
+        existing = self.matching(key, versions["data_version"])
         if existing and isinstance(getattr(existing, "payload", None), dict):
             return dict(existing.payload)
 
@@ -339,16 +370,10 @@ class PlanDashboardService:
             plan_stability=plan_stability,
             source="stored" if stored else "missing",
         )
-        try:
-            current = collect_versions(self.db)
-        except Exception:
-            return payload
+        current = collect_versions(self.db)
         if current["data_version"] != versions["data_version"]:
-            return payload
-        try:
-            latest = self.latest(key)
-        except Exception:
-            return payload
+            raise StaleResultError("datagrunnlaget endret seg før publisering")
+        latest = self.latest(key)
         generation = 1 if latest is None else int(latest.generation or 0) + 1
         if latest is not None and latest.status == "READY":
             latest.status = "STALE"
@@ -370,9 +395,22 @@ class PlanDashboardService:
         try:
             self.db.add(row)
             self.db.commit()
-        except Exception:
+        except IntegrityError:
             self.db.rollback()
-            return payload
+            stored_row = self.matching(key, versions["data_version"])
+            if stored_row and isinstance(stored_row.payload, dict):
+                stored_payload = dict(stored_row.payload)
+                stored_payload["plan_status"] = "READY"
+                stored_payload["cache_status"] = "hit"
+                stored_payload["last_successful_at"] = _iso(stored_row.calculated_at)
+                return stored_payload
+            raise ResultPublishError("kunne ikke lagre planresultatet")
+        except SQLAlchemyError as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre planresultatet") from exc
+        except Exception as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre planresultatet") from exc
         payload = dict(payload)
         payload["plan_status"] = "READY"
         payload["cache_status"] = "computed"

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import styled from 'styled-components';
 import {
   Area,
@@ -207,22 +208,11 @@ export default function StressPage() {
   const [data, setData] = useState<StressData[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
-  const [activeFilter, setActiveFilter] = useState<string>('');
   const [showTrend, setShowTrend] = useState(true);
-
-  useEffect(() => {
-    // Sett standard tidsperiode (siste 30 dager) - VIKTIG: Vi er i 2024
-    const end = new Date();
-    const start = subDays(end, 30);
-    
-    console.log('Setting dates - Start:', format(start, 'yyyy-MM-dd'), 'End:', format(end, 'yyyy-MM-dd'));
-    
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter('30d');
-  }, []);
+  const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
+    vocabulary: 'day',
+    defaultPeriod: '30d',
+  });
 
   const fetchStressData = useCallback(async () => {
     setLoading(true);
@@ -245,12 +235,8 @@ export default function StressPage() {
     }
   }, [startDate, endDate, fetchStressData]);
 
-  const handleQuickFilter = (days: number, filterName: string) => {
-    const end = new Date();
-    const start = subDays(end, days);
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter(filterName);
+  const handleQuickFilter = (_days: number, filterName: string) => {
+    setPeriod(filterName);
   };
 
   const chartData = useMemo(() => {
@@ -323,7 +309,7 @@ export default function StressPage() {
           <Input
             type="date"
             value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+            onChange={(e) => setRange(e.target.value, endDate)}
             min="2020-01-01"
           />
         </FilterGroup>
@@ -333,7 +319,7 @@ export default function StressPage() {
           <Input
             type="date"
             value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+            onChange={(e) => setRange(startDate, e.target.value)}
             min="2020-01-01"
           />
         </FilterGroup>
@@ -369,11 +355,7 @@ export default function StressPage() {
           </QuickFilterButton>
           <QuickFilterButton
             $active={activeFilter === 'all'}
-            onClick={() => {
-              setStartDate('2020-01-01');
-              setEndDate(format(new Date(), 'yyyy-MM-dd'));
-              setActiveFilter('all');
-            }}
+            onClick={() => setPeriod('all')}
           >
             All historikk
           </QuickFilterButton>

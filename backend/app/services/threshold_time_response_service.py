@@ -810,7 +810,9 @@ def threshold_time_response(
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
 ) -> dict[str, Any]:
     started = time.perf_counter()
-    base = load_speed_response(db, as_of, months, target_hr_bpm)
+    # Én historikklesing dekker både TSS-belastningen og målingen nær LT2.
+    history = threshold_history_rows(db)
+    base = load_speed_response(db, as_of, months, target_hr_bpm, history=history)
     blocks_in = base["blocks"]
     activities: list[Activity] = []
     load_days: set[date] = set()
@@ -824,8 +826,6 @@ def threshold_time_response(
             for day in _days(date.fromisoformat(block["load_start"]), date.fromisoformat(block["load_end"]))
         }
         activities = [activity for activity in activities if activity_local_date(activity) in load_days]
-
-    history = threshold_history_rows(db) if activities else []
     series_map, fit_status, parquet_reads = load_fit_series_map(
         storage,
         [str(activity.activity_id) for activity in activities],

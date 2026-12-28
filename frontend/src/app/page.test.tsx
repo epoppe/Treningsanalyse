@@ -61,6 +61,7 @@ jest.mock("@/hooks/useTodayDashboard", () => ({
 
 jest.mock("@/hooks/useDashboard", () => ({
   useWhatChanged: () => ({ data: null }),
+  useDecisionHistoricalSupport: () => ({ data: null }),
 }));
 
 jest.mock("@/hooks/useAnalysisWorkspace", () => ({
@@ -123,6 +124,8 @@ describe("I dag uten coachingblokkering", () => {
     renderPage();
     expect(screen.getByText(/øvrige treningsdataene er tilgjengelige/)).toBeInTheDocument();
     expect(screen.getByText("Prøv igjen")).toBeInTheDocument();
+    expect(screen.getByText(/Viser tidligere anbefaling/)).toBeInTheDocument();
+    expect(screen.getByText(/ikke en ny anbefaling for dagens situasjon/)).toBeInTheDocument();
     expect(screen.getByText("Siste aktivitet")).toBeInTheDocument();
     expect(screen.getByText("Ukeplan")).toBeInTheDocument();
     todayState.data = { as_of: "2026-12-25", coaching_status: "REFRESHING" };

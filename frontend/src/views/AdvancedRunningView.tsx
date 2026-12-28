@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlState } from '@/hooks/useUrlState';
 import styled from 'styled-components';
 import {
   Line,
@@ -461,7 +462,13 @@ const modelQualityLabel = (quality?: string | null) => {
 };
 
 export default function AnalyticsPage() {
-  const [period, setPeriod] = useState<PeriodKey>('365');
+  const { get, pushParams } = useUrlState();
+  const periodParam = get('period');
+  const period: PeriodKey = periodParam === '90' || periodParam === '90d' ? '90'
+    : periodParam === '180' || periodParam === '6m' ? '180'
+    : periodParam === 'all' ? 'all'
+    : '365';
+  const setPeriod = (next: PeriodKey) => pushParams({ period: next });
   const [curveScope, setCurveScope] = useState<DurationCurveScope>('all_time');
   const [includeTreadmill, setIncludeTreadmill] = useState(false);
   const [loading, setLoading] = useState(true);

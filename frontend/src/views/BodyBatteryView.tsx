@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import { api } from '@/utils/api';
 import BodyBatteryChart from '@/components/BodyBatteryChart';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
-import { format, subDays, subMonths } from 'date-fns';
 import {
   MetricAlert,
   MetricDateField,
@@ -46,17 +46,10 @@ const BodyBatteryPage: React.FC = () => {
   const [statistics, setStatistics] = useState<BodyBatteryStatistics | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [activeFilter, setActiveFilter] = useState('30d');
-
-  useEffect(() => {
-    const end = new Date();
-    const start = subDays(end, 30);
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter('30d');
-  }, []);
+  const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
+    vocabulary: 'day',
+    defaultPeriod: '30d',
+  });
 
   const fetchBodyBatteryData = useCallback(async () => {
     setLoading(true);
@@ -87,12 +80,8 @@ const BodyBatteryPage: React.FC = () => {
     }
   }, [startDate, endDate, fetchBodyBatteryData, fetchStatistics]);
 
-  const handleQuickFilter = (days: number, filterName: string) => {
-    const end = new Date();
-    const start = subDays(end, days);
-    setStartDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(format(end, 'yyyy-MM-dd'));
-    setActiveFilter(filterName);
+  const handleQuickFilter = (_days: number, filterName: string) => {
+    setPeriod(filterName);
   };
 
   const formatScore = (value: number | null | undefined) =>
@@ -130,12 +119,7 @@ const BodyBatteryPage: React.FC = () => {
             </MetricPeriodChip>
             <MetricPeriodChip
               active={activeFilter === 'all'}
-              onClick={() => {
-                const end = new Date();
-                setStartDate(format(subMonths(end, 12), 'yyyy-MM-dd'));
-                setEndDate(format(end, 'yyyy-MM-dd'));
-                setActiveFilter('all');
-              }}
+              onClick={() => setPeriod('all')}
             >
               12 mnd
             </MetricPeriodChip>
@@ -146,8 +130,7 @@ const BodyBatteryPage: React.FC = () => {
               label="Fra dato"
               value={startDate}
               onChange={(v) => {
-                setStartDate(v);
-                setActiveFilter('custom');
+                setRange(v, endDate);
               }}
             />
             <MetricDateField
@@ -155,8 +138,7 @@ const BodyBatteryPage: React.FC = () => {
               label="Til dato"
               value={endDate}
               onChange={(v) => {
-                setEndDate(v);
-                setActiveFilter('custom');
+                setRange(startDate, v);
               }}
             />
             <MetricPrimaryButton onClick={fetchBodyBatteryData} disabled={loading}>

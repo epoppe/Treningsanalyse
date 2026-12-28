@@ -59,7 +59,7 @@ class PlanDashboardApiTests(unittest.TestCase):
         }
         with patch("app.services.plan_dashboard_service.TrainingPlanStore") as store_cls:
             store = store_cls.return_value
-            store.get_active_plan.return_value = weekly
+            store.get_plan_for_date.return_value = weekly
             store.list_versions.return_value = [
                 {
                     "version": 2,
@@ -99,10 +99,13 @@ class PlanDashboardApiTests(unittest.TestCase):
                                             "algorithm_version": "alg",
                                         },
                                     ):
-                                        client = TestClient(app)
-                                        res = client.get("/api/dashboard/plan", params={"wait": "true"})
-        self.assertEqual(res.status_code, 200)
-        body = res.json()
+                                        from datetime import date
+                                        from app.services.plan_dashboard_service import PlanDashboardService
+
+                                        body = PlanDashboardService(MagicMock(), MagicMock()).compute_and_store(
+                                            date(2026, 8, 18),
+                                            mesocycle_weeks=5,
+                                        )
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["source"], "stored")
         self.assertEqual(body["weekly_plan"]["sessions"][0]["type"], "threshold")
@@ -110,6 +113,18 @@ class PlanDashboardApiTests(unittest.TestCase):
         self.assertEqual(body["plan_adaptation"]["plan_status"], "keep")
         self.assertEqual(len(body["version_history"]), 1)
         self.assertIn("vs_actual", body)
+
+    def test_plan_wait_uses_background_job(self):
+        from app.main import app
+
+        self._override(app)
+        with patch("app.routers.dashboard.PlanDashboardService") as service_cls:
+            service_cls.return_value.wait_for_result.return_value = {"status": "ok", "plan_status": "READY"}
+            client = TestClient(app)
+            res = client.get("/api/dashboard/plan", params={"wait": "true"})
+        self.assertEqual(res.status_code, 200)
+        service_cls.return_value.wait_for_result.assert_called_once()
+        service_cls.return_value.compute_and_store.assert_not_called()
 
     def test_plan_open_does_not_build_or_activate_plan(self):
         from app.main import app
@@ -128,7 +143,7 @@ class PlanDashboardApiTests(unittest.TestCase):
              patch("app.services.plan_dashboard_service.collect_versions", return_value={"data_version": "v1"}), \
              patch("app.services.plan_dashboard_service.PlanVsActualService") as pva_cls, \
              patch("app.services.plan_dashboard_service.RUNNER") as runner:
-            store_cls.return_value.get_active_plan.return_value = weekly
+            store_cls.return_value.get_plan_for_date.return_value = weekly
             store_cls.return_value.list_versions.return_value = []
             pva_cls.return_value.compare.return_value = {"days": [], "summary": {}}
             runner.get.return_value = None

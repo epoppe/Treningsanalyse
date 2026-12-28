@@ -109,6 +109,9 @@ Thumbs.db
 !frontend/src/content/analysisAreas.test.ts
 !frontend/src/components/analysis/AnalysisAreaPage.test.tsx
 !frontend/src/components/analysis/DeepDive.test.tsx
+!frontend/src/lib/displayPeriod.test.ts
+!frontend/src/content/analysisFilters.test.ts
+!frontend/src/hooks/useDisplayPeriod.test.ts
 *.spec.js
 *.spec.ts
 
@@ -274,6 +277,7 @@ test_*.py
 !backend/tests/test_sqlite_desktop.py
 !backend/tests/test_packaged_readonly_config.py
 !backend/tests/test_factor_relationships.py
+!backend/tests/test_followup_publish_queue.py
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md

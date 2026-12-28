@@ -215,13 +215,8 @@ def get_today_dashboard(
 ) -> dict:
     """Single summary payload for the Today cockpit."""
     day = target_date or date.today()
-    historical = target_date is not None and target_date != date.today()
     try:
         service = DashboardSnapshotService(db, storage)
-        if historical:
-            with measure_phase("dashboard"):
-                payload = service.compute_today_payload(day, persist=persist)
-            return payload
         if wait or persist:
             with measure_phase("dashboard"):
                 payload = service.wait_for_result(day, persist=persist)
@@ -514,7 +509,7 @@ def get_plan_dashboard(
     try:
         service = PlanDashboardService(db, storage)
         if wait:
-            return service.compute_and_store(day, mesocycle_weeks=mesocycle_weeks)
+            return service.wait_for_result(day, mesocycle_weeks=mesocycle_weeks)
         return service.read_fast(day, mesocycle_weeks=mesocycle_weeks)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

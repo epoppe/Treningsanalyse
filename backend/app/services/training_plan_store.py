@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -132,6 +132,27 @@ class TrainingPlanStore:
         if week_start is not None:
             query = query.filter(TrainingPlan.week_start == week_start)
         plan = query.order_by(TrainingPlan.created_at.desc(), TrainingPlan.id.desc()).first()
+        return self._to_dict(plan) if plan else None
+
+    def get_plan_for_date(self, day: date) -> Optional[Dict[str, Any]]:
+        """Planen som gjelder for en dato.
+
+        En aktiv plan gjelder fra sin egen week_start og ut den kalenderuken
+        (mandag–søndag) som week_start ligger i. Planer fra andre uker brukes ikke.
+        """
+        monday = day - timedelta(days=day.weekday())
+        sunday = monday + timedelta(days=6)
+        plan = (
+            self.db.query(TrainingPlan)
+            .filter(
+                TrainingPlan.is_active.is_(True),
+                TrainingPlan.week_start >= monday,
+                TrainingPlan.week_start <= day,
+                TrainingPlan.week_start <= sunday,
+            )
+            .order_by(TrainingPlan.created_at.desc(), TrainingPlan.id.desc())
+            .first()
+        )
         return self._to_dict(plan) if plan else None
 
     def get_plan(self, plan_id: int) -> Optional[Dict[str, Any]]:

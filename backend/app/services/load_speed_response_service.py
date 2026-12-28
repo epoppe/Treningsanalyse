@@ -312,6 +312,7 @@ def load_speed_response(
     as_of: date,
     months: int = DEFAULT_MONTHS,
     target_hr_bpm: float = DEFAULT_TARGET_HR_BPM,
+    history: Optional[list] = None,
 ) -> dict[str, Any]:
     if months not in ALLOWED_HISTORY_MONTHS:
         raise ValueError("months må være 3, 6, 12, 24 eller 36")
@@ -322,7 +323,11 @@ def load_speed_response(
     window = history_window(as_of, months)
     blocks = analysis_blocks(window["start"], window["end"])
     observations = load_speed_observations(db, as_of, window["start"], window["end"])["observations"]
-    daily = TrainingStressService(db).daily_load(window["start"], window["end"]) if blocks else []
+    daily = (
+        TrainingStressService(db).daily_load(window["start"], window["end"], history=history)
+        if blocks
+        else []
+    )
     daily_by_date = {row["date"]: row for row in daily}
 
     payloads = [

@@ -112,7 +112,7 @@ class DashboardFastPathTests(unittest.TestCase):
     def test_week_endpoint_uses_store_only(self):
         service = DashboardSnapshotService(self.db, self.storage)
         with patch("app.services.dashboard_snapshot_service.TrainingPlanStore") as store:
-            store.return_value.get_active_plan.return_value = {
+            store.return_value.get_plan_for_date.return_value = {
                 "plan_id": 1, "version": 2, "week_objective": "Rolig uke", "sessions": [{"type": "easy_run"}],
             }
             week = service.light_week(date.today())

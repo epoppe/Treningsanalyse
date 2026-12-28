@@ -61,7 +61,9 @@ Gamle ruter videresendes til kanonisk visning og beholder øvrige query-parametr
 
 `/segmenter` og konkrete aktivitets-, segment- og sammenligningslenker er uendret.
 
-Visningsskifte beholder øvrige query-parametre, for eksempel `period`. Klikk på en dato i utviklingsgrafen åpner belastningshistorikken med samme uke.
+Visningsskifte beholder kompatible filtre. `period` oversettes når målvisningen bruker et annet periodeordforråd, og filtre som `metrics` fjernes når de ikke betyr det samme. `/analyse?tab=historikk&period=90d` blir `/analyse/belastning?visning=historikk&period=90d`. Klikk på en dato i utviklingsgrafen åpner belastningshistorikken med samme uke.
+
+Søvn, HRV, stress, Body Battery og treningsbelastning leser `period`, `from` og `to` fra URL. Oppfriskning, direkte lenke og tilbake/frem gjenskaper samme periode.
 
 ## Datalasting
 
@@ -113,5 +115,5 @@ Delt opp eller gjenbrukt:
 ## Begrensninger
 
 - Tom database viser manglende grunnlag. Reelle treningsøkter er ikke kontrollert i dette miljøet.
-- Periodevalg oppdaterer URL med `replace`, så oppfriskning beholder valget. Tilbakeknappen går til forrige visning, ikke til forrige periodebrikke.
+- Periodebrikker skriver `period` med `push`, så tilbake/frem kan gå til forrige periode. Egne datoer bruker `replace`.
 - Noen eksisterende analysekort viser fortsatt interne gruppenavn som `LOAD · RECOVERY` ved siden av den norske forklaringen.

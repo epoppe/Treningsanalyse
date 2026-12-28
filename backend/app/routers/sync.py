@@ -381,19 +381,16 @@ async def _schedule_post_sync_repair(activity_ids, start_date, end_date, storage
         if not started.get("reused"):
             job_id = started["job_id"]
 
-            def _run() -> None:
-                worker = SessionLocal()
-                try:
-                    worker_service = DataRepairService(
-                        worker,
-                        garmin_client=None if lock_held else garmin_client,
-                        storage=storage,
-                    )
-                    asyncio.run(worker_service.execute_job(job_id))
-                finally:
-                    worker.close()
-
-            await asyncio.to_thread(_run)
+            worker = SessionLocal()
+            try:
+                worker_service = DataRepairService(
+                    worker,
+                    garmin_client=None if lock_held else garmin_client,
+                    storage=storage,
+                )
+                await worker_service.execute_job(job_id)
+            finally:
+                worker.close()
     except Exception:
         logger.exception("Etterfølgende datareparasjon feilet")
     finally:
