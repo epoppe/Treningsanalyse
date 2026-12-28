@@ -60,6 +60,8 @@ export const ANALYSIS_AREAS: AnalysisArea[] = [
     views: [
       { id: "oversikt", label: "Oversikt", description: "Restitusjon over tid" },
       { id: "sovn", label: "Søvn", description: "Søvn og restitusjon" },
+      { id: "natt", label: "Natt", description: "Søvnforløp, puls og HRV for én natt" },
+      { id: "dogn", label: "Døgn", description: "Puls, stress, Body Battery og aktivitet for ett døgn" },
       { id: "hrv", label: "HRV", description: "Hjertefrekvensvariasjon" },
       { id: "hvilepuls", label: "Hvilepuls", description: "Hvilepuls i eksisterende visninger" },
       { id: "stress", label: "Stress", description: "Daglig stressnivå" },

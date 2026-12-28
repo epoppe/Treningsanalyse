@@ -21,6 +21,7 @@ from ..database.models.health_data_missing import HealthDataMissing
 from ..services.health_data_missing_helpers import clear_health_data_missing, missing_dates_to_fetch
 from ..services.sleep_data_mapping import apply_sleep_data_to_row
 from ..services.sleep_range_read import read_sleep_range
+from ..services.health_timeline_read import TimelineRequestError, TimelineResponse, read_health_timeline
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -66,6 +67,22 @@ async def get_lactate_threshold_history(
         }
         for record in records
     ]
+
+@router.get("/timeline", response_model=TimelineResponse)
+def get_health_timeline(
+    mode: str = Query(..., description="night eller day"),
+    date: date = Query(..., description="Oppvåkningsdato for natt, lokal kalenderdato for døgn"),
+    timezone: Optional[str] = Query(None, description="IANA-tidssone. Standard er konfigurert aktivitetstidssone."),
+    tracks: Optional[str] = Query(None, description="Kommaseparerte spor. Utelates for standardspor."),
+    db: Session = Depends(get_db),
+):
+    """Les én natt eller ett døgn fra lokal lagring. Ingen Garmin-kall og ingen skriving."""
+    selected = [item.strip() for item in tracks.split(",") if item.strip()] if tracks else None
+    try:
+        return read_health_timeline(db, mode=mode, day=date, timezone_name=timezone, tracks=selected)
+    except TimelineRequestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 # Range-endepunkter først (unngå kollisjon med {request_date})
 

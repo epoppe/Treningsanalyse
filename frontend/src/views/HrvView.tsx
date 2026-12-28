@@ -3,6 +3,7 @@
 import HrvChart from '@/components/HrvChart';
 import { useHrvData } from '@/hooks/useHealthData';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
+import Link from 'next/link';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import {
   MetricAlert,
@@ -104,6 +105,11 @@ export default function HrvPage() {
       </MetricFilterCard>
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
+      {endDate ? (
+        <p className="text-sm">
+          <Link className="underline" href={`/analyse/restitusjon?visning=natt&date=${endDate}`}>Se natt for {endDate}</Link>
+        </p>
+      ) : null}
 
       {!loading && !error && hrvData.length > 0 ? (
         <HrvChart

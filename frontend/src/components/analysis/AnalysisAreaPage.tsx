@@ -30,6 +30,7 @@ const SleepView = dynamic(() => import("@/views/SleepView"), { loading: () => <A
 const BodyBatteryView = dynamic(() => import("@/views/BodyBatteryView"), { loading: () => <AnalysisSkeleton className="h-72" /> });
 const StressView = dynamic(() => import("@/views/StressView"), { loading: () => <AnalysisSkeleton className="h-72" /> });
 const ReadinessView = dynamic(() => import("@/views/ReadinessView"), { loading: () => <AnalysisSkeleton className="h-72" /> });
+const NightDayView = dynamic(() => import("@/views/NightDayView"), { loading: () => <AnalysisSkeleton className="h-72" /> });
 const FactorRelationshipsView = dynamic(() => import("@/views/FactorRelationshipsView"), { loading: () => <AnalysisSkeleton className="h-72" /> });
 const PersonalBaselines = dynamic(() => import("@/components/analysis/PersonalBaselines"));
 const SegmentSpeedAtHr = dynamic(() => import("@/components/analysis/SegmentSpeedAtHr"));
@@ -145,6 +146,8 @@ function IntensityLoader() {
 
 function RecoveryBody({ view }: { view: string }) {
   if (view === "sovn") return <SleepView />;
+  if (view === "natt") return <NightDayView mode="night" />;
+  if (view === "dogn") return <NightDayView mode="day" />;
   if (view === "hrv") return <HrvView />;
   if (view === "stress") return <StressView />;
   if (view === "body-battery") return <BodyBatteryView />;

@@ -65,6 +65,8 @@ Visningsskifte beholder kompatible filtre. `period` oversettes når målvisninge
 
 Søvn, HRV, stress, Body Battery og treningsbelastning leser `period`, `from` og `to` fra URL. Oppfriskning, direkte lenke og tilbake/frem gjenskaper samme periode.
 
+Natt og døgn ligger i Restitusjon som `?visning=natt` og `?visning=dogn`. Valgt dato ligger i `date`. Valgfrie spor ligger i `spor`, og tidssone kan settes med `sone`. Klikk på en dato i søvn- eller HRV-grafen åpner natten. Klikk på en dato i stress- eller Body Battery-grafen åpner døgnet. Gamle lenker til søvn, HRV, stress og Body Battery er uendret. Se `docs/NIGHT_DAY_VIEW.md`.
+
 ## Datalasting
 
 Målt på produksjonsbygg (`next start`) med tom lokal database. Tallene er unike `/api`-kall etter at visningen er åpnet.

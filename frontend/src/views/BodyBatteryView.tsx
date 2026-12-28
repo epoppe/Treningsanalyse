@@ -149,6 +149,11 @@ const BodyBatteryPage: React.FC = () => {
       </MetricFilterCard>
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
+      {endDate ? (
+        <p className="text-sm">
+          <a className="underline" href={`/analyse/restitusjon?visning=dogn&date=${endDate}`}>Se døgn for {endDate}</a>
+        </p>
+      ) : null}
 
       {statistics ? (
         <MetricStatGrid>
