@@ -405,6 +405,21 @@ export default function StressPage() {
         </StatsContainer>
       )}
 
+      {endDate ? (
+        <p className="text-sm">
+          <a className="underline" href={`/analyse/restitusjon?visning=dogn&date=${endDate}`}>Se døgn for {endDate}</a>
+        </p>
+      ) : null}
+      {data.length ? (
+        <p className="flex flex-wrap gap-2 text-sm">
+          {data.map((item) => (
+            <a key={item.date} className="underline" href={`/analyse/restitusjon?visning=dogn&date=${String(item.date).slice(0, 10)}`}>
+              {String(item.date).slice(0, 10)}
+            </a>
+          ))}
+        </p>
+      ) : null}
+
       {loading ? (
         <LoadingContainer>
           Laster stress-data...
@@ -424,6 +439,10 @@ export default function StressPage() {
               <ComposedChart
                 data={chartData}
                 margin={CHART_MARGIN.labeled}
+                onClick={(state) => {
+                  const day = state?.activePayload?.[0]?.payload?.fullDate;
+                  if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=dogn&date=${day.slice(0, 10)}`);
+                }}
               >
                 <defs>
                   <linearGradient id="gridGradient" x1="0" y1="0" x2="0" y2="1">

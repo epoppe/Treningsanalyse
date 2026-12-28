@@ -187,6 +187,11 @@ export default function SovnPage() {
       </MetricFilterCard>
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
+      {endDate ? (
+        <p className="text-sm">
+          <Link className="underline" href={`/analyse/restitusjon?visning=natt&date=${endDate}`}>Se natt for {endDate}</Link>
+        </p>
+      ) : null}
 
       {coverage && coverage.missingCount > 0 ? (
         <MetricAlert>
@@ -194,6 +199,8 @@ export default function SovnPage() {
           Tilgjengelige netter vises likevel. Manglende søvnscore betyr ikke at natten mangler.
           {" "}
           <Link href="/synkronisering" className="underline">Etterfyll via synkronisering</Link>
+          {" · "}
+          <Link href={`/analyse/restitusjon?visning=natt&date=${endDate || ""}`} className="underline">Se natt</Link>
           {" "}eller reparasjon.
         </MetricAlert>
       ) : null}
@@ -224,7 +231,14 @@ export default function SovnPage() {
           <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px">
             <div className="h-[400px]">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={CHART_MARGIN.default}>
+                <LineChart
+                  data={chartData}
+                  margin={CHART_MARGIN.default}
+                  onClick={(state) => {
+                    const day = state?.activePayload?.[0]?.payload?.date || state?.activeLabel;
+                    if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=natt&date=${day.slice(0, 10)}`);
+                  }}
+                >
                   <ThemedCartesianGrid />
                   <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
                   <ThemedYAxis yAxisId="left" label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />

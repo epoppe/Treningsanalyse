@@ -211,7 +211,14 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
 
       <div className="h-[420px]">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={chartData} margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}>
+        <ComposedChart
+          data={chartData}
+          margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}
+          onClick={(state) => {
+            const day = state?.activePayload?.[0]?.payload?.date || state?.activeLabel;
+            if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=natt&date=${day.slice(0, 10)}`);
+          }}
+        >
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
             dataKey="date" 

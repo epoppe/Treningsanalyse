@@ -136,7 +136,14 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
     <LegacyChartFrame title={title} height="480px">
       <div className="h-[400px]">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataForChart} margin={CHART_MARGIN.legacy}>
+        <LineChart
+          data={dataForChart}
+          margin={CHART_MARGIN.legacy}
+          onClick={(state) => {
+            const day = state?.activePayload?.[0]?.payload?.date || state?.activeLabel;
+            if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=dogn&date=${day.slice(0, 10)}`);
+          }}
+        >
           <ThemedCartesianGrid />
           <ThemedXAxis
             dataKey="date"

@@ -65,6 +65,14 @@ export function DataRepairPanel() {
   useEffect(() => {
     const stored = window.sessionStorage.getItem(JOB_STORAGE_KEY);
     if (stored) setJobId(stored);
+    const params = new URLSearchParams(window.location.search);
+    const start = params.get("start_date");
+    const end = params.get("end_date");
+    if (start && end) {
+      setPeriod("custom");
+      setCustomStart(start);
+      setCustomEnd(end);
+    }
   }, []);
 
   const statusQuery = useQuery({
@@ -91,6 +99,7 @@ export function DataRepairPanel() {
       queryClient.invalidateQueries({ queryKey: activityKeys.all });
       queryClient.invalidateQueries({ queryKey: todayKeys.all });
       queryClient.invalidateQueries({ queryKey: ["analysis"] });
+      queryClient.invalidateQueries({ queryKey: ["health", "timeline"] });
       queryClient.invalidateQueries({ queryKey: ["records"] });
     }
   }, [queryClient, statusQuery.data]);

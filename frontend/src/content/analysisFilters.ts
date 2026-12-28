@@ -4,7 +4,7 @@ import { translatePeriod } from "@/lib/displayPeriod";
 const WORKSPACE_VIEWS = new Set(["oversikt", "utvikling", "intensitet", "historikk"]);
 const MONTH_VIEWS = new Set(["sovn", "hrv", "hvilepuls", "training-stress", "lopsokonomi", "vo2max", "avansert"]);
 const DAY_VIEWS = new Set(["stress", "body-battery"]);
-const DATE_VIEWS = new Set(["dagsform"]);
+const DATE_VIEWS = new Set(["dagsform", "natt", "dogn"]);
 
 const SHARED = ["visning"];
 
@@ -26,6 +26,10 @@ function allowedKeys(viewId: string): Set<string> {
     keys.add("to");
   }
   if (DATE_VIEWS.has(viewId)) keys.add("date");
+  if (viewId === "natt" || viewId === "dogn") {
+    keys.add("spor");
+    keys.add("sone");
+  }
   if (viewId === "rekorder") {
     keys.add("tab");
     keys.add("distance");

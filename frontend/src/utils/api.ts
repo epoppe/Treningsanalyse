@@ -263,6 +263,12 @@ const healthApi = {
   
   getHrvRange: (startDate: string, endDate: string) =>
     apiCall('get', `/health/hrv/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getHealthTimeline: (mode: string, date: string, timeZone: string, tracks: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ mode, date });
+    if (timeZone) params.set("timezone", timeZone);
+    if (tracks) params.set("tracks", tracks);
+    return apiCall('get', `/health/timeline?${params.toString()}`, { signal });
+  },
 };
 
 export interface BodyBatteryByActivityResponse {

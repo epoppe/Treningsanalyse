@@ -84,6 +84,8 @@ Thumbs.db
 *.test.js
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
+!frontend/src/lib/nightDay.test.ts
+!frontend/src/views/NightDayView.test.tsx
 !frontend/src/utils/activityComparison.test.ts
 !frontend/src/utils/activityComparisonDistance.test.ts
 !frontend/src/utils/activityComparisonSelection.test.ts
@@ -278,6 +280,7 @@ test_*.py
 !backend/tests/test_packaged_readonly_config.py
 !backend/tests/test_factor_relationships.py
 !backend/tests/test_followup_publish_queue.py
+!backend/tests/test_health_timeline.py
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md
@@ -354,6 +357,7 @@ test_*.py
 !docs/DATA_REPAIR.md
 !docs/DATA_DEPENDENCIES.md
 !docs/GARMIN_BACKFILL.md
+!docs/NIGHT_DAY_VIEW.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/
