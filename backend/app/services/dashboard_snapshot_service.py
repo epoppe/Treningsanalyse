@@ -8,9 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
-from ..config import settings
 from ..database.models.dashboard_snapshot import DashboardSnapshot
-from ..database.session import SessionLocal
 from ..storage import DataStorage
 from .coaching_job_runner import MAX_JOB_SECONDS, RUNNER
 from .coaching_orchestrator import CoachingOrchestrator
@@ -108,7 +106,7 @@ class DashboardSnapshotService:
         payload: Dict[str, Any] = {
             "as_of": day.isoformat(),
             "generated_at": None,
-            "status": "pending" if status in {"MISSING", "REFRESHING"} else status.lower(),
+            "status": "pending" if status in {"MISSING", "REFRESHING", "QUEUED"} else status.lower(),
             "coaching_status": status,
             "cache_status": "miss" if previous is None else "stale",
             "data_version": versions["data_version"],
@@ -137,14 +135,41 @@ class DashboardSnapshotService:
                 }
             )
             return stale
+        if previous and previous.payload and status in {"FAILED", "TIMEOUT"}:
+            kept = dict(previous.payload)
+            kept.update(
+                {
+                    "coaching_status": status,
+                    "cache_status": "stale",
+                    "job_id": job_id,
+                    "last_successful_at": _iso(previous.calculated_at),
+                    "data_quality_overview": quality or previous.payload.get("data_quality_overview"),
+                    "weekly_plan": payload["weekly_plan"] if week.get("sessions") else previous.payload.get("weekly_plan"),
+                    "error": {
+                        "code": "COACHING_TIMEOUT" if status == "TIMEOUT" else "COACHING_CALCULATION_FAILED",
+                        "message": (
+                            "Anbefalingen ble avbrutt etter tidsavbrudd. De øvrige treningsdataene er tilgjengelige."
+                            if status == "TIMEOUT"
+                            else "Kunne ikke oppdatere treningsanbefalingen. De øvrige treningsdataene er tilgjengelige."
+                        ),
+                        "retryable": True,
+                        "last_successful_at": _iso(previous.calculated_at),
+                    },
+                }
+            )
+            return kept
         if error_type:
             payload["error"] = {
-                "code": "COACHING_CALCULATION_FAILED",
-                "message": "Kunne ikke oppdatere treningsanbefalingen.",
+                "code": "COACHING_TIMEOUT" if status == "TIMEOUT" else "COACHING_CALCULATION_FAILED",
+                "message": (
+                    "Anbefalingen ble avbrutt etter tidsavbrudd. De øvrige treningsdataene er tilgjengelige."
+                    if status == "TIMEOUT"
+                    else "Kunne ikke oppdatere treningsanbefalingen. De øvrige treningsdataene er tilgjengelige."
+                ),
                 "retryable": True,
                 "last_successful_at": payload["last_successful_at"],
             }
-            payload["coaching_status"] = "FAILED"
+            payload["coaching_status"] = status
             payload["status"] = "error"
         return payload
 
@@ -163,40 +188,118 @@ class DashboardSnapshotService:
             return payload
 
         previous = self.latest(day, "persist") or self.latest(day, mode)
-        persist_key = f"{day.isoformat()}|persist|{versions['data_version']}"
+        persist_key = self._job_key(day, persist=True, data_version=versions["data_version"])
+        preview_key = self._job_key(day, persist=False, data_version=versions["data_version"])
         running_persist = RUNNER.get(persist_key)
-        if running_persist and running_persist.status in {"PENDING", "RUNNING"}:
-            job = running_persist
+        existing = running_persist if persist else (running_persist or RUNNER.get(preview_key))
+        if existing and existing.status in {"PENDING", "RUNNING", "RETRYING"}:
+            job = existing
+        elif existing and existing.status in {"FAILED", "TIMEOUT"}:
+            job = existing
+        elif existing and existing.status == "COMPLETE":
+            ready = self.matching_any_mode(day, versions["data_version"])
+            if ready and ready.payload:
+                payload = dict(ready.payload)
+                payload["coaching_status"] = "READY"
+                payload["cache_status"] = "hit"
+                payload["data_version"] = versions["data_version"]
+                payload["last_successful_at"] = _iso(ready.calculated_at)
+                payload["job_id"] = ready.job_id
+                return payload
+            job = existing
         else:
             job = self.schedule(day, persist=persist, versions=versions)
         mark_job(job.job_id)
+        if job.status in {"FAILED", "TIMEOUT"}:
+            mark_cache("failed")
+            failed = self.pending_payload(
+                day,
+                status="FAILED" if job.status == "FAILED" else "TIMEOUT",
+                versions=versions,
+                previous=previous,
+                job_id=job.job_id,
+                error_type=job.error_type,
+            )
+            failed["next_retry_at"] = _iso(job.next_retry_at)
+            failed["attempts"] = job.attempts
+            return failed
         if previous and previous.status == "READY" and previous.payload:
             mark_cache("stale")
-            return self.pending_payload(
+            stale = self.pending_payload(
                 day,
                 status="STALE",
                 versions=versions,
                 previous=previous,
                 job_id=job.job_id,
             )
-        if job.status == "FAILED":
-            mark_cache("failed")
-            return self.pending_payload(
-                day,
-                status="FAILED",
-                versions=versions,
-                previous=previous,
-                job_id=job.job_id,
-                error_type=job.error_type,
-            )
+            stale["queue_wait_ms"] = job.queue_wait_ms
+            return stale
         mark_cache("miss")
-        return self.pending_payload(
+        pending = self.pending_payload(
             day,
-            status="REFRESHING",
+            status="QUEUED" if job.status == "PENDING" else "REFRESHING",
             versions=versions,
             previous=previous,
             job_id=job.job_id,
         )
+        pending["queue_wait_ms"] = job.queue_wait_ms
+        return pending
+
+    def status_only(self, day: date, *, persist: bool = False) -> Dict[str, Any]:
+        versions = collect_versions(self.db)
+        ready = self.matching_any_mode(day, versions["data_version"])
+        if ready and ready.payload:
+            return {
+                "as_of": day.isoformat(),
+                "coaching_status": "READY",
+                "cache_status": "hit",
+                "job_id": ready.job_id,
+                "last_successful_at": _iso(ready.calculated_at),
+                "data_version": versions["data_version"],
+            }
+        persist_key = self._job_key(day, persist=True, data_version=versions["data_version"])
+        preview_key = self._job_key(day, persist=persist, data_version=versions["data_version"])
+        job = RUNNER.get(persist_key) or RUNNER.get(preview_key)
+        previous = self.latest(day, "persist") or self.latest(day, "preview")
+        if job is None:
+            return {
+                "as_of": day.isoformat(),
+                "coaching_status": "MISSING" if previous is None else "STALE",
+                "cache_status": "miss" if previous is None else "stale",
+                "job_id": None,
+                "last_successful_at": _iso(previous.calculated_at) if previous else None,
+                "data_version": versions["data_version"],
+            }
+        status_map = {
+            "PENDING": "QUEUED",
+            "RUNNING": "REFRESHING",
+            "RETRYING": "REFRESHING",
+            "FAILED": "FAILED",
+            "TIMEOUT": "TIMEOUT",
+            "COMPLETE": "READY",
+            "CANCELLED": "MISSING",
+        }
+        return {
+            "as_of": day.isoformat(),
+            "coaching_status": status_map.get(job.status, job.status),
+            "cache_status": "stale" if previous and previous.payload else "miss",
+            "job_id": job.job_id,
+            "last_successful_at": _iso(previous.calculated_at) if previous and previous.payload else None,
+            "data_version": versions["data_version"],
+            "error_type": job.error_type,
+            "attempts": job.attempts,
+            "next_retry_at": _iso(job.next_retry_at),
+            "queue_wait_ms": job.queue_wait_ms,
+            "compute_ms": job.compute_ms,
+        }
+
+    def retry(self, day: date, *, persist: bool = False) -> Dict[str, Any]:
+        versions = collect_versions(self.db)
+        key = self._job_key(day, persist=persist, data_version=versions["data_version"])
+        job = RUNNER.retry(key)
+        if job is None:
+            job = self.schedule(day, persist=persist, versions=versions, force=True)
+        return self.status_only(day, persist=persist)
 
     def wait_for_result(self, day: date, *, persist: bool) -> Dict[str, Any]:
         versions = collect_versions(self.db)
@@ -219,25 +322,39 @@ class DashboardSnapshotService:
             payload.setdefault("cache_status", "computed")
             payload.setdefault("job_id", finished.job_id)
             return payload
-        if finished.status == "FAILED":
+        if finished.status in {"FAILED", "TIMEOUT"}:
             raise RuntimeError(finished.error_type or "CoachingJobFailed")
         return self.read_or_schedule(day, persist=persist)
 
-    def schedule(self, day: date, *, persist: bool, versions: Optional[Dict[str, str]] = None):
-        versions = versions or collect_versions(self.db)
+    def _job_key(self, day: date, *, persist: bool, data_version: str) -> str:
         mode = "persist" if persist else "preview"
-        key = f"{day.isoformat()}|{mode}|{versions['data_version']}"
+        return f"{day.isoformat()}|{mode}|{data_version}"
 
-        def worker() -> Dict[str, Any]:
-            db = SessionLocal()
-            try:
-                storage = DataStorage(settings.DATA_DIR)
-                service = DashboardSnapshotService(db, storage)
-                return service.compute_and_store(day, persist=persist, versions=versions)
-            finally:
-                db.close()
-
-        return RUNNER.submit(key, worker)
+    def schedule(
+        self,
+        day: date,
+        *,
+        persist: bool,
+        versions: Optional[Dict[str, str]] = None,
+        force: bool = False,
+    ):
+        versions = versions or collect_versions(self.db)
+        persist_ready = self.matching(day, "persist", versions["data_version"])
+        if not persist and persist_ready and persist_ready.payload:
+            key = self._job_key(day, persist=True, data_version=versions["data_version"])
+            existing = RUNNER.get(key)
+            if existing:
+                return existing
+        mode = "persist" if persist else "preview"
+        key = self._job_key(day, persist=persist, data_version=versions["data_version"])
+        family = f"{day.isoformat()}|{mode}"
+        spec = {
+            "kind": "coaching",
+            "day": day.isoformat(),
+            "persist": persist,
+            "versions": versions,
+        }
+        return RUNNER.submit(key, spec=spec, family=family, force=force)
 
     def compute_today_payload(self, day: date, *, persist: bool) -> Dict[str, Any]:
         with measure_phase("coaching"):

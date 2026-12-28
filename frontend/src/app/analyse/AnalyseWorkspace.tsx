@@ -34,6 +34,7 @@ import {
   useTrainingResponse,
   useWeekExplorer,
 } from "@/hooks/useAnalysisWorkspace";
+import { analysisApi } from "@/analysis/analysisApi";
 import { normalizeRange, rangeToPeriod } from "@/lib/analysisRange";
 import type { AnalysisPreset } from "@/types/analysis";
 
@@ -136,7 +137,25 @@ function UtviklingPanel() {
         {development.isFetching && !development.isLoading ? (
           <p className="mt-2 text-xs text-slate-500" role="status">Oppdaterer utviklingen i bakgrunnen…</p>
         ) : null}
-        {development.data ? (
+        {development.data?.analysis_status === "REFRESHING" || development.data?.analysis_status === "QUEUED" || development.data?.analysis_status === "STALE" ? (
+          <p className="mt-2 text-xs text-slate-500" role="status">
+            Utviklingsanalysen oppdateres.
+            {development.data.last_successful_at ? ` Sist beregnet: ${development.data.last_successful_at}.` : ""}
+          </p>
+        ) : null}
+        {development.data?.analysis_status === "FAILED" || development.data?.analysis_status === "TIMEOUT" ? (
+          <div className="mt-2">
+            <AnalysisError
+              title="Kunne ikke oppdatere utviklingen"
+              description={development.data.error?.message || "Øvrige analysedata er fortsatt tilgjengelige."}
+              onRetry={async () => {
+                await analysisApi.retryDevelopment(panelPeriod, !brushRange, selectedRange);
+                await development.refetch();
+              }}
+            />
+          </div>
+        ) : null}
+        {development.data?.domains?.length ? (
           <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4">
             {development.data.domains.map((d) => (
               <TrendSummaryCard key={d.domain} domain={d} />

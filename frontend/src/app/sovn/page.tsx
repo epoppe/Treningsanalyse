@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, subMonths, startOfYear } from 'date-fns';
 import { nb } from 'date-fns/locale';
+import Link from 'next/link';
 import { useSleepData } from '../../hooks/useHealthData';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import SleepScoreChart from '../../components/SleepScoreChart';
@@ -84,6 +85,20 @@ export default function SovnPage() {
       ? [...(sleepData as any[])].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       : []
   ), [sleepData]);
+
+  const coverage = useMemo(() => {
+    if (!startDate || !endDate) return null;
+    const stored = new Set(days.map((d) => d.date));
+    const missing: string[] = [];
+    const cursor = new Date(`${startDate}T12:00:00`);
+    const end = new Date(`${endDate}T12:00:00`);
+    while (cursor <= end) {
+      const iso = format(cursor, "yyyy-MM-dd");
+      if (!stored.has(iso)) missing.push(iso);
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return { missingCount: missing.length, storedCount: days.length };
+  }, [days, startDate, endDate]);
 
   const handlePeriodChange = (period: string) => {
     const today = new Date();
@@ -211,7 +226,17 @@ export default function SovnPage() {
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
 
-      {loading ? (
+      {coverage && coverage.missingCount > 0 ? (
+        <MetricAlert>
+          {coverage.missingCount} {coverage.missingCount === 1 ? "dag mangler" : "dager mangler"} lagret søvn i perioden.
+          Tilgjengelige netter vises likevel. Manglende søvnscore betyr ikke at natten mangler.
+          {" "}
+          <Link href="/synkronisering" className="underline">Etterfyll via synkronisering</Link>
+          {" "}eller reparasjon.
+        </MetricAlert>
+      ) : null}
+
+      {loading && days.length === 0 ? (
         <MetricLoading>Laster søvndata...</MetricLoading>
       ) : (
         <>

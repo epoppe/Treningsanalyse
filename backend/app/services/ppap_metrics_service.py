@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from statistics import median, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -283,6 +283,37 @@ class PpapMetricsService:
         self._duration_curve_cache = payload or {}
         return self._duration_curve_cache
 
+    def _stored_all_time_curve_if_current(self, day: date) -> Optional[Dict[str, Any]]:
+        """Gjenbruk lagret all-time-kurve bare når dagen er i dag og snapshot er nyere enn siste aktivitet."""
+        if day < date.today() or self.storage is None:
+            return None
+        service = self._perf_service()
+        payload = service.get_snapshot_payload("duration_curve") or {}
+        curve = payload.get("all_time") or {}
+        curves = curve.get("curves") or {}
+        if not curves.get("speed"):
+            return None
+        calculated_raw = payload.get("calculated_at")
+        latest = self.db.query(func.max(Activity.start_time)).scalar()
+        if calculated_raw and latest is not None:
+            try:
+                calculated = datetime.fromisoformat(str(calculated_raw).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            latest_cmp = latest.replace(tzinfo=None) if getattr(latest, "tzinfo", None) else latest
+            calculated_cmp = calculated.replace(tzinfo=None)
+            if calculated_cmp < latest_cmp:
+                return None
+        power_curve = curves.get("power") or []
+        power_stale = any(
+            float(point.get("power_watts") or 0)
+            > service._max_plausible_avg_power(int(point.get("duration_seconds") or 0))
+            for point in power_curve
+        )
+        if power_stale:
+            return None
+        return curve
+
     def _asof_duration_curve(self, day: date) -> Dict[str, Any]:
         """Best efforts with activity timestamp <= day. Not the current snapshot."""
         cached = self._asof_curve_cache.get(day)
@@ -291,6 +322,10 @@ class PpapMetricsService:
         if self.storage is None:
             self._asof_curve_cache[day] = {}
             return {}
+        stored = self._stored_all_time_curve_if_current(day)
+        if stored is not None:
+            self._asof_curve_cache[day] = stored
+            return stored
         curve = self._perf_service().build_duration_curve(
             days=None,
             include_treadmill=False,

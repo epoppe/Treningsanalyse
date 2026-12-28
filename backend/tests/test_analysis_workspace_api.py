@@ -60,10 +60,10 @@ class AnalysisWorkspaceApiTests(unittest.TestCase):
                 },
             },
         }
-        with patch("app.routers.analysis_workspace.TrendAnalysisService") as trend:
+        with patch("app.services.analysis_compute.TrendAnalysisService") as trend:
             trend.return_value.analyze_all.return_value = trends
             client = TestClient(app)
-            res = client.get("/api/analysis/development", params={"period": "90d"})
+            res = client.get("/api/analysis/development", params={"period": "90d", "wait": "true"})
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertTrue(body["domains"])
@@ -84,10 +84,10 @@ class AnalysisWorkspaceApiTests(unittest.TestCase):
                 }
             }
         }
-        with patch("app.routers.analysis_workspace.TrendAnalysisService") as trend:
+        with patch("app.services.analysis_compute.TrendAnalysisService") as trend:
             trend.return_value.analyze_all.return_value = trends
             client = TestClient(app)
-            res = client.get("/api/analysis/development", params={"period": "90d", "multi_horizon": "true"})
+            res = client.get("/api/analysis/development", params={"period": "90d", "multi_horizon": "true", "wait": "true"})
         self.assertEqual(res.status_code, 200)
         body = res.json()
         fitness = next(d for d in body["domains"] if d["domain"] == "fitness")

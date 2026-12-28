@@ -82,7 +82,7 @@ class DashboardFastPathTests(unittest.TestCase):
              patch.object(service, "light_week", return_value={"status": "MISSING", "sessions": []}), \
              patch("app.services.dashboard_snapshot_service.dashboard_data_quality", return_value={"derived": {"status": "fresh"}}):
             result = service.read_or_schedule(date.today())
-        self.assertEqual(result["coaching_status"], "REFRESHING")
+        self.assertIn(result["coaching_status"], {"REFRESHING", "QUEUED"})
         self.assertEqual(result["job_id"], "job-1")
         self.assertNotIn("recommendation", result)
 
@@ -107,7 +107,7 @@ class DashboardFastPathTests(unittest.TestCase):
              patch("app.services.dashboard_snapshot_service.dashboard_data_quality", return_value=None):
             result = service.read_or_schedule(date.today())
         self.assertEqual(result["coaching_status"], "FAILED")
-        self.assertEqual(result["error"]["message"], "Kunne ikke oppdatere treningsanbefalingen.")
+        self.assertIn("øvrige treningsdataene er tilgjengelige", result["error"]["message"])
 
     def test_week_endpoint_uses_store_only(self):
         service = DashboardSnapshotService(self.db, self.storage)

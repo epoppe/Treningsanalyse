@@ -12,6 +12,7 @@ import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { RecommendationHistoryPanel } from "@/components/cockpit/RecommendationHistoryPanel";
 import { phaseLabel, planReasonLabel, workoutTypeLabel } from "@/components/cockpit/cockpitUtils";
 import { usePlan } from "@/hooks/usePlan";
+import { planApi } from "@/dashboard/planApi";
 import { useTodayDashboard } from "@/hooks/useTodayDashboard";
 import type { TodayDashboardPayload } from "@/types/today";
 
@@ -55,7 +56,7 @@ export default function PlanPage() {
   const hasPlanSession = Boolean(data?.weekly_plan?.sessions?.length);
   const todayQuery = useTodayDashboard(undefined, !query.isLoading && !hasPlanSession);
 
-  if (query.isLoading) {
+  if (query.isLoading && !data) {
     return (
       <div className="space-y-4">
         <AnalysisSkeleton className="h-8 w-40" />
@@ -64,7 +65,7 @@ export default function PlanPage() {
     );
   }
 
-  if (query.isError || !data) {
+  if ((query.isError && !data) || !data) {
     return (
       <AnalysisError
         title="Kunne ikke hente plan"
@@ -96,6 +97,29 @@ export default function PlanPage() {
           ) : null}
         </div>
         <PlanHorizonNav value={horizon} onChange={setHorizon} />
+        {data.last_successful_at ? (
+          <p className="text-xs text-slate-500">Sist beregnet: {data.last_successful_at}</p>
+        ) : null}
+        {data.plan_status === "REFRESHING" || data.plan_status === "QUEUED" || data.plan_status === "STALE" ? (
+          <p className="text-sm text-slate-600" role="status">Plandetaljer oppdateres. Lagret ukeplan vises.</p>
+        ) : null}
+        {data.plan_status === "FAILED" || data.plan_status === "TIMEOUT" ? (
+          <div className="space-y-2">
+            <p className="text-sm text-slate-600" role="status">
+              {data.error?.message || "Kunne ikke oppdatere plandetaljene. Lagret ukeplan er fortsatt tilgjengelig."}
+            </p>
+            <button
+              type="button"
+              className="text-sm font-medium underline"
+              onClick={async () => {
+                await planApi.retry();
+                await query.refetch();
+              }}
+            >
+              Prøv igjen
+            </button>
+          </div>
+        ) : null}
       </header>
 
       {horizon === "today" && todayPayload ? (

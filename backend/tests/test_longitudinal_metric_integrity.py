@@ -238,7 +238,9 @@ class ExactRangeTests(unittest.TestCase):
         app.dependency_overrides[get_db] = _db
         app.dependency_overrides[get_data_storage] = lambda: MagicMock()
         try:
-            with patch("app.routers.analysis_workspace.TrendAnalysisService") as trend:
+            with patch("app.routers.analysis_workspace.TrendAnalysisService") as trend, patch(
+                "app.services.analysis_compute.TrendAnalysisService", trend
+            ):
                 trend.return_value.analyze_all.return_value = {"metrics": {}}
                 trend.return_value.compare_periods.return_value = {
                     "unit": "km/h",
@@ -259,7 +261,7 @@ class ExactRangeTests(unittest.TestCase):
                 client = TestClient(app)
                 dev = client.get(
                     "/api/analysis/development",
-                    params={"start_date": "2026-01-01", "end_date": "2026-02-14"},
+                    params={"start_date": "2026-01-01", "end_date": "2026-02-14", "wait": "true"},
                 )
                 self.assertEqual(dev.status_code, 200, dev.text)
                 body = dev.json()

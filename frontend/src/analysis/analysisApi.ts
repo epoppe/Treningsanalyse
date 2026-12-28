@@ -117,17 +117,33 @@ export const analysisApi = {
   development: (period: string, multiHorizon = false, range?: AnalysisRangeOpts, signal?: AbortSignal) =>
     getJson<DevelopmentPayload>(
       withRange(
-        `/api/analysis/development?period=${encodeURIComponent(period)}&multi_horizon=${multiHorizon ? "true" : "false"}`,
+        `/api/analysis/development?period=${encodeURIComponent(period)}&multi_horizon=${multiHorizon ? "true" : "false"}&wait=false`,
         range,
       ),
       signal,
     ),
-  timeseries: (period: string, metrics: string[], range?: AnalysisRangeOpts) =>
+  developmentStatus: (period: string, multiHorizon = false, range?: AnalysisRangeOpts, signal?: AbortSignal) =>
+    getJson<{ analysis_status?: string; job_id?: string | null }>(
+      withRange(
+        `/api/analysis/development/status?period=${encodeURIComponent(period)}&multi_horizon=${multiHorizon ? "true" : "false"}`,
+        range,
+      ),
+      signal,
+    ),
+  retryDevelopment: (period: string, multiHorizon = false, range?: AnalysisRangeOpts) =>
+    getJson<DevelopmentPayload>(
+      withRange(
+        `/api/analysis/development?period=${encodeURIComponent(period)}&multi_horizon=${multiHorizon ? "true" : "false"}&retry=true`,
+        range,
+      ),
+    ),
+  timeseries: (period: string, metrics: string[], range?: AnalysisRangeOpts, signal?: AbortSignal) =>
     getJson<TimeseriesPayload>(
       withRange(
         `/api/analysis/timeseries?period=${encodeURIComponent(period)}&metrics=${encodeURIComponent(metrics.join(","))}`,
         range,
       ),
+      signal,
     ),
   relationships: (period: string, range?: AnalysisRangeOpts) =>
     getJson<RelationshipsPayload>(
@@ -177,7 +193,9 @@ export const analysisApi = {
   week: (weekDate: string) =>
     getJson<WeekExplorerPayload>(`/api/analysis/week/${encodeURIComponent(weekDate)}`),
   highlights: (period = "1y", signal?: AbortSignal) =>
-    getJson<HighlightsPayload>(`/api/analysis/highlights?period=${encodeURIComponent(period)}`, signal),
+    getJson<HighlightsPayload>(`/api/analysis/highlights?period=${encodeURIComponent(period)}&wait=false`, signal),
+  retryHighlights: (period = "1y") =>
+    getJson<HighlightsPayload>(`/api/analysis/highlights?period=${encodeURIComponent(period)}&retry=true`),
   relationshipLag: (stimulus: string, outcome: string, period: string) =>
     getJson<RelationshipLagPayload>(
       `/api/analysis/relationship-lag?stimulus=${encodeURIComponent(stimulus)}&outcome=${encodeURIComponent(outcome)}&period=${encodeURIComponent(period)}`,

@@ -145,7 +145,7 @@ export interface PlannedSession {
 
 export interface TodayDashboardPayload {
   as_of?: string;
-  coaching_status?: "READY" | "STALE" | "REFRESHING" | "MISSING" | "FAILED" | string;
+  coaching_status?: "READY" | "STALE" | "REFRESHING" | "MISSING" | "FAILED" | "TIMEOUT" | "QUEUED" | string;
   cache_status?: string;
   job_id?: string | null;
   last_successful_at?: string | null;

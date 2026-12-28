@@ -207,98 +207,19 @@ async def get_sleep_range_from_db(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),
-    garmin_client: GarminClient = Depends(get_garmin_client)
 ):
-    """Server-first søvn: les fra DB, fyll inn manglende dager fra Garmin og persister før retur."""
+    """Les lagret søvn. Vanlig GET fyller ikke hull fra Garmin."""
     try:
-        from ..database.models.sleep import Sleep
-        from ..database.models.sync_state import SyncState
+        from ..services.sleep_range_read import read_sleep_range
 
-        # Standardperiode: siste 30 dager
         today = date.today()
         if end_date is None:
             end_date = today
         if start_date is None:
             start_date = end_date - timedelta(days=30)
-
-        # Hent eksisterende rader i området
-        q = db.query(Sleep).filter(Sleep.sleep_date >= start_date, Sleep.sleep_date <= end_date)
-        rows = q.order_by(Sleep.sleep_date.asc()).all()
-        existing_by_date = {r.sleep_date: r for r in rows}
-
-        # Finn manglende datoer
-        missing_dates = []
-        cur = start_date
-        while cur <= end_date:
-            if cur not in existing_by_date:
-                missing_dates.append(cur)
-            cur += timedelta(days=1)
-
-        # Hent og persister KUN manglende dager (unngå å hente hele intervallet når mesteparten finnes)
-        if missing_dates:
-            saved = 0
-            for missing_day in missing_dates:
-                one = await garmin_client.get_sleep_data(datetime.combine(missing_day, datetime.min.time()))
-                if not one:
-                    continue
-                # Må matche health.py / Garmin: DailySleep kan gi overall_score uten sleep_score eller varigheter
-                if not any(one.get(k) for k in [
-                    "sleep_time",
-                    "total_sleep",
-                    "deep_sleep",
-                    "light_sleep",
-                    "rem_sleep",
-                    "sleep_score",
-                    "overall_score",
-                ]):
-                    continue
-
-                d_date = datetime.strptime(one.get("date"), "%Y-%m-%d").date() if one.get("date") else None
-                if d_date is None:
-                    d_date = missing_day
-
-                row = existing_by_date.get(d_date)
-                if row is None:
-                    from sqlalchemy.sql import func as sa_func
-                    row = Sleep(sleep_date=d_date, created_at=sa_func.now(), updated_at=sa_func.now())
-                    db.add(row)
-                    existing_by_date[d_date] = row
-
-                apply_sleep_data_to_row(row, one)
-
-                from sqlalchemy.sql import func as sa_func
-                row.updated_at = sa_func.now()
-                saved += 1
-
-            if saved > 0:
-                db.commit()
-                # Oppdater SyncState for sleep
-                state = db.query(SyncState).filter_by(key="sleep").first()
-                if not state:
-                    state = SyncState(key="sleep")
-                    db.add(state)
-                state.last_synced_date = end_date
-                state.last_synced_at = datetime.now(timezone.utc)
-                db.commit()
-
-        # Returner samlet resultat fra DB
-        rows = db.query(Sleep).filter(Sleep.sleep_date >= start_date, Sleep.sleep_date <= end_date).order_by(Sleep.sleep_date.asc()).all()
-        result = []
-        for r in rows:
-            result.append({
-                "date": r.sleep_date.isoformat(),
-                "sleep_time": (r.total_sleep_time/60.0) if r.total_sleep_time is not None else None,
-                "total_sleep": (r.total_sleep_time/60.0) if r.total_sleep_time is not None else None,
-                "deep_sleep": (r.deep_sleep_time/60.0) if r.deep_sleep_time is not None else None,
-                "light_sleep": (r.light_sleep_time/60.0) if r.light_sleep_time is not None else None,
-                "rem_sleep": (r.rem_sleep_time/60.0) if r.rem_sleep_time is not None else None,
-                "awake_time": (r.awake_time/60.0) if r.awake_time is not None else None,
-                "sleep_score": r.sleep_score,
-                "overall_score": r.overall_score,
-            })
-        return result
+        return read_sleep_range(db, start_date, end_date)
     except Exception as e:
-        logger.error(f"Feil ved henting/persist av søvn: {e}", exc_info=True)
+        logger.error("Feil ved lokal søvnlesing: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/monthly-comparison")

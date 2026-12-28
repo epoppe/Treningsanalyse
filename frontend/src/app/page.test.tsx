@@ -21,12 +21,26 @@ jest.mock("@/hooks/useActivityQueries", () => ({
   useLatestActivity: () => ({ data: latest, isLoading: false, isError: false, refetch: jest.fn() }),
 }));
 
+const todayState = {
+  data: { as_of: "2026-12-25", coaching_status: "REFRESHING" } as Record<string, unknown>,
+};
+
+jest.mock("@/dashboard/todayApi", () => ({
+  todayApi: { retry: jest.fn().mockResolvedValue({}) },
+}));
+
 jest.mock("@/hooks/useTodayDashboard", () => ({
+  todayKeys: { dashboard: () => ["today", "dashboard"] },
   useTodayDashboard: () => ({
-    data: { as_of: "2026-12-25", coaching_status: "REFRESHING" },
+    data: todayState.data,
     isLoading: false,
     isError: false,
     refetch: jest.fn(),
+  }),
+  useTodayStatus: () => ({
+    data: { coaching_status: todayState.data.coaching_status },
+    isLoading: false,
+    isError: false,
   }),
   useTodayWeek: () => ({
     data: { week_objective: "Rolig uke", sessions: [{ day_offset: 0, type: "easy_run", duration_min: 40 }] },
@@ -93,5 +107,21 @@ describe("I dag uten coachingblokkering", () => {
     renderPage();
     expect(screen.getByText("Åpne analyse")).toBeInTheDocument();
     expect(screen.getByText("Se aktiviteter")).toBeInTheDocument();
+  });
+
+  it("viser lagret anbefaling og eksplisitt retry ved feil", () => {
+    todayState.data = {
+      as_of: "2026-12-25",
+      coaching_status: "FAILED",
+      last_successful_at: "2026-12-25T08:00:00Z",
+      recommendation: { workout_type: "easy_run" },
+      athlete_state: { status: "ok" },
+    };
+    renderPage();
+    expect(screen.getByText(/øvrige treningsdataene er tilgjengelige/)).toBeInTheDocument();
+    expect(screen.getByText("Prøv igjen")).toBeInTheDocument();
+    expect(screen.getByText("Siste aktivitet")).toBeInTheDocument();
+    expect(screen.getByText("Ukeplan")).toBeInTheDocument();
+    todayState.data = { as_of: "2026-12-25", coaching_status: "REFRESHING" };
   });
 });

@@ -90,6 +90,11 @@ export interface DevelopmentPayload {
   domains: DevelopmentDomain[];
   available_metrics?: string[];
   disclaimer?: string;
+  analysis_status?: string;
+  cache_status?: string;
+  last_successful_at?: string | null;
+  job_id?: string | null;
+  error?: { message?: string; retryable?: boolean } | null;
 }
 
 export interface TimeseriesPoint {
@@ -792,6 +797,8 @@ export interface WeekExplorerPayload {
 export interface HighlightsPayload {
   date: string;
   period: string;
+  analysis_status?: string;
+  last_successful_at?: string | null;
   highlights: Array<{
     type?: string;
     metric?: string;
