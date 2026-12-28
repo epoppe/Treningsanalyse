@@ -13,7 +13,6 @@ eller til nøkkelen utløper.
 from __future__ import annotations
 
 import base64
-import fcntl
 import hashlib
 import json
 import logging
@@ -37,6 +36,35 @@ from .garmin_personal_errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _lock_file(handle) -> None:
+    """Lås tokenfilen på Unix og Windows. `fcntl` finnes ikke på Windows."""
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+
+def _unlock_file(handle) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 # Én lås og én permanent feil per tokenfil, også når hver forespørsel lager en ny klient.
 _REGISTRY_LOCK = threading.Lock()
@@ -170,14 +198,19 @@ class GarminPersonalAuth:
         lock.acquire()
         lock_path = Path(str(self.token_file) + ".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(lock_path, "a+", encoding="utf-8")
+        handle = open(lock_path, "a+b")
+        locked = False
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            _lock_file(handle)
+            locked = True
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            handle.close()
-            lock.release()
+            try:
+                if locked:
+                    _unlock_file(handle)
+            finally:
+                handle.close()
+                lock.release()
 
     def _session_or_default(self) -> HttpSession:
         if self._session is None:

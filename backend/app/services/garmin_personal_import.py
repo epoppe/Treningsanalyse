@@ -89,8 +89,9 @@ def import_context(
         if read_checkpoint().get("stop_requested"):
             checkpoint["status"] = "stopped"
             checkpoint["completed_dates"] = sorted(completed_dates)
-            write_checkpoint(checkpoint)
+            checkpoint["errors"] = errors
             db.commit()
+            write_checkpoint(checkpoint)
             return {"status": "stopped", "partial": True, "checkpoint": checkpoint}
         day = cursor.isoformat()
         if day not in completed_dates:
@@ -98,10 +99,13 @@ def import_context(
                 payload = client.get_daily_sleep(day)
                 store_sleep_extra(db, payload)
                 completed_dates.add(day)
+                errors = [item for item in errors if item.get("date") != day]
             except GarminPersonalMissingDataError:
                 completed_dates.add(day)
+                errors = [item for item in errors if item.get("date") != day]
             except GarminPersonalError as exc:
                 partial = True
+                errors = [item for item in errors if item.get("date") != day]
                 errors.append({"date": day, "category": exc.category})
                 break
         cursor += timedelta(days=1)
@@ -118,11 +122,14 @@ def import_context(
                 rows = client.get_activity_workouts(int(activity_id))
                 store_workouts(db, activity_id, rows)
                 completed_activities.add(activity_id)
+                errors = [item for item in errors if item.get("activity_id") != activity_id]
             except GarminPersonalMissingDataError:
                 store_workouts(db, activity_id, [])
                 completed_activities.add(activity_id)
+                errors = [item for item in errors if item.get("activity_id") != activity_id]
             except GarminPersonalError as exc:
                 partial = True
+                errors = [item for item in errors if item.get("activity_id") != activity_id]
                 errors.append({"activity_id": activity_id, "category": exc.category})
                 break
 
@@ -137,8 +144,9 @@ def import_context(
         "errors": errors,
         "stop_requested": False,
     })
-    write_checkpoint(checkpoint)
+    # Fullføring lagres først når radene faktisk er committet.
     db.commit()
+    write_checkpoint(checkpoint)
     return {
         "status": status,
         "partial": partial or status != "completed",

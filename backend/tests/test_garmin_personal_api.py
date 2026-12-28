@@ -593,6 +593,84 @@ class PersonalImportTests(unittest.TestCase):
         db.close()
         engine.dispose()
 
+    def test_failed_commit_does_not_mark_dates_completed(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        run_migrations(engine, "sqlite://")
+        db = sessionmaker(bind=engine)()
+        session = FakeSession()
+        now = 1_800_000_000.0
+        session.post_responses.append(FakeResponse(200, _jwt(now + 8000)))
+        session.get_handlers["heartRateZones"] = FakeResponse(200, [])
+        session.get_handlers["/weight/all/"] = FakeResponse(200, [])
+        session.get_handlers["dailySleep"] = FakeResponse(200, {
+            "calendarDate": "2026-12-11",
+            "sleepTimeSeconds": 1800,
+            "napTimeSeconds": 0,
+            "dailyNapDTOS": [],
+        })
+        auth = GarminPersonalAuth(api_key="k", token_file=Path(tempfile.mkdtemp()) / "t.json", session=session, clock=lambda: now)
+        client = GarminPersonalClient(auth, session=session, sleeper=lambda _s: None)
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("app.services.garmin_personal_import.settings") as fake:
+                fake.DATA_DIR = tmp
+                real_commit = db.commit
+                db.commit = lambda: (_ for _ in ()).throw(RuntimeError("commit failed"))
+                with self.assertRaises(RuntimeError):
+                    import_context(db, client, start=date(2026, 12, 11), end=date(2026, 12, 11))
+                from app.services.garmin_personal_import import read_checkpoint
+                checkpoint = read_checkpoint()
+                self.assertNotIn("2026-12-11", checkpoint.get("completed_dates") or [])
+                db.rollback()
+                self.assertEqual(db.query(GarminPersonalSleepExtra).count(), 0)
+                db.commit = real_commit
+                resumed = import_context(
+                    db,
+                    client,
+                    start=date(2026, 12, 11),
+                    end=date(2026, 12, 11),
+                    resume=True,
+                )
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(db.query(GarminPersonalSleepExtra).count(), 1)
+        db.close()
+        engine.dispose()
+
+    def test_successful_resume_clears_previous_errors(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        run_migrations(engine, "sqlite://")
+        db = sessionmaker(bind=engine)()
+        session = FakeSession()
+        now = 1_800_000_000.0
+        session.post_responses.append(FakeResponse(200, _jwt(now + 8000)))
+        session.get_handlers["heartRateZones"] = FakeResponse(200, [])
+        session.get_handlers["/weight/all/"] = FakeResponse(200, [])
+        session.get_handlers["dailySleep"] = FakeResponse(500, {"error": "temp"})
+        auth = GarminPersonalAuth(api_key="k", token_file=Path(tempfile.mkdtemp()) / "t.json", session=session, clock=lambda: now)
+        client = GarminPersonalClient(auth, session=session, sleeper=lambda _s: None)
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("app.services.garmin_personal_import.settings") as fake:
+                fake.DATA_DIR = tmp
+                partial = import_context(db, client, start=date(2026, 12, 12), end=date(2026, 12, 12))
+                self.assertEqual(partial["status"], "partial")
+                session.get_handlers["dailySleep"] = FakeResponse(200, {
+                    "calendarDate": "2026-12-12",
+                    "sleepTimeSeconds": 2200,
+                    "napTimeSeconds": 0,
+                    "dailyNapDTOS": [],
+                })
+                resumed = import_context(
+                    db,
+                    client,
+                    start=date(2026, 12, 12),
+                    end=date(2026, 12, 12),
+                    resume=True,
+                )
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["checkpoint"]["error_count"], 0)
+        self.assertEqual(db.query(GarminPersonalSleepExtra).count(), 1)
+        db.close()
+        engine.dispose()
+
 
 class PersonalRegressionTests(unittest.TestCase):
     def test_existing_garmin_client_still_uses_garminconnect(self):
@@ -609,6 +687,50 @@ class PersonalRegressionTests(unittest.TestCase):
 
     def test_jwt_helper_reads_exp(self):
         self.assertEqual(jwt_expiration(_jwt(1234.0)), 1234.0)
+
+    def test_auth_module_imports_without_fcntl(self):
+        import builtins
+        import importlib
+        import sys
+
+        real_import = builtins.__import__
+
+        def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "fcntl":
+                raise ModuleNotFoundError("No module named 'fcntl'")
+            return real_import(name, globals, locals, fromlist, level)
+
+        previous = sys.modules.pop("app.services.garmin_personal_auth", None)
+        sys.modules.pop("fcntl", None)
+        try:
+            with patch("builtins.__import__", side_effect=guarded_import):
+                module = importlib.import_module("app.services.garmin_personal_auth")
+            self.assertTrue(hasattr(module, "GarminPersonalAuth"))
+        finally:
+            sys.modules.pop("app.services.garmin_personal_auth", None)
+            if previous is not None:
+                sys.modules["app.services.garmin_personal_auth"] = previous
+                import app.services.garmin_personal_auth as restored
+                globals()["garmin_personal_auth"] = restored
+
+    def test_windows_token_lock_uses_msvcrt(self):
+        import sys
+        import types
+
+        calls = []
+        fake_msvcrt = types.SimpleNamespace(
+            LK_LOCK=1,
+            LK_UNLCK=2,
+            locking=lambda fd, mode, nbytes: calls.append((mode, nbytes)),
+        )
+        lock_path = Path(tempfile.mkdtemp()) / "token.lock"
+        with patch.dict(sys.modules, {"msvcrt": fake_msvcrt}):
+            with patch.object(garmin_personal_auth.os, "name", "nt"):
+                with open(lock_path, "a+b") as handle:
+                    garmin_personal_auth._lock_file(handle)
+                    garmin_personal_auth._unlock_file(handle)
+        self.assertEqual(calls, [(1, 1), (2, 1)])
+        self.assertGreater(lock_path.stat().st_size, 0)
 
 
 if __name__ == "__main__":
