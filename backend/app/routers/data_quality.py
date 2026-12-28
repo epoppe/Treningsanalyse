@@ -128,13 +128,11 @@ def repair_preview(payload: RepairRequest, db: Session = Depends(get_db)):
     return _repair_service(db).preview(payload.model_dump())
 
 
-def _run_repair_job(job_id: str, garmin_client, storage, resume: bool = False):
-    import asyncio
-
+async def _run_repair_job(job_id: str, garmin_client, storage, resume: bool = False):
     db = SessionLocal()
     try:
         service = _repair_service(db, garmin_client=garmin_client, storage=storage)
-        asyncio.run(service.execute_job(job_id, resume=resume))
+        await service.execute_job(job_id, resume=resume)
     except Exception as exc:
         from ..services.data_repair.repair_repository import update_job
 
