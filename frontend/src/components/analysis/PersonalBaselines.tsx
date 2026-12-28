@@ -83,6 +83,7 @@ export default function PersonalBaselines() {
     return <AnalysisError title="Kunne ikke hente personlige normalverdier" onRetry={() => query.refetch()} />;
   }
   const metrics = query.data?.metrics || {};
+  const missingReasons = query.data?.missing_reasons || {};
   const comparison = query.data?.comparable_hr_at_speed;
   const entries = Object.entries(LABELS);
   const hasAny = entries.some(([key]) => metrics[key]) || Boolean(comparison);
@@ -119,6 +120,9 @@ export default function PersonalBaselines() {
               <dd className="text-sm font-medium text-slate-900">
                 {row ? `${row.median} · MAD ${row.mad} · n=${row.n}` : "Mangler"}
               </dd>
+              {!row && missingReasons[key] ? (
+                <p className="mt-1 text-xs text-slate-500">{missingReasons[key]}</p>
+              ) : null}
             </div>
           );
         })}

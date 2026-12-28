@@ -314,6 +314,7 @@ export interface PersonalBaselinesPayload {
   as_of: string;
   baseline_ends: string;
   metrics: Record<string, RobustBaseline | null>;
+  missing_reasons?: Record<string, string>;
   comparable_hr_at_speed?: ComparableHrAtSpeed | null;
 }
 

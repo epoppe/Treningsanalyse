@@ -112,6 +112,33 @@ class PersonalAnalysisTests(unittest.TestCase):
         self.assertEqual(payload["count"], 0)
         self.assertIn("ikke at rådet forårsaket", payload["note"])
 
+    def test_running_baselines_include_treadmill_and_personal_steady_speed(self):
+        mill = self.add_run(
+            "mill-easy",
+            self.day - timedelta(days=2),
+            average_speed=2.4,
+            average_heart_rate=138,
+            running_economy=10.4,
+            decoupling_percent=3.2,
+        )
+        mill.activity_type = self.treadmill
+        peer = self.add_run(
+            "mill-peer",
+            self.day - timedelta(days=4),
+            average_speed=2.45,
+            average_heart_rate=140,
+            running_economy=10.6,
+            decoupling_percent=2.8,
+        )
+        peer.activity_type = self.treadmill
+        self.db.commit()
+        payload = personal_baselines(self.db, self.day)
+        self.assertEqual(payload["metrics"]["hr_at_standardized_speed"]["n"], 2)
+        self.assertEqual(payload["metrics"]["running_economy"]["n"], 2)
+        self.assertEqual(payload["metrics"]["aerobic_decoupling"]["n"], 2)
+        self.assertIsNone(payload["metrics"]["recovery_after_hard_h"])
+        self.assertIn("restitusjonstid", payload["missing_reasons"]["recovery_after_hard_h"])
+
     def test_recovery_baseline_converts_garmin_minutes_to_hours(self):
         self.add_run(
             "hard",

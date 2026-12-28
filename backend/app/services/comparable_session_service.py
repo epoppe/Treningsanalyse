@@ -33,7 +33,8 @@ HR_TOLERANCE_BPM = 12.0
 WIND_TOLERANCE_MPS = 3.0
 MIN_COMPARABLE = 3
 BASELINE_WINDOWS = (7, 28, 42, 90)
-STANDARDIZED_SPEED_MPS = (2.6, 3.2)
+# Puls ved jevn fart sammenlignes mot utøverens egen medianfart i vinduet.
+PERSONAL_STEADY_SPEED_TOLERANCE = 0.08
 # Operative heuristikker for puls ved sammenlignbar løpsfart, ikke kalibrerte sannsynligheter.
 HR_SPEED_WINDOW_DAYS = 42
 HR_SPEED_MIN_DURATION_S = 20 * 60
@@ -424,6 +425,56 @@ def _uncertainty(count: int) -> str:
     if count < 8:
         return "medium"
     return "low"
+
+
+def _personal_steady_hr(activities: Sequence[Activity]) -> List[float]:
+    """Puls fra økter nær utøverens egen medianfart, inkludert tredemølle."""
+    candidates: List[Tuple[float, float]] = []
+    for activity in activities:
+        speed = _valid_speed(activity.average_speed)
+        heart_rate = _valid_hr(activity.average_heart_rate)
+        if speed is None or heart_rate is None:
+            continue
+        candidates.append((speed, heart_rate))
+    if not candidates:
+        return []
+    center = float(median([speed for speed, _heart_rate in candidates]))
+    return [
+        heart_rate
+        for speed, heart_rate in candidates
+        if not _exceeds_relative_limit(speed, center, PERSONAL_STEADY_SPEED_TOLERANCE)
+    ]
+
+
+def _missing_baseline_reasons(
+    metrics: Dict[str, Any],
+    runs: Sequence[Activity],
+) -> Dict[str, str]:
+    reasons: Dict[str, str] = {}
+    if metrics.get("hr_at_standardized_speed") is None:
+        reasons["hr_at_standardized_speed"] = (
+            "Ingen løpeøkter med fart og puls nær din vanlige fart i perioden."
+            if runs
+            else "Ingen løpeøkter i perioden."
+        )
+    if metrics.get("running_economy") is None:
+        reasons["running_economy"] = (
+            "Ingen løpeøkter med lagret løpsøkonomi i perioden."
+            if runs
+            else "Ingen løpeøkter i perioden."
+        )
+    if metrics.get("aerobic_decoupling") is None:
+        reasons["aerobic_decoupling"] = (
+            "Ingen løpeøkter med lagret aerob dekobling i perioden."
+            if runs
+            else "Ingen løpeøkter i perioden."
+        )
+    if metrics.get("recovery_after_hard_h") is None:
+        reasons["recovery_after_hard_h"] = (
+            "Garmin har ikke lagret anbefalt restitusjonstid på øktene. "
+            "Verdien kan ikke beregnes fra lokale aktivitetsfiler."
+        )
+    return reasons
 
 
 def _robust(values: Sequence[float]) -> Optional[Dict[str, Any]]:
@@ -887,6 +938,7 @@ def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
             .all()
             if row.route_group_key
         }
+    primary_runs: List[Activity] = []
     for window in BASELINE_WINDOWS:
         start = day - timedelta(days=window)
         end = day - timedelta(days=1)
@@ -922,7 +974,7 @@ def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
                 BodyBattery.max_body_battery.isnot(None),
             )
         ]
-        hr_speed: List[float] = []
+        window_runs: List[Activity] = []
         economy: List[float] = []
         decoupling: List[float] = []
         recovery: List[float] = []
@@ -930,15 +982,9 @@ def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
             local_day = activity_local_date(activity)
             if local_day < start or local_day > end:
                 continue
-            if not is_running_activity(activity, include_treadmill=False):
+            if not is_running_activity(activity, include_treadmill=True):
                 continue
-            speed = activity.average_speed
-            if (
-                speed is not None
-                and STANDARDIZED_SPEED_MPS[0] <= float(speed) <= STANDARDIZED_SPEED_MPS[1]
-                and activity.average_heart_rate is not None
-            ):
-                hr_speed.append(float(activity.average_heart_rate))
+            window_runs.append(activity)
             if activity.running_economy is not None:
                 economy.append(float(activity.running_economy))
             if activity.decoupling_percent is not None:
@@ -956,22 +1002,27 @@ def personal_baselines(db: Session, day: date) -> Dict[str, Any]:
             "resting_heart_rate": _robust(rhr),
             "sleep_hours": _robust(sleep),
             "body_battery_max": _robust(battery),
-            "hr_at_standardized_speed": _robust(hr_speed),
+            "hr_at_standardized_speed": _robust(_personal_steady_hr(window_runs)),
             "running_economy": _robust(economy),
             "aerobic_decoupling": _robust(decoupling),
             "recovery_after_hard_h": _robust(recovery),
         }
+        if window == 28:
+            primary_runs = window_runs
+    missing_reasons = _missing_baseline_reasons(windows["28"], primary_runs)
     return {
         "as_of": day.isoformat(),
         "baseline_ends": (day - timedelta(days=1)).isoformat(),
         "windows_days": list(BASELINE_WINDOWS),
         "primary_window_days": 28,
         "metrics": windows["28"],
+        "missing_reasons": missing_reasons,
         "by_window": windows,
         "method": "median_mad_percentiles",
         "limitations": [
             "baseline_excludes_as_of_day",
-            "treadmill_excluded_from_running_baselines",
+            "treadmill_included_in_personal_running_baselines",
+            "steady_hr_uses_personal_median_speed",
             "missing_values_are_omitted_not_imputed",
         ],
         "comparable_hr_at_speed": compare_hr_at_comparable_speed(
