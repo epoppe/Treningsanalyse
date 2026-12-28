@@ -23,6 +23,10 @@ jest.mock("@/hooks/useHealthTimeline", () => ({
   useHealthTimeline: (...args: unknown[]) => timeline(...args),
 }));
 
+jest.mock("@/components/quality/AnalysisBasisPanel", () => ({
+  AnalysisBasisPanel: () => null,
+}));
+
 function payload(overrides: Partial<TimelineResponse> = {}): TimelineResponse {
   return {
     mode: "night",

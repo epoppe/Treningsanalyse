@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useHealthTimeline } from "@/hooks/useHealthTimeline";
+import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import {
   STATUS_LABEL,
   formatLocalClock,
@@ -211,6 +212,7 @@ export default function NightDayView({ mode }: { mode: "night" | "day" }) {
       {query.isLoading ? <p className="text-sm text-slate-600">Laster lokal {mode === "night" ? "natt" : "døgn"}visning…</p> : null}
       {query.isError ? <p className="text-sm text-red-700">Kunne ikke lese den lokale visningen.</p> : null}
       {failed.length ? <p className="text-sm text-amber-800">Noen spor kunne ikke leses. De andre vises likevel.</p> : null}
+      <AnalysisBasisPanel analysis={mode === "night" ? "night" : "day"} date={date} />
 
       {data ? (
         <>

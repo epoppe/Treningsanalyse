@@ -1,6 +1,7 @@
 'use client';
 
 import HrvChart from '@/components/HrvChart';
+import { AnalysisBasisPanel } from '@/components/quality/AnalysisBasisPanel';
 import { useHrvData } from '@/hooks/useHealthData';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import Link from 'next/link';
@@ -105,6 +106,7 @@ export default function HrvPage() {
       </MetricFilterCard>
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
+      {startDate && endDate ? <AnalysisBasisPanel analysis="hrv" startDate={startDate} endDate={endDate} /> : null}
       {endDate ? (
         <p className="text-sm">
           <Link className="underline" href={`/analyse/restitusjon?visning=natt&date=${endDate}`}>Se natt for {endDate}</Link>

@@ -12,6 +12,7 @@ import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { RecommendationHistoryPanel } from "@/components/cockpit/RecommendationHistoryPanel";
 import { DeepDive } from "@/components/analysis/DeepDive";
 import GoalHistory from "@/components/analysis/GoalHistory";
+import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import AdviceHistory from "@/components/analysis/AdviceHistory";
 import { phaseLabel, planReasonLabel, workoutTypeLabel } from "@/components/cockpit/cockpitUtils";
 import { usePlan } from "@/hooks/usePlan";
@@ -124,6 +125,8 @@ export default function PlanPage() {
           </div>
         ) : null}
       </header>
+
+      <AnalysisBasisPanel analysis="plan" endDate={data.as_of || undefined} compact />
 
       {horizon === "today" && todayPayload ? (
         <NextWorkoutCard data={todayPayload} />

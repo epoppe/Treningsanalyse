@@ -51,7 +51,7 @@ For natten 2026-11-29 starter søvnforløpet 21:57 lokal tid, mens første lagre
 
 ## Etterfylling
 
-Lenken fra visningen åpner `/data/kvalitet` med `start_date` og `end_date` for partisjonene som overlapper valgt natt eller døgn. Reparasjonspanelet fyller perioden på forhånd. Etter vellykket jobb invalideres natt- og døgnspørringene. Tilgjengelige spor blir stående mens jobben pågår.
+Natt- og døgnvisningen viser datagrunnlaget for valgt dato per spor. Punktantall er lagrede målinger, ikke tidsdekning. Puls for en natt er delvis når forrige kalenderdøgn mangler. Valgfrie spor som respirasjon og SpO₂ blokkerer ikke de påkrevde sporene. Etterfylling starter fra panelet med forhåndsvisning for den valgte datoen, eller via lenken til `/data/kvalitet` med `start_date` og `end_date` for partisjonene som overlapper valgt natt eller døgn. Etter ferdig jobb oppdateres natt- og døgnspørringene. Tilgjengelige spor blir stående mens jobben pågår, og sluttteksten sier hva som fortsatt mangler.
 
 ## Kjente begrensninger
 

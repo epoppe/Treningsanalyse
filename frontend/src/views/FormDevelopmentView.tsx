@@ -17,6 +17,7 @@ import {
   YAxis,
 } from "recharts";
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
+import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import { CLASSIFICATION_LABELS, CONFIDENCE_LABELS, WARNING_LABELS, formatNumber, formatPaceFromSpeed, formatSeconds } from "@/components/performance/performanceFormat";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { formatChartAxisDate } from "@/lib/chartFormatters";
@@ -54,6 +55,34 @@ interface ResultBlock {
   context?: { warnings?: string[]; temperatureGapC?: number | null };
   currentBasis?: { activities?: number; activityDays?: number; observations?: number };
   segmentBalance?: { sharedSegments?: number };
+}
+
+function formBasisPeriod(filters: PerformanceFilters): { start: string; end: string } | null {
+  const iso = (value: Date) => {
+    const month = String(value.getMonth() + 1).padStart(2, "0");
+    const day = String(value.getDate()).padStart(2, "0");
+    return `${value.getFullYear()}-${month}-${day}`;
+  };
+  const today = iso(new Date());
+  if (filters.preset === "custom") {
+    if (!filters.dateFrom || !filters.dateTo) return null;
+    const starts = [filters.dateFrom, filters.referenceFrom].filter(Boolean).sort();
+    const ends = [filters.dateTo, filters.referenceTo].filter(Boolean).sort();
+    return { start: starts[0], end: ends[ends.length - 1] };
+  }
+  const end = filters.asOf || today;
+  const endDate = new Date(`${end}T12:00:00`);
+  const startDate = new Date(endDate);
+  if (filters.preset === "calendar_year") {
+    startDate.setFullYear(endDate.getFullYear() - 1, 0, 1);
+  } else if (filters.preset === "year_ago") {
+    startDate.setFullYear(endDate.getFullYear() - 1);
+    startDate.setDate(startDate.getDate() - 89);
+  } else {
+    const days = Number(filters.preset) || 90;
+    startDate.setDate(startDate.getDate() - (days * 2 - 1));
+  }
+  return { start: iso(startDate), end };
 }
 
 function FormutviklingInner() {
@@ -189,6 +218,10 @@ function FormutviklingInner() {
           </>
         ) : null}
       </section>
+
+      {formBasisPeriod(filters) ? (
+        <AnalysisBasisPanel analysis="form" startDate={formBasisPeriod(filters)?.start} endDate={formBasisPeriod(filters)?.end} />
+      ) : null}
 
       {activeFilters.length ? (
         <p className="text-xs text-slate-600">Aktive filtre: {activeFilters.map(([key, value]) => `${key}=${value}`).join(", ")}</p>

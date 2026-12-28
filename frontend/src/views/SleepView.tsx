@@ -6,6 +6,7 @@ import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import { nb } from 'date-fns/locale';
 import Link from 'next/link';
 import { useSleepData } from '@/hooks/useHealthData';
+import { AnalysisBasisPanel } from '@/components/quality/AnalysisBasisPanel';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import SleepScoreChart from '@/components/SleepScoreChart';
 import {
@@ -84,8 +85,13 @@ export default function SovnPage() {
     const missing: string[] = [];
     const cursor = new Date(`${startDate}T12:00:00`);
     const end = new Date(`${endDate}T12:00:00`);
+    const today = format(new Date(), "yyyy-MM-dd");
     while (cursor <= end) {
       const iso = format(cursor, "yyyy-MM-dd");
+      if (iso === today && !stored.has(iso)) {
+        cursor.setDate(cursor.getDate() + 1);
+        continue;
+      }
       if (!stored.has(iso)) missing.push(iso);
       cursor.setDate(cursor.getDate() + 1);
     }
@@ -187,6 +193,7 @@ export default function SovnPage() {
       </MetricFilterCard>
 
       {error ? <MetricAlert>{error}</MetricAlert> : null}
+      {startDate && endDate ? <AnalysisBasisPanel analysis="sleep" startDate={startDate} endDate={endDate} /> : null}
       {endDate ? (
         <p className="text-sm">
           <Link className="underline" href={`/analyse/restitusjon?visning=natt&date=${endDate}`}>Se natt for {endDate}</Link>

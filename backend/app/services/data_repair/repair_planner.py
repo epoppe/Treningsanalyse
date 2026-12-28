@@ -276,9 +276,13 @@ def scan(db: Session, params: Optional[dict[str, Any]] = None) -> dict[str, Any]
         for metric_id, series_type in HEALTH_TIMESERIES.items():
             if metric_id not in by_metric:
                 continue
-            present = (day, series_type) in series_rows or (
-                metric_id == "health.hrv_night" and day in hrv_days
-            ) or (metric_id == "health.sleep" and day in sleep_days)
+            series_present = (day, series_type) in series_rows
+            if metric_id == "health.hrv_night":
+                present = series_present and day in hrv_days
+            elif metric_id == "health.sleep":
+                present = series_present and day in sleep_days
+            else:
+                present = series_present
             if present:
                 _add(by_metric[metric_id], AVAILABLE)
             elif pending_night and metric_id in {"health.hrv_night", "health.sleep"}:

@@ -86,6 +86,7 @@ Thumbs.db
 !frontend/src/lib/timelineSeries.test.ts
 !frontend/src/lib/nightDay.test.ts
 !frontend/src/views/NightDayView.test.tsx
+!frontend/src/components/quality/AnalysisBasisPanel.test.tsx
 !frontend/src/utils/activityComparison.test.ts
 !frontend/src/utils/activityComparisonDistance.test.ts
 !frontend/src/utils/activityComparisonSelection.test.ts
@@ -281,6 +282,7 @@ test_*.py
 !backend/tests/test_factor_relationships.py
 !backend/tests/test_followup_publish_queue.py
 !backend/tests/test_health_timeline.py
+!backend/tests/test_analysis_basis.py
 !ANALYTICS_METRICS.md
 !docs/METRIC_DEPENDENCIES.md
 !docs/SECURITY.md

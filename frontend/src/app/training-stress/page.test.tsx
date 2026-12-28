@@ -13,6 +13,10 @@ jest.mock('@/components/charts/TrainingStressCharts', () => ({
   TrainingFormChart: () => <div>Balansegraf</div>,
 }));
 
+jest.mock('@/components/quality/AnalysisBasisPanel', () => ({
+  AnalysisBasisPanel: () => null,
+}));
+
 const fetchMock = jest.fn();
 const originalFetch = global.fetch;
 const activity = {
