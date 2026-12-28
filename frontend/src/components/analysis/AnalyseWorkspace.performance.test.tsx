@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import AnalyseWorkspace from "@/app/analyse/AnalyseWorkspace";
 
-const development = jest.fn(() => ({ data: { domains: [] }, isLoading: false, isError: false, isFetching: false, refetch: jest.fn() }));
-const comparison = jest.fn(() => ({ data: null, isLoading: false }));
-const intensity = jest.fn(() => ({ data: null }));
-const duration = jest.fn(() => ({ data: null }));
-const backtrace = jest.fn(() => ({ data: null }));
+const development = jest.fn((..._args: unknown[]) => ({ data: { domains: [] }, isLoading: false, isError: false, isFetching: false, refetch: jest.fn() }));
+const comparison = jest.fn((..._args: unknown[]) => ({ data: null, isLoading: false }));
+const intensity = jest.fn((..._args: unknown[]) => ({ data: null }));
+const duration = jest.fn((..._args: unknown[]) => ({ data: null }));
+const backtrace = jest.fn((..._args: unknown[]) => ({ data: null }));
 
 jest.mock("next/dynamic", () => () => {
   const Dummy = () => <div>Dynamisk panel</div>;
@@ -56,6 +56,6 @@ describe("Analyse ytelse", () => {
     expect(comparison).toHaveBeenCalledWith(expect.anything(), false, undefined);
     expect(intensity).toHaveBeenCalledWith(expect.anything(), false, undefined);
     expect(duration).toHaveBeenCalledWith(expect.anything(), false, undefined);
-    expect(backtrace.mock.calls[0][2]).toBe(false);
+    expect(backtrace.mock.calls[0]?.[2]).toBe(false);
   });
 });

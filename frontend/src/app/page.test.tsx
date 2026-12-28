@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import TodayCockpitPage from "./page";
 
@@ -30,7 +30,10 @@ jest.mock("@/dashboard/todayApi", () => ({
 }));
 
 jest.mock("@/hooks/useTodayDashboard", () => ({
-  todayKeys: { dashboard: () => ["today", "dashboard"] },
+  todayKeys: {
+    dashboard: () => ["today", "dashboard"],
+    status: () => ["today", "status"],
+  },
   useTodayDashboard: () => ({
     data: todayState.data,
     isLoading: false,
@@ -122,6 +125,28 @@ describe("I dag uten coachingblokkering", () => {
     expect(screen.getByText("Prøv igjen")).toBeInTheDocument();
     expect(screen.getByText("Siste aktivitet")).toBeInTheDocument();
     expect(screen.getByText("Ukeplan")).toBeInTheDocument();
+    todayState.data = { as_of: "2026-12-25", coaching_status: "REFRESHING" };
+  });
+
+  it("starter statuspolling på nytt etter eksplisitt retry", async () => {
+    todayState.data = {
+      as_of: "2026-12-25",
+      coaching_status: "FAILED",
+      last_successful_at: "2026-12-25T08:00:00Z",
+      recommendation: { workout_type: "easy_run" },
+      athlete_state: { status: "ok" },
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = jest.spyOn(client, "invalidateQueries");
+    render(
+      <QueryClientProvider client={client}>
+        <TodayCockpitPage />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Prøv igjen"));
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["today", "status"] });
+    });
     todayState.data = { as_of: "2026-12-25", coaching_status: "REFRESHING" };
   });
 });

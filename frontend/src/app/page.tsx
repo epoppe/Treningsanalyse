@@ -172,6 +172,7 @@ export default function TodayCockpitPage() {
             onClick={async () => {
               await todayApi.retry();
               await queryClient.invalidateQueries({ queryKey: todayKeys.dashboard() });
+              await queryClient.invalidateQueries({ queryKey: todayKeys.status() });
             }}
           >
             Prøv igjen

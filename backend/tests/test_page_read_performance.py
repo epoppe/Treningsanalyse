@@ -396,6 +396,22 @@ class PlanReadTests(unittest.TestCase):
         self.assertEqual(payload["source"], "stored")
         runner.submit.assert_called()
 
+    def test_empty_plan_read_returns_pending_without_previous_snapshot(self):
+        service = PlanDashboardService(self.db, MagicMock())
+        with patch.object(service, "stored_weekly", return_value=None), \
+             patch("app.services.plan_dashboard_service.TrainingPlanStore") as store_cls, \
+             patch("app.services.plan_dashboard_service.collect_versions", return_value=VERSIONS), \
+             patch("app.services.plan_dashboard_service.RUNNER") as runner:
+            store_cls.return_value.list_versions.return_value = []
+            runner.get.return_value = None
+            runner.submit.return_value = MagicMock(job_id="p-empty", status="PENDING")
+            payload = service.read_fast(date.today())
+        self.assertEqual(payload["source"], "missing")
+        self.assertEqual(payload["plan_status"], "QUEUED")
+        self.assertEqual(payload["weekly_plan"]["sessions"], [])
+        self.assertEqual(payload["vs_actual"]["days"], [])
+        runner.submit.assert_called()
+
 
 class CoachingBatchEqualityTests(unittest.TestCase):
     def setUp(self):

@@ -258,7 +258,9 @@ class PlanDashboardService:
             goal=(previous.payload or {}).get("goal") if previous and previous.payload else goal,
             phase=(previous.payload or {}).get("training_phase") if previous and previous.payload else {},
             version_history=version_history,
-            vs_actual=vs_actual if stored else ((previous.payload or {}).get("vs_actual") or vs_actual),
+            vs_actual=vs_actual if stored else (
+                ((previous.payload or {}).get("vs_actual") if previous and previous.payload else None) or vs_actual
+            ),
             plan_stability=(previous.payload or {}).get("plan_stability_detail") if previous and previous.payload else {"status": None},
             source="stored" if stored else "missing",
         )
