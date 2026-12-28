@@ -1,0 +1,347 @@
+"""Lesing og lagring av kostbare analyseresultater."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any, Dict, Optional
+from uuid import uuid4
+
+from sqlalchemy.orm import Session
+
+from ..database.models.analysis_result_snapshot import AnalysisResultSnapshot
+from ..storage import DataStorage
+from .analysis_compute import (
+    ANALYSIS_ALGORITHM_VERSION,
+    compute_development_payload,
+    compute_highlights_payload,
+    development_cache_key,
+    highlights_cache_key,
+    resolve_range,
+)
+from .coaching_job_runner import RUNNER
+from .dashboard_data_version import MODEL_VERSION, collect_versions
+
+MAX_STORED_PER_KIND = 40
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(stamp: Optional[datetime]) -> Optional[str]:
+    if stamp is None:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.isoformat()
+
+
+class AnalysisResultService:
+    def __init__(self, db: Session, storage: Optional[DataStorage] = None):
+        self.db = db
+        self.storage = storage
+
+    def matching(self, kind: str, cache_key: str, data_version: str) -> Optional[AnalysisResultSnapshot]:
+        return (
+            self.db.query(AnalysisResultSnapshot)
+            .filter(
+                AnalysisResultSnapshot.kind == kind,
+                AnalysisResultSnapshot.cache_key == cache_key,
+                AnalysisResultSnapshot.data_version == data_version,
+                AnalysisResultSnapshot.status == "READY",
+            )
+            .order_by(AnalysisResultSnapshot.calculated_at.desc())
+            .first()
+        )
+
+    def latest(self, kind: str, cache_key: str) -> Optional[AnalysisResultSnapshot]:
+        return (
+            self.db.query(AnalysisResultSnapshot)
+            .filter(
+                AnalysisResultSnapshot.kind == kind,
+                AnalysisResultSnapshot.cache_key == cache_key,
+            )
+            .order_by(AnalysisResultSnapshot.calculated_at.desc(), AnalysisResultSnapshot.generation.desc())
+            .first()
+        )
+
+    def read_or_schedule(
+        self,
+        *,
+        kind: str,
+        cache_key: str,
+        spec: Dict[str, Any],
+        wait: bool = False,
+        retry: bool = False,
+    ) -> Dict[str, Any]:
+        try:
+            versions = collect_versions(self.db)
+            ready = self.matching(kind, cache_key, versions["data_version"])
+        except Exception:
+            if wait:
+                return self.compute_and_store(
+                    {**spec, "cache_key": cache_key, "result_kind": kind, "versions": {"data_version": "unversioned"}}
+                )
+            raise
+        if ready and isinstance(ready.payload, dict):
+            payload = dict(ready.payload)
+            payload["analysis_status"] = "READY"
+            payload["cache_status"] = "hit"
+            payload["data_version"] = versions["data_version"]
+            payload["last_successful_at"] = _iso(ready.calculated_at)
+            payload["job_id"] = ready.job_id
+            return payload
+
+        if wait:
+            return self.compute_and_store({**spec, "versions": versions, "cache_key": cache_key, "result_kind": kind})
+
+        previous = self.latest(kind, cache_key)
+        job_key = f"{kind}|{cache_key}|{versions['data_version']}"
+        family = f"{kind}|{cache_key}"
+        job = RUNNER.get(job_key)
+        if retry:
+            job = RUNNER.submit(
+                job_key,
+                spec={**spec, "kind": "analysis", "versions": versions, "cache_key": cache_key, "result_kind": kind},
+                family=family,
+                force=True,
+            )
+        elif job is None or job.status in {"CANCELLED"}:
+            job = RUNNER.submit(
+                job_key,
+                spec={**spec, "kind": "analysis", "versions": versions, "cache_key": cache_key, "result_kind": kind},
+                family=family,
+            )
+        elif job.status in {"FAILED", "TIMEOUT"}:
+            pass
+        elif job.status not in {"PENDING", "RUNNING", "RETRYING", "COMPLETE"}:
+            job = RUNNER.submit(
+                job_key,
+                spec={**spec, "kind": "analysis", "versions": versions, "cache_key": cache_key, "result_kind": kind},
+                family=family,
+            )
+
+        if job.status == "COMPLETE":
+            ready = self.matching(kind, cache_key, versions["data_version"])
+            if ready and ready.payload:
+                payload = dict(ready.payload)
+                payload["analysis_status"] = "READY"
+                payload["cache_status"] = "hit"
+                payload["last_successful_at"] = _iso(ready.calculated_at)
+                payload["job_id"] = job.job_id
+                return payload
+
+        status = {
+            "PENDING": "QUEUED",
+            "RUNNING": "REFRESHING",
+            "RETRYING": "REFRESHING",
+            "FAILED": "FAILED",
+            "TIMEOUT": "TIMEOUT",
+            "CANCELLED": "MISSING",
+        }.get(job.status, "REFRESHING")
+        if previous and previous.payload and status in {"QUEUED", "REFRESHING", "FAILED", "TIMEOUT"}:
+            stale = dict(previous.payload)
+            stale.update(
+                {
+                    "analysis_status": "STALE" if status in {"QUEUED", "REFRESHING"} else status,
+                    "cache_status": "stale",
+                    "job_id": job.job_id,
+                    "last_successful_at": _iso(previous.calculated_at),
+                    "data_version": versions["data_version"],
+                    "error": self._error_payload(job) if status in {"FAILED", "TIMEOUT"} else None,
+                }
+            )
+            return stale
+        return {
+            "status": "pending" if status in {"QUEUED", "REFRESHING", "MISSING"} else status.lower(),
+            "analysis_status": status if previous is None else ("STALE" if status in {"QUEUED", "REFRESHING"} else status),
+            "cache_status": "miss" if previous is None else "stale",
+            "job_id": job.job_id,
+            "data_version": versions["data_version"],
+            "last_successful_at": _iso(previous.calculated_at) if previous and previous.payload else None,
+            "domains": [],
+            "highlights": [],
+            "error": self._error_payload(job) if status in {"FAILED", "TIMEOUT"} else None,
+            "period": spec.get("period"),
+            "date": spec.get("end_date") or date.today().isoformat(),
+        }
+
+    def status_only(self, *, kind: str, cache_key: str) -> Dict[str, Any]:
+        versions = collect_versions(self.db)
+        ready = self.matching(kind, cache_key, versions["data_version"])
+        if ready and ready.payload:
+            return {
+                "analysis_status": "READY",
+                "cache_status": "hit",
+                "job_id": ready.job_id,
+                "last_successful_at": _iso(ready.calculated_at),
+                "data_version": versions["data_version"],
+            }
+        job = RUNNER.get(f"{kind}|{cache_key}|{versions['data_version']}")
+        previous = self.latest(kind, cache_key)
+        if job is None:
+            return {
+                "analysis_status": "MISSING" if previous is None else "STALE",
+                "cache_status": "miss" if previous is None else "stale",
+                "job_id": None,
+                "last_successful_at": _iso(previous.calculated_at) if previous else None,
+                "data_version": versions["data_version"],
+            }
+        return {
+            "analysis_status": job.status,
+            "cache_status": "stale" if previous else "miss",
+            "job_id": job.job_id,
+            "last_successful_at": _iso(previous.calculated_at) if previous else None,
+            "data_version": versions["data_version"],
+            "error_type": job.error_type,
+            "next_retry_at": _iso(job.next_retry_at),
+        }
+
+    def compute_and_store(self, spec: Dict[str, Any]) -> Dict[str, Any]:
+        versions = spec.get("versions") or collect_versions(self.db)
+        kind = spec.get("result_kind") or spec.get("analysis_kind")
+        cache_key = spec["cache_key"]
+        try:
+            existing = self.matching(kind, cache_key, versions["data_version"])
+        except Exception:
+            existing = None
+        if existing and isinstance(getattr(existing, "payload", None), dict):
+            return dict(existing.payload)
+        if kind == "development":
+            payload = compute_development_payload(
+                self.db,
+                self.storage,
+                period=spec.get("period") or "90d",
+                end_date=date.fromisoformat(spec["end_date"]) if spec.get("end_date") else None,
+                start_date=date.fromisoformat(spec["start_date"]) if spec.get("start_date") else None,
+                multi_horizon=bool(spec.get("multi_horizon")),
+            )
+        elif kind == "highlights":
+            payload = compute_highlights_payload(
+                self.db,
+                self.storage,
+                period=spec.get("period") or "1y",
+                end_date=date.fromisoformat(spec["end_date"]) if spec.get("end_date") else None,
+            )
+        else:
+            raise ValueError(f"ukjent analyse: {kind}")
+        try:
+            current = collect_versions(self.db)
+        except Exception:
+            stored = dict(payload)
+            stored["analysis_status"] = "READY"
+            stored["cache_status"] = "computed"
+            return stored
+        if current["data_version"] != versions["data_version"]:
+            return dict(payload)
+        try:
+            latest = self.latest(kind, cache_key)
+        except Exception:
+            stored = dict(payload)
+            stored["analysis_status"] = "READY"
+            stored["cache_status"] = "computed"
+            return stored
+        generation = 1 if latest is None else int(getattr(latest, "generation", 0) or 0) + 1
+        if latest is not None and getattr(latest, "status", None) == "READY":
+            latest.status = "STALE"
+        start, end, _days = resolve_range(
+            spec.get("period") or "90d",
+            end_date=date.fromisoformat(spec["end_date"]) if spec.get("end_date") else None,
+            start_date=date.fromisoformat(spec["start_date"]) if spec.get("start_date") else None,
+        )
+        row = AnalysisResultSnapshot(
+            snapshot_id=uuid4().hex[:16],
+            kind=kind,
+            cache_key=cache_key,
+            period=spec.get("period"),
+            start_date=start,
+            end_date=end,
+            params={
+                "multi_horizon": spec.get("multi_horizon"),
+                "explicit_range": bool(spec.get("start_date")),
+            },
+            calculated_at=_now(),
+            data_version=versions["data_version"],
+            algorithm_version=ANALYSIS_ALGORITHM_VERSION,
+            model_version=MODEL_VERSION,
+            payload=payload,
+            status="READY",
+            generation=generation,
+        )
+        try:
+            self.db.add(row)
+            self.db.commit()
+            self._trim(kind)
+        except Exception:
+            self.db.rollback()
+            stored = dict(payload)
+            stored["analysis_status"] = "READY"
+            stored["cache_status"] = "computed"
+            return stored
+        stored = dict(payload)
+        stored["analysis_status"] = "READY"
+        stored["cache_status"] = "computed"
+        stored["last_successful_at"] = _iso(row.calculated_at)
+        return stored
+
+    def _trim(self, kind: str) -> None:
+        rows = (
+            self.db.query(AnalysisResultSnapshot)
+            .filter(AnalysisResultSnapshot.kind == kind)
+            .order_by(AnalysisResultSnapshot.calculated_at.desc())
+            .all()
+        )
+        for row in rows[MAX_STORED_PER_KIND:]:
+            self.db.delete(row)
+        if len(rows) > MAX_STORED_PER_KIND:
+            self.db.commit()
+
+    @staticmethod
+    def _error_payload(job) -> Dict[str, Any]:
+        timeout = job.status == "TIMEOUT" or job.error_type == "JobTimeout"
+        return {
+            "code": "ANALYSIS_TIMEOUT" if timeout else "ANALYSIS_CALCULATION_FAILED",
+            "message": (
+                "Analysen ble avbrutt etter tidsavbrudd. Øvrige data er fortsatt tilgjengelige."
+                if timeout
+                else "Kunne ikke oppdatere analysen. Øvrige data er fortsatt tilgjengelige."
+            ),
+            "retryable": True,
+        }
+
+
+def development_request_spec(
+    *,
+    period: str,
+    end_date: Optional[date],
+    start_date: Optional[date],
+    multi_horizon: bool,
+) -> Dict[str, Any]:
+    start, end, _days = resolve_range(period, end_date=end_date, start_date=start_date)
+    explicit = start_date is not None
+    cache_key = development_cache_key(
+        period=period,
+        start=start,
+        end=end,
+        multi_horizon=multi_horizon,
+        explicit_range=explicit,
+    )
+    return {
+        "cache_key": cache_key,
+        "period": period,
+        "end_date": end.isoformat(),
+        "start_date": start.isoformat() if explicit else None,
+        "multi_horizon": multi_horizon,
+        "result_kind": "development",
+    }
+
+
+def highlights_request_spec(*, period: str, end_date: Optional[date]) -> Dict[str, Any]:
+    end = end_date or date.today()
+    cache_key = highlights_cache_key(period=period, end=end)
+    return {
+        "cache_key": cache_key,
+        "period": period,
+        "end_date": end.isoformat(),
+        "result_kind": "highlights",
+    }

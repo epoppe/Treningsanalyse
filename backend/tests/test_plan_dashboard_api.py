@@ -57,7 +57,7 @@ class PlanDashboardApiTests(unittest.TestCase):
             "signals": {"hrv_delta_pct": 2.1},
             "note": "Does not change permanent athlete preferences.",
         }
-        with patch("app.routers.dashboard.TrainingPlanStore") as store_cls:
+        with patch("app.services.plan_dashboard_service.TrainingPlanStore") as store_cls:
             store = store_cls.return_value
             store.get_active_plan.return_value = weekly
             store.list_versions.return_value = [
@@ -70,26 +70,37 @@ class PlanDashboardApiTests(unittest.TestCase):
                     "session_count": 2,
                 }
             ]
-            with patch("app.routers.dashboard.GoalContextService") as goal_cls:
+            with patch("app.services.plan_dashboard_service.PpapMetricsService"), \
+                 patch("app.services.plan_dashboard_service.GoalContextService") as goal_cls:
                 goal_cls.return_value.build.return_value = {"target_event": "half_marathon"}
-                with patch("app.routers.dashboard.TrainingPhaseService") as phase_cls:
+                with patch("app.services.plan_dashboard_service.TrainingPhaseService") as phase_cls:
                     phase_cls.return_value.determine.return_value = {"phase": "build"}
-                    with patch("app.routers.dashboard.WeeklyPlanService") as weekly_cls:
-                        weekly_cls.return_value.build.return_value = weekly
-                        with patch("app.routers.dashboard.PlanAdaptationService") as adapt_cls:
-                            adapt_cls.return_value.assess.return_value = adaptation
-                            with patch("app.routers.dashboard.MesocyclePlanner") as meso_cls:
-                                meso_cls.return_value.plan.return_value = meso
-                                with patch("app.routers.dashboard.PlanVsActualService") as pva_cls:
-                                    pva_cls.return_value.compare.return_value = {
-                                        "week_start": "2026-08-18",
-                                        "days": [],
-                                        "summary": {"planned_count": 2, "completed_count": 1},
-                                    }
-                                    with patch("app.routers.dashboard.PlanStabilityService") as stab_cls:
-                                        stab_cls.return_value.from_history.return_value = {"status": "stable"}
+                    with patch("app.services.plan_dashboard_service.PlanAdaptationService") as adapt_cls:
+                        adapt_cls.return_value.assess.return_value = adaptation
+                        with patch("app.services.plan_dashboard_service.MesocyclePlanner") as meso_cls:
+                            meso_cls.return_value.plan.return_value = meso
+                            with patch("app.services.plan_dashboard_service.PlanVsActualService") as pva_cls:
+                                pva_cls.return_value.compare.return_value = {
+                                    "week_start": "2026-08-18",
+                                    "days": [],
+                                    "summary": {"planned_count": 2, "completed_count": 1},
+                                }
+                                with patch("app.services.plan_dashboard_service.PlanStabilityService") as stab_cls:
+                                    stab_cls.return_value.from_history.return_value = {"status": "stable"}
+                                    with patch(
+                                        "app.services.plan_dashboard_service.collect_versions",
+                                        return_value={
+                                            "data_version": "v1",
+                                            "activity_version": "a",
+                                            "health_version": "h",
+                                            "goal_version": "g",
+                                            "plan_version": "p",
+                                            "model_version": "m",
+                                            "algorithm_version": "alg",
+                                        },
+                                    ):
                                         client = TestClient(app)
-                                        res = client.get("/api/dashboard/plan")
+                                        res = client.get("/api/dashboard/plan", params={"wait": "true"})
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["status"], "ok")
@@ -99,6 +110,37 @@ class PlanDashboardApiTests(unittest.TestCase):
         self.assertEqual(body["plan_adaptation"]["plan_status"], "keep")
         self.assertEqual(len(body["version_history"]), 1)
         self.assertIn("vs_actual", body)
+
+    def test_plan_open_does_not_build_or_activate_plan(self):
+        from app.main import app
+
+        self._override(app)
+        weekly = {
+            "plan_id": 12,
+            "version": 2,
+            "week_start": "2026-08-18",
+            "week_objective": "Build threshold",
+            "sessions": [{"day_offset": 0, "type": "easy_run", "duration_min": 40}],
+        }
+        with patch("app.services.plan_dashboard_service.TrainingPlanStore") as store_cls, \
+             patch("app.services.plan_dashboard_service.MesocyclePlanner") as meso_cls, \
+             patch("app.services.plan_dashboard_service.WeeklyPlanService", create=True) as weekly_cls, \
+             patch("app.services.plan_dashboard_service.collect_versions", return_value={"data_version": "v1"}), \
+             patch("app.services.plan_dashboard_service.PlanVsActualService") as pva_cls, \
+             patch("app.services.plan_dashboard_service.RUNNER") as runner:
+            store_cls.return_value.get_active_plan.return_value = weekly
+            store_cls.return_value.list_versions.return_value = []
+            pva_cls.return_value.compare.return_value = {"days": [], "summary": {}}
+            runner.get.return_value = None
+            runner.submit.return_value = MagicMock(job_id="plan-job", status="PENDING", queue_wait_ms=None)
+            client = TestClient(app)
+            res = client.get("/api/dashboard/plan")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["weekly_plan"]["sessions"][0]["type"], "easy_run")
+        meso_cls.assert_not_called()
+        weekly_cls.assert_not_called()
+        runner.submit.assert_called()
 
 
 if __name__ == "__main__":

@@ -101,6 +101,7 @@ Thumbs.db
 !frontend/src/utils/displayFormat.test.ts
 !frontend/src/utils/activityType.test.ts
 !frontend/src/app/page.test.tsx
+!frontend/src/hooks/useTodayDashboard.test.ts
 !frontend/src/components/SyncRefreshBridge.test.tsx
 !frontend/src/components/analysis/AnalyseWorkspace.performance.test.tsx
 !frontend/src/components/navigation/AppShell.test.tsx
@@ -145,6 +146,7 @@ test_*.py
 !backend/tests/test_analysis_workspace_api.py
 !backend/tests/test_dashboard_api.py
 !backend/tests/test_dashboard_fast_path.py
+!backend/tests/test_page_read_performance.py
 !backend/tests/test_dashboard_snapshot.py
 !backend/tests/test_coaching_singleflight.py
 !backend/tests/test_dashboard_failure_isolation.py

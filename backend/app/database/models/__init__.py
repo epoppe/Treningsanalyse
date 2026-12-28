@@ -46,6 +46,7 @@ from .lactate_threshold_history import LactateThresholdHistory
 from .session_type_review import SessionTypeReview
 from .garmin_health import GarminDailyWellness, GarminHealthTimeseries, GarminHistoryCheckpoint
 from .dashboard_snapshot import DashboardSnapshot
+from .analysis_result_snapshot import AnalysisResultSnapshot
 from .data_repair import DataRepairAttempt, DataRepairCheckpoint, DataRepairJob
 from .coaching_v5 import (
     RecommendationRecord,
@@ -130,6 +131,7 @@ __all__ = [
     'RecordAthleteProfile',
     'RecordIndexJob',
     'DashboardSnapshot',
+    'AnalysisResultSnapshot',
     'DataRepairJob',
     'DataRepairCheckpoint',
     'DataRepairAttempt',

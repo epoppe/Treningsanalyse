@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../utils/api';
 
 /**
@@ -62,10 +62,11 @@ export function useBodyBatteryData(startDate: string, endDate: string, enabled: 
 export function useSleepData(startDate: string, endDate: string, enabled: boolean = true) {
   return useQuery({
     queryKey: healthKeys.sleep(startDate, endDate),
-    queryFn: () => api.getSleepRange(startDate, endDate),
+    queryFn: ({ signal }) => api.getSleepRange(startDate, endDate, signal),
     enabled: enabled && !!startDate && !!endDate,
     staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: keepPreviousData,
   });
 }
 

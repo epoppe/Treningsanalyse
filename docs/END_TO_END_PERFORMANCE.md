@@ -1,6 +1,152 @@
-# Ende-til-ende ytelse (7B.15)
+# Ende-til-ende ytelse
 
 Målingene er faktiske lokale kall mot `127.0.0.1` på samme maskin og samme treningsdatabase. Personlige helsedetaljer er ikke gjengitt.
+
+## Oppgave 1 — sidevisning uten tung GET (2026-12-28)
+
+Utgangspunkt for denne oppgaven: `f804a551d6eaeba446a5ac293a93d834d8fdaa70` på `main`. Arbeidet ligger ucommittet oppå denne HEAD. Lokale endringer i personlige baselinjer er bevart.
+
+Miljø: Windows, `SKIP_GARMIN_INIT=true`, `REDIS_ENABLED=false`, backend uten `--reload` på `127.0.0.1:8000`, SQLite `backend/data/treningsanalyse.db` med 2289 aktiviteter og 2713 søvnrader. Frontend målt både i `next dev` og i produksjonsbygg (`next start`). Alembic-revisjon etter migrering: `c7d1e4a82b90`.
+
+### Hva som var feil på HEAD
+
+- `GET /api/health/sleep/range` hentet manglende dager og dager uten `overall_score` fra Garmin og skrev til databasen før svar.
+- Coaching-timeout ble sjekket først etter at tråden var ferdig. En treg jobb kunne blokkere senere jobber.
+- `read_or_schedule()` startet ny jobb etter `FAILED`/`TIMEOUT`. Polling hvert andre sekund kunne dermed lage en retry-løkke.
+- `/api/analysis/development` og `/api/analysis/highlights` var raske bare med varm prosesscache. Omstart ga full rekalkulering.
+- `/api/dashboard/plan` bygde mesosyklus og plantilpasning i GET-kallet.
+- Dataversjonen brukte siste datoer og `SyncJob.updated_at`. Rettelser av eldre målinger kunne overses, mens jobbprogresjon kunne invalidere analyser.
+- `NextBestWorkoutService.recommend` lastet og klassifiserte samme aktiviteter flere ganger. Dagens varighetskurve ble bygget på nytt selv når lagret snapshot var ferskt.
+
+### Før-målinger på denne HEAD, samme database
+
+Målt før kodeendringene, backend allerede i gang:
+
+| Kall | Resultat |
+| --- | --- |
+| `/health/live` | 62,9 ms |
+| `/api/dashboard/today` første / under coaching | 516 ms / 1498 ms |
+| `/api/dashboard/plan` | tidsavbrudd ved 90 s |
+| `/api/health/sleep/range` 7 dager | 1045,8 ms, Garmin-henting og skriving for 2026-12-27 og 2026-12-28 |
+| `/api/health/sleep/range` 90 dager | 277,4 ms |
+| `/api/analysis/development?period=90d` kald / varm | 36105,3 / 229,6 ms |
+| `/api/analysis/highlights?period=1y` kald / varm | 27194,4 / 91,4 ms |
+| `/api/activities?limit=1&offset=0` | 61,4 ms |
+
+Søvn-GET skrev to dager under førmålingen. Databasen ble ikke slettet eller rekonstruert.
+
+### Etter-målinger etter omstart med lagrede resultater
+
+Første lesing etter backend-omstart, lagret snapshot funnet:
+
+| Kall | ms | Status |
+| --- | ---: | --- |
+| `/api/dashboard/today` | 104,2 | READY hit |
+| `/api/dashboard/today/status` | 58,9 | READY hit |
+| `/api/dashboard/plan` | 63,5 | READY hit |
+| `/api/health/sleep/range` 7 dager | 9,3 | 7 lagrede dager |
+| `/api/health/sleep/range` 90 dager | 15,0 | 90 lagrede dager |
+| `/api/analysis/development?period=90d&multi_horizon=true&wait=false` | 51,2 | READY, 7 domener |
+| `/api/analysis/highlights?period=1y&wait=false` | 50,4 | READY hit |
+| `/api/activities?limit=1&offset=0` | 17,5 | |
+| Manglende `/api/analysis/development?period=28d&multi_horizon=true&wait=false` | 54,9 | QUEUED miss |
+
+Varm lesing, 20 repetisjoner, p95:
+
+| Kall | p50 ms | p95 ms | n |
+| --- | ---: | ---: | ---: |
+| søvn 7 dager | 12,6 | 30,4 | 20 |
+| søvn 90 dager | 15,1 | 34,5 | 20 |
+| today | 58,3 | 74,3 | 20 |
+| today/status | 59,3 | 78,8 | 20 |
+| plan | 53,8 | 65,8 | 20 |
+| development 90d | 47,8 | 60,3 | 20 |
+| highlights 1y | 50,9 | 62,6 | 20 |
+| activities limit=1 | 9,6 | 18,0 | 20 |
+
+Etter at en historisk coachingberegning var ferdig, ny varm serie n=20: søvn p95 27,2 ms, today 55,3 ms, plan 51,3 ms, development 57,4 ms, activities 20,0 ms.
+
+`collect_versions`: p50 7,8 ms, p95 8,2 ms, n=20. Søvnradtelling før og etter søvnlesing: 2713 = 2713. Ingen Garmin-kall i backendloggen ved vanlig søvnlesing.
+
+Mens 28d-utviklingsjobben kjørte, n=20: activities p95 29,8 ms, sleep 31,4 ms, today 55,0 ms, plan 72,8 ms. Jobben publiserte READY med 7 domener.
+
+`POST /api/dashboard/today/retry` returnerte READY på 81,7 ms fordi gyldig snapshot for samme dataversjon allerede fantes. Retry startet derfor ikke en ny coachingkjøring.
+
+### Produksjonsbygg, første nyttige innhold
+
+Målt i nettleser mot `next start` og lokal backend med lagrede data:
+
+| Side | FCP | Første API | Nyttig innhold |
+| --- | ---: | --- | --- |
+| I dag | 180 ms | activities 128 ms, today 190 ms | siste aktivitet, ukeplanstripe og datakvalitet synlige |
+| Plan | 44 ms | `/api/dashboard/plan` 66 ms | lagret ukeplan og plan mot faktisk |
+| Søvn | 64 ms | sleep/range 25 ms | 91 målinger og dekningsmelding |
+| Analyse | 48 ms | development 7 ms | 7 domenekort fra lagret resultat |
+
+Målet om første nyttige innhold under 1 sekund er nådd i dette produksjonsbygget med lokale data.
+
+### Coachingprofil
+
+Før batching på dagens dato: `recommend` 92362 ms, 633 SQL, 29 FIT.
+
+Etter aktivitetsbatch og gjenbruk av fersk `duration_curve` for dagens as-of: `recommend` 25735 ms, 637 SQL, 28 FIT. Critical power falt fra omtrent 62,5 s til 111,8 ms når snapshot kunne gjenbrukes. Gjenværende flaskehals den gangen var kalibrering/kontekst, omtrent 20 s.
+
+Historisk `GET /api/dashboard/today?target_date=2026-12-27` beregner fortsatt synkront, som på HEAD. Den kjøringen tok 119381 ms, 5439 SQL og 65 FIT. `NextBestWorkoutService.recommend` tok 85004 ms fordi historisk as-of ikke gjenbruker dagens lagrede varighetskurve. Mens denne synkrone kjøringen pågikk, var activities p95 804 ms over 20 kall. Vanlig I dag-navigasjon bruker ikke historisk `target_date`.
+
+### Migrering
+
+Ny tabell `analysis_result_snapshots` via `c7d1e4a82b90`, revisjon fra `b4e7c19a62d0`. Eksisterende aktiviteter, søvn, planer og dashboardsnapshots er uendret. Backup ble skrevet før migrering. Søvnradtelling forble 2713.
+
+### Tester i denne kjøringen
+
+- `tests.test_page_read_performance`, `tests.test_dashboard_fast_path`, `tests.test_plan_dashboard_api`, `tests.test_analysis_workspace_api`: 42 tester, OK.
+- Frontend: 78 suiter, 432 tester, OK.
+- `npm run lint`: bare den eksisterende advarselen i `DevelopmentTimeline.tsx`.
+- `npm run build`: OK.
+
+Nye testfiler `backend/tests/test_page_read_performance.py` og `frontend/src/hooks/useTodayDashboard.test.ts` treffer lokale `.gitignore`-regler (`test_*.py`, `*.test.ts`). De finnes på disk og ble kjørt, men vises ikke i vanlig `git status`.
+
+### Kjente begrensninger etter oppgave 1
+
+- Kald coaching og kald utviklingsanalyse er fortsatt godt over 500 ms. Vanlig GET venter ikke på dem når lagret resultat mangler; da returneres ventende status.
+- Historisk `/api/dashboard/today?target_date=` beregner fortsatt i request-tråden.
+- `/api/dashboard/today/week` slår opp aktiv plan på mandagens `week_start`. Lagret plan med `week_start=2026-12-25` vises derfor som tom uke på I dag, mens Plan-siden finner samme plan. Dette oppslaget er uendret fra HEAD.
+- Retry av coaching med gyldig snapshot for samme dataversjon starter ikke ny beregning.
+- Analysepolling laster fortsatt hele development-payloaden. Statusendepunktet starter ingen jobb.
+- `queue_wait_ms` logges fortsatt ofte som `null` i HTTP-middleware.
+- Produksjonsmålingen brukte `next start`. Next advarte om `output: standalone`.
+
+### Lokal måling
+
+```powershell
+$env:SKIP_GARMIN_INIT='true'
+$env:REDIS_ENABLED='false'
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Deretter, i en annen terminal:
+
+```powershell
+1..20 | ForEach-Object { curl.exe -s -o NUL -w "%{time_total}`n" "http://127.0.0.1:8000/api/health/sleep/range?start_date=2026-12-21&end_date=2026-12-28" }
+1..20 | ForEach-Object { curl.exe -s -o NUL -w "%{time_total}`n" "http://127.0.0.1:8000/api/dashboard/today" }
+1..20 | ForEach-Object { curl.exe -s -o NUL -w "%{time_total}`n" "http://127.0.0.1:8000/api/dashboard/plan" }
+1..20 | ForEach-Object { curl.exe -s -o NUL -w "%{time_total}`n" "http://127.0.0.1:8000/api/analysis/development?period=90d&multi_horizon=true&wait=false" }
+curl.exe -s "http://127.0.0.1:8000/api/analysis/development?period=28d&multi_horizon=true&wait=false"
+```
+
+Skill første svar med `QUEUED`/`REFRESHING` fra senere `READY`. Ikke start full historisk Garmin-synk for målingen.
+
+### Manuell sjekkliste
+
+- I dag: siste aktivitet, anbefaling og datakvalitet vises. Statuspolling stopper når anbefalingen er READY/FAILED/TIMEOUT.
+- Plan: lagret ukeplan vises uten å vente på mesosyklus. Siden åpner ingen ny plan.
+- Søvn: lagrede netter vises selv om perioden har hull. Ingen Garmin-kall. Lenke til synkronisering.
+- Analyse: lagrede domenekort vises etter omstart. Manglende periode gir ventende status, deretter publisert resultat.
+
+---
+
+## 7B.15 — eldre målinger
 
 Utgangspunkt: `9568b2bb9840584a0d9c4d520ae64af04abf5053` på `main`. Arbeidet ligger på `cursor/performance-7b15`. Ingen nyere commits fantes ved oppstart.
 

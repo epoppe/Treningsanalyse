@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { AthleteStateCard } from "@/components/cockpit/AthleteStateCard";
 import { DataQualityCard } from "@/components/cockpit/DataQualityCard";
@@ -14,7 +15,9 @@ import { InsightFeed } from "@/components/cockpit/InsightFeed";
 import { ConnectionStatus } from "@/components/cockpit/ConnectionStatus";
 import { useWhatChanged } from "@/hooks/useDashboard";
 import { useHighlights } from "@/hooks/useAnalysisWorkspace";
-import { useTodayDashboard, useTodayDataQuality, useTodayWeek } from "@/hooks/useTodayDashboard";
+import { todayKeys, useTodayDashboard, useTodayDataQuality, useTodayStatus, useTodayWeek } from "@/hooks/useTodayDashboard";
+import { todayApi } from "@/dashboard/todayApi";
+import { useQueryClient } from "@tanstack/react-query";
 import { RecentAchievements } from "@/components/records/RecentAchievements";
 import { ExpandableSection, MetricCard, MetricGrid } from "@/components/ui/PagePrimitives";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
@@ -70,11 +73,26 @@ function coachingMessage(data?: TodayDashboardPayload) {
   if (status === "FAILED") {
     return "Kunne ikke hente dagens anbefaling. De øvrige treningsdataene er tilgjengelige.";
   }
+  if (status === "TIMEOUT") {
+    return "Anbefalingen ble avbrutt etter tidsavbrudd. De øvrige treningsdataene er tilgjengelige.";
+  }
+  if (status === "QUEUED") {
+    return "Treningsanbefalingen står i kø.";
+  }
   return null;
 }
 
 export default function TodayCockpitPage() {
   const query = useTodayDashboard();
+  const statusQuery = useTodayStatus();
+  const queryClient = useQueryClient();
+  const refetchToday = query.refetch;
+  const todayStatus = query.data?.coaching_status;
+  useEffect(() => {
+    const next = statusQuery.data?.coaching_status;
+    if (!next || todayStatus === next) return;
+    void refetchToday();
+  }, [refetchToday, statusQuery.data?.coaching_status, todayStatus]);
   const weekQuery = useTodayWeek();
   const qualityQuery = useTodayDataQuality();
   const whatChangedQuery = useWhatChanged(false);
@@ -144,8 +162,21 @@ export default function TodayCockpitPage() {
         {pendingText && !query.isError ? (
           <p className="text-sm text-slate-600" role="status">
             {pendingText}
-            {data?.last_successful_at ? ` Siste vellykkede beregning: ${formatDateNb(data.last_successful_at)}.` : ""}
+            {data?.last_successful_at ? ` Sist beregnet: ${formatDateNb(data.last_successful_at)}.` : ""}
           </p>
+        ) : null}
+        {(data?.coaching_status === "FAILED" || data?.coaching_status === "TIMEOUT") && !query.isError ? (
+          <button
+            type="button"
+            className="text-sm font-medium text-slate-900 underline"
+            onClick={async () => {
+              await todayApi.retry();
+              await queryClient.invalidateQueries({ queryKey: todayKeys.dashboard() });
+              await queryClient.invalidateQueries({ queryKey: todayKeys.status() });
+            }}
+          >
+            Prøv igjen
+          </button>
         ) : null}
         {recommendationReady && data ? (
           <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">

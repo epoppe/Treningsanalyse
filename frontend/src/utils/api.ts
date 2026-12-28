@@ -51,6 +51,7 @@ async function apiCall<T>(method: string, url: string, options: any = {}): Promi
       data,
       params,
       ...(timeout != null && { timeout }),
+      ...(options?.signal ? { signal: options.signal } : {}),
     });
     return response.data;
   } catch (error: any) {
@@ -254,8 +255,8 @@ const healthApi = {
     apiCall('get', `/health/body-battery/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
   
   getSleep: (date: string) => apiCall('get', `/health/sleep/${date}`),
-  getSleepRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/sleep/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getSleepRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/sleep/range?start_date=${startDate}&end_date=${endDate}`, { signal }),
   
   getStressRange: (startDate: string, endDate: string) =>
     apiCall('get', `/health/stress/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),

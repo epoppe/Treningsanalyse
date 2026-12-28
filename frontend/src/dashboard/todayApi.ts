@@ -38,6 +38,31 @@ export const todayApi = {
       signal,
     );
   },
+  status: (date?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (date) params.set("target_date", date);
+    const q = params.toString();
+    return getJson<{
+      coaching_status?: string;
+      cache_status?: string;
+      job_id?: string | null;
+      last_successful_at?: string | null;
+      data_version?: string;
+    }>(
+      `/api/dashboard/today/status${q ? `?${q}` : ""}`,
+      "Kunne ikke hente anbefalingsstatus.",
+      signal,
+    );
+  },
+  retry: (date?: string) => {
+    const params = new URLSearchParams();
+    if (date) params.set("target_date", date);
+    const q = params.toString();
+    return fetch(`/api/dashboard/today/retry${q ? `?${q}` : ""}`, { method: "POST" }).then(async (res) => {
+      if (!res.ok) throw await readApiError(res, "Kunne ikke starte ny beregning.");
+      return res.json();
+    });
+  },
   dataQuality: (date?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (date) params.set("target_date", date);

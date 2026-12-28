@@ -7,12 +7,21 @@ import { COCKPIT_QUERY_DEFAULTS } from "@/lib/cockpitQueryDefaults";
 export const todayKeys = {
   all: ["today"] as const,
   dashboard: (date?: string) => [...todayKeys.all, "dashboard", date || "today"] as const,
+  status: (date?: string) => [...todayKeys.all, "status", date || "today"] as const,
   week: (date?: string) => [...todayKeys.all, "week", date || "today"] as const,
   quality: (date?: string) => [...todayKeys.all, "quality", date || "today"] as const,
 };
 
-function coachingPending(status?: string) {
-  return status === "REFRESHING" || status === "MISSING" || status === "STALE" || status === "pending";
+export function coachingPending(status?: string) {
+  return status === "REFRESHING" || status === "MISSING" || status === "STALE" || status === "QUEUED" || status === "pending";
+}
+
+export function coachingTerminal(status?: string) {
+  return status === "READY" || status === "FAILED" || status === "TIMEOUT";
+}
+
+function documentVisible() {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
 export function useTodayDashboard(date?: string, enabled = true) {
@@ -20,7 +29,19 @@ export function useTodayDashboard(date?: string, enabled = true) {
     queryKey: todayKeys.dashboard(date),
     queryFn: ({ signal }) => todayApi.today(date, false, signal),
     enabled,
-    refetchInterval: (query) => (coachingPending(query.state.data?.coaching_status) ? 2000 : false),
+    ...COCKPIT_QUERY_DEFAULTS,
+  });
+}
+
+export function useTodayStatus(date?: string, enabled = true) {
+  return useQuery({
+    queryKey: todayKeys.status(date),
+    queryFn: ({ signal }) => todayApi.status(date, signal),
+    enabled,
+    refetchInterval: (query) => {
+      if (!documentVisible()) return false;
+      return coachingPending(query.state.data?.coaching_status) ? 2000 : false;
+    },
     ...COCKPIT_QUERY_DEFAULTS,
   });
 }

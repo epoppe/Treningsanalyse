@@ -48,6 +48,11 @@ export interface MesocycleWeek {
 
 export interface PlanDashboardPayload {
   status?: string;
+  plan_status?: string;
+  cache_status?: string;
+  last_successful_at?: string | null;
+  job_id?: string | null;
+  error?: { message?: string; retryable?: boolean } | null;
   as_of?: string;
   week_start?: string;
   source?: "stored" | "live" | string;

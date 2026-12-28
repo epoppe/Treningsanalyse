@@ -245,60 +245,50 @@ def get_development(
         False,
         description="Include 28d/90d/365d trend blocks per domain",
     ),
+    wait: bool = Query(False, description="Vent på ferdig beregning. Standard er lagret resultat eller ventende status."),
+    retry: bool = Query(False, description="Eksplisitt ny beregning etter feil."),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ) -> Dict[str, Any]:
     """Domain summary cards for the Utvikling tab."""
-    start, end, days = _resolve_range(period, end_date=end_date, start_date=start_date)
-    explicit_range = start_date is not None
-    if explicit_range:
-        window_days = days
-        window = f"{window_days}d"
-    else:
-        window = _window_key(min(days, 365))
-        window_days = int(window.replace("d", ""))
+    from ..services.analysis_result_service import AnalysisResultService, development_request_spec
+
+    spec = development_request_spec(
+        period=period,
+        end_date=end_date,
+        start_date=start_date,
+        multi_horizon=multi_horizon,
+    )
     try:
-        windows = (28, 90, 365) if multi_horizon and not explicit_range else (window_days,)
-        trends = TrendAnalysisService(db, storage).analyze_all(
-            end_date=end,
-            windows=windows,
-            metrics=[spec["metric"] for spec in DOMAIN_METRICS],
+        return AnalysisResultService(db, storage).read_or_schedule(
+            kind="development",
+            cache_key=spec["cache_key"],
+            spec=spec,
+            wait=wait,
+            retry=retry,
         )
-        metrics = trends.get("metrics") or {}
-        domains: List[Dict[str, Any]] = []
-        for spec in DOMAIN_METRICS:
-            metric_trends = metrics.get(spec["metric"]) or {}
-            block = metric_trends.get(window) or metric_trends.get("90d") or metric_trends.get("28d")
-            if not block and metric_trends:
-                block = next(iter(metric_trends.values()))
-            domain = _domain_from_block(spec, block, window)
-            if multi_horizon:
-                domain["horizons"] = {
-                    key: _domain_from_block(spec, metric_trends.get(key), key)
-                    for key in ("28d", "90d", "365d")
-                }
-            domains.append(domain)
-        return {
-            "date": end.isoformat(),
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
-            "period": period,
-            "period_days": days,
-            "analyzed_days": window_days,
-            "exact_range": explicit_range,
-            "window": window,
-            "multi_horizon": multi_horizon,
-            "domains": domains,
-            "raw_metrics": metrics,
-            "disclaimer": "Trends are observational summaries — not causal claims.",
-            "available_metrics": [
-                m["key"]
-                for m in list_analytics_metrics(include_stimulus=False)
-                if m.get("supports_trend")
-            ],
-        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/development/status")
+def get_development_status(
+    period: str = Query("90d"),
+    end_date: Optional[date] = Query(None),
+    start_date: Optional[date] = Query(None),
+    multi_horizon: bool = Query(False),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> Dict[str, Any]:
+    from ..services.analysis_result_service import AnalysisResultService, development_request_spec
+
+    spec = development_request_spec(
+        period=period,
+        end_date=end_date,
+        start_date=start_date,
+        multi_horizon=multi_horizon,
+    )
+    return AnalysisResultService(db, storage).status_only(kind="development", cache_key=spec["cache_key"])
 
 
 @router.get("/timeseries")
@@ -1371,61 +1361,21 @@ def get_recommend_outcomes(x: str = Query(...)) -> Dict[str, Any]:
 def get_highlights(
     period: str = Query("1y"),
     end_date: Optional[date] = Query(None),
+    wait: bool = Query(False),
+    retry: bool = Query(False),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ) -> Dict[str, Any]:
-    end = end_date or date.today()
+    from ..services.analysis_result_service import AnalysisResultService, highlights_request_spec
+
+    spec = highlights_request_spec(period=period, end_date=end_date)
     try:
-        window_days = 90 if _period_days(period) >= 90 else 28
-        trends = TrendAnalysisService(db, storage).analyze_all(
-            end_date=end,
-            windows=(window_days,),
-            metrics=[spec["metric"] for spec in DOMAIN_METRICS],
+        return AnalysisResultService(db, storage).read_or_schedule(
+            kind="highlights",
+            cache_key=spec["cache_key"],
+            spec=spec,
+            wait=wait,
+            retry=retry,
         )
-        highlights: List[Dict[str, Any]] = []
-        for metric, windows in (trends.get("metrics") or {}).items():
-            block = windows.get("90d") or windows.get("28d") or windows.get("365d")
-            if not block:
-                continue
-            if block.get("change_point_detected"):
-                highlights.append(
-                    {
-                        "type": "change_point",
-                        "metric": metric,
-                        "direction": block.get("direction"),
-                        "relative_change_pct": block.get("relative_change_pct"),
-                        "evidence": _evidence_label(
-                            block.get("confidence"), int(block.get("sample_count") or 0)
-                        ),
-                        "summary": (
-                            f"{metric.replace('_', ' ')} shows a detected change "
-                            f"({block.get('direction')}) over the window."
-                        ),
-                    }
-                )
-            elif block.get("direction") in {"improving", "declining"} and (
-                block.get("sample_count") or 0
-            ) >= 8:
-                highlights.append(
-                    {
-                        "type": "trend",
-                        "metric": metric,
-                        "direction": block.get("direction"),
-                        "relative_change_pct": block.get("relative_change_pct"),
-                        "evidence": _evidence_label(
-                            block.get("confidence"), int(block.get("sample_count") or 0)
-                        ),
-                        "summary": (
-                            f"{metric.replace('_', ' ')}: {block.get('direction')} "
-                            f"({block.get('relative_change_pct')}%)."
-                        ),
-                    }
-                )
-        return {
-            "date": end.isoformat(),
-            "period": period,
-            "highlights": highlights[:12],
-            "disclaimer": "Exploratory highlights from trend service — not coaching prescriptions.",
-        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

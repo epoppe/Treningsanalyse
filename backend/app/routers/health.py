@@ -20,6 +20,7 @@ from ..database.models.sync_state import SyncState
 from ..database.models.health_data_missing import HealthDataMissing
 from ..services.health_data_missing_helpers import clear_health_data_missing, missing_dates_to_fetch
 from ..services.sleep_data_mapping import apply_sleep_data_to_row
+from ..services.sleep_range_read import read_sleep_range
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -321,113 +322,16 @@ async def get_body_battery_range_endpoint(
 async def get_sleep_range_endpoint(
     start_date: date = Query(..., description="Startdato (YYYY-MM-DD)"),
     end_date: date = Query(..., description="Sluttdato (YYYY-MM-DD)"),
-    garmin_client: GarminClient = Depends(get_garmin_client),
     db: Session = Depends(get_db)
 ):
-    """Henter søvndata for en datoperiode med intelligent database-caching."""
-    logger.info(f"😴 Søvn: Forespørsel om søvndata fra {start_date} til {end_date}")
-    
+    """Les lagret søvn for en datoperiode. Vanlig GET henter ikke fra Garmin og skriver ikke."""
+    logger.info("Søvn: lokal lesing fra %s til %s", start_date, end_date)
     try:
-        # 1. Sjekk hvilke datoer som finnes i database
-        existing_sleep = db.query(Sleep).filter(
-            Sleep.sleep_date >= start_date,
-            Sleep.sleep_date <= end_date
-        ).all()
-        
-        existing_dates = {s.sleep_date for s in existing_sleep}
-        logger.info(f"💾 Søvn: Fant {len(existing_dates)} dager i database")
-        
-        # 2. Finn manglende datoer OG datoer uten overall_score (ekskluder datoer vi vet ikke har søvn)
-        sleep_missing_recorded = {r.missing_date for r in db.query(HealthDataMissing.missing_date).filter(
-            HealthDataMissing.data_type == "sleep",
-            HealthDataMissing.missing_date >= start_date,
-            HealthDataMissing.missing_date <= end_date
-        ).all()}
-        missing_dates = missing_dates_to_fetch(
-            start_date,
-            end_date,
-            existing_dates,
-            sleep_missing_recorded,
-        )
-        current = start_date
-        dates_without_overall_score = []
-
-        while current <= end_date:
-            if current in existing_dates:
-                # Sjekk om eksisterende record mangler overall_score
-                existing_record = next((s for s in existing_sleep if s.sleep_date == current), None)
-                if existing_record and existing_record.overall_score is None:
-                    dates_without_overall_score.append(current)
-            current += timedelta(days=1)
-        
-        logger.info(f"📥 Søvn: {len(missing_dates)} dager mangler, {len(dates_without_overall_score)} dager mangler overall_score, henter fra Garmin...")
-        
-        # 3. Hent manglende data fra Garmin og lagre/oppdater i database
-        all_dates_to_fetch = missing_dates + dates_without_overall_score
-        if all_dates_to_fetch:
-            for fetch_date in all_dates_to_fetch:
-                try:
-                    sleep_data = await garmin_client.get_sleep_data(datetime.combine(fetch_date, datetime.min.time()))
-                    if sleep_data and (sleep_data.get('sleep_time') or sleep_data.get('total_sleep') or sleep_data.get('overall_score')):
-                        if fetch_date in missing_dates:
-                            # Ny record - lagre alt
-                            new_sleep = Sleep(
-                                sleep_date=fetch_date,
-                                created_at=datetime.now(timezone.utc),
-                                updated_at=datetime.now(timezone.utc)
-                            )
-                            apply_sleep_data_to_row(new_sleep, sleep_data)
-                            db.add(new_sleep)
-                            clear_health_data_missing(db, "sleep", fetch_date)
-                            logger.debug(f"✅ Søvn: Lagret ny data for {fetch_date}")
-                        elif fetch_date in dates_without_overall_score:
-                            # Eksisterende record - oppdater bare overall_score
-                            existing_record = next((s for s in existing_sleep if s.sleep_date == fetch_date), None)
-                            if existing_record and sleep_data.get('overall_score') is not None:
-                                apply_sleep_data_to_row(existing_record, sleep_data)
-                                existing_record.updated_at = datetime.now(timezone.utc)
-                                logger.debug(f"✅ Søvn: Oppdatert overall_score for {fetch_date}: {sleep_data.get('overall_score')}")
-                        else:
-                            if fetch_date in missing_dates:
-                                try:
-                                    existing_m = db.query(HealthDataMissing).filter_by(data_type="sleep", missing_date=fetch_date).first()
-                                    if not existing_m:
-                                        db.add(HealthDataMissing(data_type="sleep", missing_date=fetch_date))
-                                except Exception:
-                                    pass
-                except Exception as e:
-                    logger.debug(f"⚠️ Søvn: Ingen data for {fetch_date}: {e}")
-            
-            # Commit alle nye og oppdaterte søvn-records
-            db.commit()
-            logger.info(f"💾 Søvn: Lagret/oppdatert data i database")
-        
-        # 4. Hent all data fra database (nå komplett)
-        all_sleep = db.query(Sleep).filter(
-            Sleep.sleep_date >= start_date,
-            Sleep.sleep_date <= end_date
-        ).order_by(Sleep.sleep_date).all()
-        
-        # 5. Returner formatert data (konverter tilbake til minutter)
-        result = []
-        for sleep in all_sleep:
-            result.append({
-                "date": sleep.sleep_date.isoformat(),
-                "sleep_time": (sleep.total_sleep_time / 60.0) if sleep.total_sleep_time else None,
-                "total_sleep": (sleep.total_sleep_time / 60.0) if sleep.total_sleep_time else None,
-                "deep_sleep": (sleep.deep_sleep_time / 60.0) if sleep.deep_sleep_time else None,
-                "light_sleep": (sleep.light_sleep_time / 60.0) if sleep.light_sleep_time else None,
-                "rem_sleep": (sleep.rem_sleep_time / 60.0) if sleep.rem_sleep_time else None,
-                "awake_time": (sleep.awake_time / 60.0) if sleep.awake_time else None,
-                "sleep_score": sleep.sleep_score,
-                "overall_score": sleep.overall_score
-            })
-        
-        logger.info(f"✅ Søvn: Returnerer {len(result)} dager med data")
+        result = read_sleep_range(db, start_date, end_date)
+        logger.info("Søvn: returnerer %s lagrede dager", len(result))
         return result
-        
     except Exception as e:
-        logger.error(f"❌ Søvn: Feil ved henting: {e}", exc_info=True)
+        logger.error("Søvn: Feil ved lokal lesing: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av søvndata.")
 
 # Enkelt-dags endepunkter

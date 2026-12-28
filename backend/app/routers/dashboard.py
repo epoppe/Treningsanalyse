@@ -21,6 +21,7 @@ from ..services.decision_historical_support_service import DecisionHistoricalSup
 from ..services.goal_context_service import GoalContextService
 from ..services.mesocycle_planner import MesocyclePlanner
 from ..services.dashboard_snapshot_service import DashboardSnapshotService
+from ..services.plan_dashboard_service import PlanDashboardService, compose_plan_payload
 from ..services.phase_timing import measure_phase
 from ..services.request_observability import current_request_id, mark_error
 from ..services.plan_adaptation_service import PlanAdaptationService
@@ -255,15 +256,18 @@ def get_today_status(
     storage: DataStorage = Depends(get_data_storage),
 ) -> dict:
     day = target_date or date.today()
-    payload = DashboardSnapshotService(db, storage).read_or_schedule(day, persist=False)
-    return {
-        "as_of": payload.get("as_of"),
-        "coaching_status": payload.get("coaching_status"),
-        "cache_status": payload.get("cache_status"),
-        "job_id": payload.get("job_id"),
-        "last_successful_at": payload.get("last_successful_at"),
-        "data_version": payload.get("data_version"),
-    }
+    return DashboardSnapshotService(db, storage).status_only(day, persist=False)
+
+
+@router.post("/today/retry")
+def retry_today_dashboard(
+    target_date: Optional[date] = Query(None),
+    persist: bool = Query(False),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    day = target_date or date.today()
+    return DashboardSnapshotService(db, storage).retry(day, persist=persist)
 
 
 def _ledger_predecessor(db: Session, current_id: int) -> Optional[Dict[str, Any]]:
@@ -497,134 +501,34 @@ def get_recommendation_history(
     }
 
 
-def _format_plan_sessions(sessions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    formatted: List[Dict[str, Any]] = []
-    for session in sessions or []:
-        formatted.append(
-            {
-                "day_offset": session.get("day_offset"),
-                "type": session.get("type"),
-                "duration_min": session.get("duration_min"),
-                "purpose": session.get("purpose"),
-                "prescription": session.get("prescription"),
-            }
-        )
-    return formatted
-
-
-def compose_plan_payload(
-    *,
-    day: date,
-    weekly: Dict[str, Any],
-    mesocycle: Dict[str, Any],
-    adaptation: Dict[str, Any],
-    goal: Dict[str, Any],
-    phase: Dict[str, Any],
-    version_history: List[Dict[str, Any]],
-    vs_actual: Dict[str, Any],
-    plan_stability: Dict[str, Any],
-    source: str,
-) -> Dict[str, Any]:
-    return {
-        "status": "ok",
-        "as_of": day.isoformat(),
-        "week_start": weekly.get("week_start") or day.isoformat(),
-        "source": source,
-        "goal": goal,
-        "training_phase": phase,
-        "weekly_plan": {
-            "plan_id": weekly.get("plan_id"),
-            "version": weekly.get("version"),
-            "week_objective": weekly.get("week_objective"),
-            "sessions": _format_plan_sessions(weekly.get("sessions") or []),
-            "target_volume_min": weekly.get("target_volume_min"),
-            "hard_sessions": weekly.get("hard_sessions"),
-            "scores": weekly.get("scores"),
-        },
-        "mesocycle": {
-            "start": mesocycle.get("start"),
-            "weeks": mesocycle.get("weeks"),
-            "selected_candidate": mesocycle.get("selected_candidate"),
-            "mesocycle": mesocycle.get("mesocycle") or [],
-            "goal": mesocycle.get("goal"),
-            "source": mesocycle.get("source"),
-            "evidence_strength": mesocycle.get("evidence_strength"),
-            "note": mesocycle.get("note"),
-        },
-        "plan_adaptation": {
-            "plan_status": adaptation.get("plan_status"),
-            "changes": adaptation.get("changes") or [],
-            "reason": adaptation.get("reason") or [],
-            "confidence": adaptation.get("confidence"),
-            "signals": adaptation.get("signals"),
-            "note": adaptation.get("note"),
-        },
-        "plan_stability": plan_stability.get("status"),
-        "plan_stability_detail": plan_stability,
-        "version_history": version_history,
-        "vs_actual": vs_actual,
-    }
-
-
 @router.get("/plan")
 def get_plan_dashboard(
     target_date: Optional[date] = Query(None, description="Referansedato (YYYY-MM-DD)"),
     mesocycle_weeks: int = Query(5, ge=4, le=6),
+    wait: bool = Query(False, description="Vent på mesosyklus og planjustering."),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ) -> dict:
-    """Dedicated plan cockpit — week, mesocycle, adaptation and plan vs actual."""
+    """Les lagret ukeplan raskt. Tunge plandeler oppdateres i bakgrunnen."""
     day = target_date or date.today()
     try:
-        ppap = PpapMetricsService(db, storage)
-        goal_svc = GoalContextService(db, storage, ppap)
-        goal = goal_svc.build(day)
-        phase = TrainingPhaseService(db, storage, ppap, goal=goal).determine(day, goal=goal)
-        store = TrainingPlanStore(db)
-        stored = store.get_active_plan(day)
-        weekly_svc = WeeklyPlanService(db, storage, ppap, goal=goal)
-        weekly = stored or weekly_svc.build(day, goal=goal, persist=False, commit=False)
-        if stored:
-            weekly.setdefault("week_start", stored.get("week_start"))
-        else:
-            weekly.setdefault("week_start", day.isoformat())
-
-        adaptation = PlanAdaptationService(db, storage, ppap, goal=goal).assess(
-            day,
-            plan=weekly,
-            goal=goal,
-            persist=False,
-            commit=False,
-        )
-        mesocycle = MesocyclePlanner(db, storage, ppap, goal=goal).plan(
-            day,
-            weeks=mesocycle_weeks,
-            goal=goal,
-            compare_candidates=False,
-        )
-        version_history: List[Dict[str, Any]] = []
-        plan_id = weekly.get("plan_id")
-        if plan_id:
-            version_history = store.list_versions(plan_id, limit=8)
-
-        week_start = date.fromisoformat(str(weekly.get("week_start") or day.isoformat()))
-        vs_actual = PlanVsActualService(db, storage).compare(weekly, week_start=week_start)
-        plan_stability = PlanStabilityService().from_history(db, as_of=day)
-
-        return compose_plan_payload(
-            day=day,
-            weekly=weekly,
-            mesocycle=mesocycle,
-            adaptation=adaptation,
-            goal=goal,
-            phase=phase,
-            version_history=version_history,
-            vs_actual=vs_actual,
-            plan_stability=plan_stability,
-            source="stored" if stored else "live",
-        )
+        service = PlanDashboardService(db, storage)
+        if wait:
+            return service.compute_and_store(day, mesocycle_weeks=mesocycle_weeks)
+        return service.read_fast(day, mesocycle_weeks=mesocycle_weeks)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/plan/retry")
+def retry_plan_dashboard(
+    target_date: Optional[date] = Query(None),
+    mesocycle_weeks: int = Query(5, ge=4, le=6),
+    db: Session = Depends(get_db),
+    storage: DataStorage = Depends(get_data_storage),
+) -> dict:
+    day = target_date or date.today()
+    return PlanDashboardService(db, storage).read_fast(day, mesocycle_weeks=mesocycle_weeks, retry=True)
 
 
 @router.get("/decision-historical-support")

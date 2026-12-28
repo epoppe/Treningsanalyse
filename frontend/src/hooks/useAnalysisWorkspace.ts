@@ -25,6 +25,14 @@ export function useAnalysisCatalog() {
   });
 }
 
+function analysisPending(status?: string) {
+  return status === "REFRESHING" || status === "QUEUED" || status === "STALE" || status === "MISSING" || status === "pending";
+}
+
+function documentVisible() {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
 export function useDevelopment(
   period: string,
   multiHorizon = true,
@@ -35,6 +43,10 @@ export function useDevelopment(
     queryKey: ["analysis", "development", period, multiHorizon, range?.startDate, range?.endDate],
     queryFn: ({ signal }) => analysisApi.development(period, multiHorizon, range, signal),
     enabled,
+    refetchInterval: (query) => {
+      if (!documentVisible()) return false;
+      return analysisPending(query.state.data?.analysis_status) ? 2000 : false;
+    },
     ...ANALYSIS_QUERY_DEFAULTS,
   });
 }
@@ -42,7 +54,7 @@ export function useDevelopment(
 export function useTimeseries(period: string, metrics: string[], range?: AnalysisRangeOpts) {
   return useQuery({
     queryKey: ["analysis", "timeseries", period, metrics.join(","), range?.startDate, range?.endDate],
-    queryFn: () => analysisApi.timeseries(period, metrics, range),
+    queryFn: ({ signal }) => analysisApi.timeseries(period, metrics, range, signal),
     enabled: metrics.length > 0,
     ...ANALYSIS_QUERY_DEFAULTS,
   });
@@ -147,6 +159,10 @@ export function useHighlights(period = "1y", enabled = true) {
     queryKey: ["analysis", "highlights", period],
     queryFn: ({ signal }) => analysisApi.highlights(period, signal),
     enabled,
+    refetchInterval: (query) => {
+      if (!documentVisible()) return false;
+      return analysisPending(query.state.data?.analysis_status) ? 2000 : false;
+    },
     ...ANALYSIS_QUERY_DEFAULTS,
   });
 }

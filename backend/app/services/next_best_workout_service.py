@@ -593,22 +593,39 @@ class NextBestWorkoutService:
             ),
         }
 
-    def _easy_volume_minutes(self, day: date, window: int, *, include_treadmill: bool) -> Optional[float]:
-        start = day - timedelta(days=window - 1)
-        total = 0.0
-        found = False
+    def _activities_between(self, start: date, end: date) -> List[Activity]:
+        cache = getattr(self, "_activity_window_cache", None)
+        if cache is None:
+            self._activity_window_cache = {}
+            cache = self._activity_window_cache
+        key = (start, end)
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
         activities = (
             self.db.query(Activity)
             .options(joinedload(Activity.activity_type))
             .filter(
                 and_(
                     func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= day,
+                    func.date(Activity.start_time) <= end,
                 )
             )
             .all()
         )
-        for activity in activities:
+        cache[key] = activities
+        return activities
+
+    def _activity_day(self, activity: Activity) -> Optional[date]:
+        if activity.start_time is None:
+            return None
+        return activity.start_time.date()
+
+    def _easy_volume_minutes(self, day: date, window: int, *, include_treadmill: bool) -> Optional[float]:
+        start = day - timedelta(days=window - 1)
+        total = 0.0
+        found = False
+        for activity in self._activities_between(start, day):
             if not is_running_activity(activity, include_treadmill=include_treadmill) or not activity.duration:
                 continue
             st = self._classifier.classify_activity(
@@ -629,22 +646,40 @@ class NextBestWorkoutService:
     ) -> Tuple[int, int]:
         hard_7 = 0
         hard_14 = 0
+        start = day - timedelta(days=13)
+        by_day: Dict[date, List[Activity]] = {}
+        for activity in self._activities_between(start, day):
+            activity_day = self._activity_day(activity)
+            if activity_day is None:
+                continue
+            by_day.setdefault(activity_day, []).append(activity)
         for offset in range(14):
             check_day = day - timedelta(days=offset)
-            if self._day_has_hard_session(check_day, include_treadmill=include_treadmill):
+            if self._day_has_hard_session(
+                check_day,
+                include_treadmill=include_treadmill,
+                activities=by_day.get(check_day) or [],
+            ):
                 hard_14 += 1
                 if offset < 7:
                     hard_7 += 1
         return hard_7, hard_14
 
-    def _day_has_hard_session(self, day: date, *, include_treadmill: bool) -> bool:
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
-            .filter(func.date(Activity.start_time) == day)
-            .all()
-        )
-        for activity in activities:
+    def _day_has_hard_session(
+        self,
+        day: date,
+        *,
+        include_treadmill: bool,
+        activities: Optional[List[Activity]] = None,
+    ) -> bool:
+        rows = activities
+        if rows is None:
+            rows = [
+                activity
+                for activity in self._activities_between(day, day)
+                if self._activity_day(activity) == day
+            ]
+        for activity in rows:
             if not is_running_activity(activity, include_treadmill=include_treadmill):
                 continue
             classification = self._classifier.classify_activity(
@@ -663,17 +698,10 @@ class NextBestWorkoutService:
         include_treadmill: bool,
     ) -> Optional[Dict[str, Any]]:
         start = day - timedelta(days=7)
-        activities = (
-            self.db.query(Activity)
-            .options(joinedload(Activity.activity_type))
-            .filter(
-                and_(
-                    func.date(Activity.start_time) >= start,
-                    func.date(Activity.start_time) <= day,
-                )
-            )
-            .order_by(Activity.start_time.desc())
-            .all()
+        activities = sorted(
+            self._activities_between(start, day),
+            key=lambda activity: activity.start_time or datetime.min,
+            reverse=True,
         )
         for activity in activities:
             if not is_running_activity(activity, include_treadmill=include_treadmill):
