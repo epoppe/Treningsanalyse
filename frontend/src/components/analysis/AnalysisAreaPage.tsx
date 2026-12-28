@@ -12,7 +12,7 @@ import {
   HistorikkPanel,
   SammenhengerPanel,
   UtviklingPanel,
-} from "@/app/analyse/AnalyseWorkspace";
+} from "@/components/analysis/AnalyseWorkspacePanels";
 import { useHistoryPerformanceRecovery, useIntensityDistribution } from "@/hooks/useAnalysisWorkspace";
 import { normalizeRange, rangeToPeriod } from "@/lib/analysisRange";
 import { useState } from "react";

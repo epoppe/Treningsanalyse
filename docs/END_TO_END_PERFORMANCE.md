@@ -305,6 +305,40 @@ Historisk GET returnerte under 20 ms mens jobben sto i kø. Den ventet ikke 119 
 - `npx tsc --noEmit` og `npm run build`: OK.
 - `npm run test:guardrails`: 51 OK, 1 kjent feil i `test_no_asyncio_run_in_domain` som også feiler på utgangspunktet.
 
+## Oppgave 5 — lokal lesing og datatilgang (2026-12-28)
+
+Målt på samme VM og samme tomme SQLite-database, backend med `--reload`, `SKIP_GARMIN_INIT=true`. Tallene er syntetiske i den forstand at databasen ikke har brukerens treningshistorikk. Ingen Garmin-synk ble kjørt.
+
+Før endringen, n=8:
+
+| Kall | Status | p95 |
+| --- | ---: | ---: |
+| `/api/health/sleep/range` | 200 | 5,3 ms |
+| `/api/health/hrv/range` | 200 | 4,6 ms |
+| `/api/health/body-battery/range` | 200 | 1,2 ms |
+| `/api/analysis/body-battery` | 200 | 4,0 ms |
+| `/api/training-status` | 500 | 3,0 ms |
+| `/api/heart-rate` | 500 | 2,8 ms |
+| `/api/all` | 500 | 5,9 ms |
+| `/api/health/sleep/{dato}` | 500 | 1,3 ms |
+
+Body Battery-range svarte raskt fordi Garmin-klienten ikke var innlogget og returnerte tom liste. Det var likevel et live-kall, ikke en lokal lesing.
+
+Etter endringen, samme miljø, n=8:
+
+| Kall | Status | p95 |
+| --- | ---: | ---: |
+| `/api/health/sleep/range` | 200 | 5,2 ms |
+| `/api/health/hrv/range` | 200 | 5,5 ms |
+| `/api/health/body-battery/range` | 200 | 5,2 ms |
+| `/api/analysis/body-battery` | 200 | 4,4 ms |
+| `/api/training-status` | 200 | 5,8 ms |
+| `/api/heart-rate` | 200 | 7,1 ms |
+| `/api/all` | 200 | 6,2 ms |
+| `/api/health/sleep/{dato}` uten rad | 404 | 4,4 ms |
+
+Produksjonsbygget beholdt lazy lasting: `/analyse/form`, `/analyse/belastning`, `/analyse/restitusjon` og `/analyse/sammenhenger` hadde First Load JS 151 kB. Felles First Load JS var 89,5 kB.
+
 ### Gjenstående begrensninger
 
 - Kald coaching kan fortsatt ta lang tid. Vanlig GET venter ikke på den.

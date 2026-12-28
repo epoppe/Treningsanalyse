@@ -14,7 +14,7 @@ jest.mock("next/dynamic", () => () => {
   return Dummy;
 });
 
-jest.mock("@/app/analyse/AnalyseWorkspace", () => ({
+jest.mock("@/components/analysis/AnalyseWorkspacePanels", () => ({
   UtviklingPanel: () => <div>Utviklingspanel</div>,
   SammenhengerPanel: () => <div>Sammenhengspanel</div>,
   HistorikkPanel: () => <div>Historikkpanel</div>,

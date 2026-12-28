@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { analysisBasisKeys, useAnalysisBasis, type AnalysisBasis } from "@/hooks/useAnalysisBasis";
+import { useAnalysisBasis, type AnalysisBasis } from "@/hooks/useAnalysisBasis";
 import { dataQualityKeys } from "@/hooks/useDataQuality";
-import { healthKeys } from "@/hooks/useHealthData";
 import { api } from "@/utils/api";
+import { invalidateAfterRepair } from "@/lib/queryInvalidation";
 
 const JOB_STORAGE_KEY = "data-repair-job-id";
 
@@ -62,6 +62,7 @@ export function AnalysisBasisPanel({
   const [message, setMessage] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const handledJob = useRef<string | null>(null);
 
   useEffect(() => {
     const stored = window.sessionStorage.getItem(JOB_STORAGE_KEY);
@@ -84,30 +85,12 @@ export function AnalysisBasisPanel({
 
   useEffect(() => {
     const status = (statusQuery.data as { status?: string } | undefined)?.status;
-    if (!status || status === "queued" || status === "processing") return;
-    const current = basisQuery.data as AnalysisBasis | undefined;
-    queryClient.invalidateQueries({ queryKey: analysisBasisKeys.one(analysis, startDate || "", endDate || "", date || "") });
-    if (analysis === "night" || analysis === "day") {
-      queryClient.invalidateQueries({ queryKey: ["health", "timeline"] });
-    }
-    if (analysis === "hrv" && startDate && endDate) {
-      queryClient.invalidateQueries({ queryKey: healthKeys.hrv(startDate, endDate) });
-    }
-    if (analysis === "sleep" && startDate && endDate) {
-      queryClient.invalidateQueries({ queryKey: healthKeys.sleep(startDate, endDate) });
-    }
-    if (analysis === "load" && startDate && endDate) {
-      queryClient.invalidateQueries({ queryKey: ["analysis", "training-stress", startDate, endDate] });
-    }
-    if (analysis === "today" || analysis === "plan") {
-      queryClient.invalidateQueries({ queryKey: ["today"] });
-      if (current?.period.start && current.period.end) {
-        queryClient.invalidateQueries({ queryKey: healthKeys.hrv(current.period.start, current.period.end) });
-        queryClient.invalidateQueries({ queryKey: healthKeys.sleep(current.period.start, current.period.end) });
-      }
-    }
-    queryClient.invalidateQueries({ queryKey: dataQualityKeys.repairSummary });
-  }, [analysis, basisQuery.data, date, endDate, queryClient, startDate, statusQuery.data]);
+    if (!jobId || !status || status === "queued" || status === "processing") return;
+    const token = `${jobId}:${status}`;
+    if (handledJob.current === token) return;
+    handledJob.current = token;
+    invalidateAfterRepair(queryClient);
+  }, [jobId, queryClient, statusQuery.data]);
 
   const basis = basisQuery.data as AnalysisBasis | undefined;
   const job = statusQuery.data as { status?: string; summary?: { text?: string; fully_covered?: boolean } } | undefined;

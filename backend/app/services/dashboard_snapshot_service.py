@@ -400,7 +400,7 @@ class DashboardSnapshotService:
             brief = CoachingOrchestrator(self.db, self.storage).training_decision_brief(
                 day, persist=persist, detail="standard",
             )
-        from ..routers.dashboard import compose_today_payload
+        from .today_payload import compose_today_payload
 
         with measure_phase("compose_today_payload"):
             payload = compose_today_payload(brief)

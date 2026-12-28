@@ -217,8 +217,8 @@ export default function TrainingReadiness({ date, showDetails = true }: Training
         setLoading(true);
         setError(null);
         
-        const response = await activitiesApi.getTrainingReadiness(date);
-        setReadinessData(response.data || response);
+        const response = await activitiesApi.getTrainingReadiness(date) as { data?: TrainingReadinessData } & Partial<TrainingReadinessData>;
+        setReadinessData((response.data || response) as TrainingReadinessData);
       } catch (err) {
         console.error('Feil ved henting av training readiness:', err);
         setError('Kunne ikke hente training readiness data');
