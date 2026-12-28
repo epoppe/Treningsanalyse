@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -81,7 +82,9 @@ async def execute(
     resume: bool = False,
 ) -> dict[str, Any]:
     start, end = resolve_window(params)
-    before = scan(db, params)
+    # Skanning, lokal gjenfinning, rekalkulering og validering er synkrone.
+    # De kjøres utenfor hendelsesløkken, slik at andre forespørsler kan fortsette.
+    before = await asyncio.to_thread(scan, db, params)
     progress = {
         "phase": "local_recovery",
         "examined_days": before["examined_days"],
@@ -105,7 +108,8 @@ async def execute(
         update_job(db, job_id, status="cancelled", outcome="CANCELLED", finished_at=datetime.utcnow(), progress=progress)
         return {"outcome": "CANCELLED", "progress": progress, "garmin_calls": 0}
 
-    local = recover_training_effect_from_local_sources(
+    local = await asyncio.to_thread(
+        recover_training_effect_from_local_sources,
         db,
         data_dir=_data_dir(),
         start_date=start,
@@ -211,13 +215,13 @@ async def execute(
     if should_recalc and not _timed_out():
         progress["phase"] = "recalculate"
         update_job(db, job_id, progress=progress)
-        recalc = recalculate_derived(db, start, end, params.get("activity_ids"))
+        recalc = await asyncio.to_thread(recalculate_derived, db, start, end, params.get("activity_ids"))
         progress["calculated_values"] = recalc["tss_refreshed"]
         progress["stored_values"] = recalc["tss_refreshed"] + recalc["load_days_updated"]
         save_checkpoint(db, job_id, "recalculate", last_date=date.today(), status="completed", payload=recalc)
 
     invalidate_quality_cache()
-    after = validate(db, params, before)
+    after = await asyncio.to_thread(validate, db, params, before)
     progress["phase"] = "validate"
     progress["remaining_missing"] = after["after"]["missing_values"]
     changed_inputs = []
