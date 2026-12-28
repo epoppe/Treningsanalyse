@@ -206,8 +206,15 @@ class DashboardSnapshotService:
         elif existing and existing.status in {"FAILED", "TIMEOUT"}:
             job = existing
         elif existing and existing.status == "COMPLETE":
+            job = existing
+        else:
+            job = self.schedule(day, persist=persist, versions=versions)
+        mark_job(job.job_id)
+        unpublished = job.status == "COMPLETE"
+        if unpublished:
             ready = self.matching_any_mode(day, versions["data_version"])
             if ready and ready.payload:
+                mark_cache("hit")
                 payload = dict(ready.payload)
                 payload["coaching_status"] = "READY"
                 payload["cache_status"] = "hit"
@@ -215,11 +222,6 @@ class DashboardSnapshotService:
                 payload["last_successful_at"] = _iso(ready.calculated_at)
                 payload["job_id"] = ready.job_id
                 return payload
-            job = existing
-        else:
-            job = self.schedule(day, persist=persist, versions=versions)
-        mark_job(job.job_id)
-        unpublished = job.status == "COMPLETE"
         if unpublished or job.status in {"FAILED", "TIMEOUT"}:
             mark_cache("failed")
             failed = self.pending_payload(
@@ -281,6 +283,16 @@ class DashboardSnapshotService:
                 "data_version": versions["data_version"],
             }
         if job is not None and job.status == "COMPLETE":
+            ready = self.matching_any_mode(day, versions["data_version"])
+            if ready and ready.payload:
+                return {
+                    "as_of": day.isoformat(),
+                    "coaching_status": "READY",
+                    "cache_status": "hit",
+                    "job_id": ready.job_id,
+                    "last_successful_at": _iso(ready.calculated_at),
+                    "data_version": versions["data_version"],
+                }
             return {
                 "as_of": day.isoformat(),
                 "coaching_status": "FAILED",

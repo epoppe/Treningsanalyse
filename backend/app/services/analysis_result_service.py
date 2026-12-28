@@ -188,6 +188,15 @@ class AnalysisResultService:
         job = RUNNER.get(f"{kind}|{cache_key}|{versions['data_version']}")
         previous = self.latest(kind, cache_key)
         if job is not None and job.status == "COMPLETE":
+            ready = self.matching(kind, cache_key, versions["data_version"])
+            if ready and ready.payload:
+                return {
+                    "analysis_status": "READY",
+                    "cache_status": "hit",
+                    "job_id": ready.job_id,
+                    "last_successful_at": _iso(ready.calculated_at),
+                    "data_version": versions["data_version"],
+                }
             return {
                 "analysis_status": "FAILED",
                 "cache_status": "stale" if previous else "miss",

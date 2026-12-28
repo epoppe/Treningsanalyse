@@ -229,18 +229,32 @@ class AsOfCriticalSpeedTests(unittest.TestCase):
 
 class ExactRangeTests(unittest.TestCase):
     def test_45_day_brush_is_not_snapped(self):
+        from sqlalchemy.pool import StaticPool
+
         from app.main import app
         from app.dependencies import get_db, get_data_storage
+        from app.services.analysis_result_service import AnalysisResultService
+        from app.services.coaching_job_runner import CoachingJob
+
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
 
         def _db():
-            yield MagicMock()
+            yield db
+
+        def _run_job(key, spec, **_kwargs):
+            AnalysisResultService(db, MagicMock()).compute_and_store(spec)
+            return CoachingJob(job_id="job-1", key=key, status="COMPLETE")
 
         app.dependency_overrides[get_db] = _db
         app.dependency_overrides[get_data_storage] = lambda: MagicMock()
         try:
             with patch("app.routers.analysis_workspace.TrendAnalysisService") as trend, patch(
                 "app.services.analysis_compute.TrendAnalysisService", trend
-            ):
+            ), patch("app.services.analysis_result_service.RUNNER") as runner:
+                runner.get.return_value = None
+                runner.submit.side_effect = _run_job
                 trend.return_value.analyze_all.return_value = {"metrics": {}}
                 trend.return_value.compare_periods.return_value = {
                     "unit": "km/h",
@@ -288,6 +302,8 @@ class ExactRangeTests(unittest.TestCase):
                 self.assertIsNotNone(row["period_a"]["summary_method"])
         finally:
             app.dependency_overrides.clear()
+            db.close()
+            engine.dispose()
 
 
 class TrainingResponseWindowTests(unittest.TestCase):

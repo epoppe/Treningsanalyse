@@ -202,16 +202,17 @@ class PlanDashboardService:
             job = RUNNER.submit(job_key, spec=spec, family=family)
         elif job.status in {"FAILED", "TIMEOUT"}:
             pass
-        elif job.status == "COMPLETE":
+        elif job.status not in {"PENDING", "RUNNING", "RETRYING", "COMPLETE"}:
+            job = RUNNER.submit(job_key, spec=spec, family=family)
+
+        if job.status == "COMPLETE":
             ready = self.matching(key, versions["data_version"])
-            if ready and ready.payload:
+            if ready and isinstance(ready.payload, dict):
                 payload = dict(ready.payload)
                 payload["plan_status"] = "READY"
                 payload["cache_status"] = "hit"
                 return payload
             job.error_type = job.error_type or "ResultNotPublished"
-        elif job.status not in {"PENDING", "RUNNING", "RETRYING"}:
-            job = RUNNER.submit(job_key, spec=spec, family=family)
 
         previous = self.latest(key)
         pending_status = {
