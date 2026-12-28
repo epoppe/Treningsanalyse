@@ -268,7 +268,7 @@ Målrettede 7B.15-tester og frontend-suiten passerte. Full backend-suite etter S
 
 ## Oppfølging etter oppgave 1 og 2
 
-Utgangspunkt: `bfc17ce8cb331ceac19845e53f5a9620522f7f05`.
+Utgangspunkt: `bfc17ce8cb331ceac19845e53f5a9620522f7f05`. Rettelsene er committet som `f71af03f152b5077f124394d768a86ef7fa734bf`.
 
 Rettelser:
 
