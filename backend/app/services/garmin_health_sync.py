@@ -426,7 +426,8 @@ class GarminHealthSyncService:
         return "DATA_AVAILABLE"
 
     def estimate_garmin_calls(self, metric_types: list[str], start: date, end: date, missing_only: bool) -> int:
-        days = max(0, (end - start).days + 1)
+        health_start = max(start, date(2021, 1, 1))
+        days = max(0, (end - health_start).days + 1) if health_start <= end else 0
         calls = 0
         selected = set(normalize_metric_types(metric_types))
         if "heart_rate_day" in selected:
@@ -602,7 +603,9 @@ class GarminHealthSyncService:
             return report
 
         health_selected = set(selected) & set(HEALTH_METRIC_TYPES)
-        days = _daterange(start, end) if start <= end and health_selected else []
+        # Helsedata har ingen kilde før 2021. Aktivitetsvinduet beholder sin egen start.
+        health_start = max(start, date(2021, 1, 1))
+        days = _daterange(health_start, end) if health_start <= end and health_selected else []
         updated_dates: set[date] = set()
         available_dates: set[date] = set()
         stopped = False
@@ -798,12 +801,20 @@ class GarminHealthSyncService:
         )
         if missing_only:
             query = query.filter(self._activity_needs_metrics_clause(selected))
+        # SQLite-cursoren tåler ikke commit midt i yield_per. Hent id-ene først.
+        activity_ids = [
+            row[0]
+            for row in query.with_entities(Activity.activity_id).order_by(Activity.start_time.desc()).all()
+        ]
         examined = changed = aerobic_updated = anaerobic_updated = epoc_updated = load_updated = 0
         unavailable = failed = 0
         stopped_reason = None
         status = "completed"
         outcome = "COMPLETED"
-        for activity in query.order_by(Activity.start_time.desc()).yield_per(DEFAULT_ACTIVITY_BATCH):
+        for activity_id in activity_ids:
+            activity = self.db.query(Activity).filter(Activity.activity_id == activity_id).one_or_none()
+            if activity is None:
+                continue
             if self.stop_requested():
                 stopped_reason = "user_stop"
                 status = "stopped"

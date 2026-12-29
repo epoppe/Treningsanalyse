@@ -88,8 +88,16 @@ def test_job_status_and_dashboard_available_during_hung_metric(tmp_path, monkeyp
             assert (await client.get(path)).json()["status"] == "failed"
             assert not store._leases
 
+    from app.services.coaching_job_runner import RUNNER
+
     before = set(multiprocessing.active_children())
     asyncio.run(probe())
+    leftover = set(multiprocessing.active_children()) - before
+    # GET /today kan starte en coaching-forhåndsvisning. Den hengende metrikkprosessen skal være borte.
+    with RUNNER._lock:
+        runner_pids = {proc.pid for proc in RUNNER._processes.values() if proc.pid}
+    assert {proc.pid for proc in leftover} <= runner_pids
+    RUNNER.reset_for_tests()
     assert not set(multiprocessing.active_children()) - before
     with factory() as db:
         assert db.get(Activity, "hang").duration == 1800

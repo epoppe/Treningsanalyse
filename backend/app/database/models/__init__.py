@@ -54,6 +54,7 @@ from .garmin_personal import (
 )
 from .dashboard_snapshot import DashboardSnapshot
 from .analysis_result_snapshot import AnalysisResultSnapshot
+from .change_explanation import DataChangeCause, ResultChangeEvent
 from .data_repair import DataRepairAttempt, DataRepairCheckpoint, DataRepairJob
 from .coaching_v5 import (
     RecommendationRecord,
@@ -144,6 +145,8 @@ __all__ = [
     'RecordIndexJob',
     'DashboardSnapshot',
     'AnalysisResultSnapshot',
+    'DataChangeCause',
+    'ResultChangeEvent',
     'DataRepairJob',
     'DataRepairCheckpoint',
     'DataRepairAttempt',

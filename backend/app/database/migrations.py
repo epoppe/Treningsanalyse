@@ -139,7 +139,13 @@ def run_migrations(engine: Engine, database_url: str, *, backup_before: bool = T
             if current != head:
                 from .sqlite_backup import backup_sqlite_database
 
-                backup_sqlite_database(source_url=database_url, label="pre-migrate")
+                try:
+                    from ..services.app_backup_service import create_backup
+
+                    create_backup(label="pre-migrate", database_url=database_url)
+                except Exception as backup_exc:
+                    logger.warning("Full pre-migrate backup feilet, bruker SQLite-backup: %s", backup_exc)
+                    backup_sqlite_database(source_url=database_url, label="pre-migrate")
         except Exception as exc:
             # Backup-feil skal ikke stoppe migrasjon i tom/ny DB, men logges.
             logger.warning("Kunne ikke ta pre-migrate backup: %s", exc)

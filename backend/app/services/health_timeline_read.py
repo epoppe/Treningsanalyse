@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_
+from sqlalchemy.orm import Session, load_only
 
 from ..config import settings
 from ..database.models.activity import Activity
@@ -752,10 +753,23 @@ def _steps_track(db: Session, start_ms: int, end_ms: int, partitions: list[date]
 def _activity_track(db: Session, start_ms: int, end_ms: int) -> dict[str, Any]:
     start = _from_ms(start_ms).replace(tzinfo=None)
     end = _from_ms(end_ms).replace(tzinfo=None)
+    # Når end_time mangler, ville start_time < døgnslutt lest hele historikken
+    # og detailed_metrics. Kolonnevalg og overlapp holder lesingen smal.
+    lookback = start - timedelta(days=2)
     rows = (
         db.query(Activity)
+        .options(load_only(
+            Activity.activity_id,
+            Activity.activity_name,
+            Activity.start_time,
+            Activity.end_time,
+            Activity.duration,
+        ))
         .filter(Activity.start_time < end)
-        .filter((Activity.end_time.is_(None)) | (Activity.end_time > start))
+        .filter(or_(
+            and_(Activity.end_time.isnot(None), Activity.end_time > start),
+            and_(Activity.end_time.is_(None), Activity.start_time >= lookback),
+        ))
         .order_by(Activity.start_time)
         .all()
     )

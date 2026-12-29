@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { WeeklyPlanStrip } from "@/components/cockpit/WeeklyPlanStrip";
 import { PlanHorizonNav, type PlanHorizon } from "@/components/cockpit/PlanHorizonNav";
@@ -19,18 +19,25 @@ import { usePlan } from "@/hooks/usePlan";
 import { planApi } from "@/dashboard/planApi";
 import { useTodayDashboard } from "@/hooks/useTodayDashboard";
 import type { TodayDashboardPayload } from "@/types/today";
+import { api } from "@/utils/api";
+import { ChangeExplanation, type ChangeExplanationPayload } from "@/components/changes/ChangeExplanation";
 
 function todaySession(data: ReturnType<typeof usePlan>["data"]) {
   if (!data?.weekly_plan?.sessions?.length) return null;
-  const todayOffset = data.as_of
+  const asOf = data.as_of;
+  if (asOf) {
+    const dated = data.weekly_plan.sessions.find((session) => session.date === asOf);
+    if (dated) return dated;
+  }
+  const todayOffset = asOf
     ? (() => {
-        const day = new Date(`${data.as_of}T12:00:00`).getDay();
+        const day = new Date(`${asOf}T12:00:00`).getDay();
         return day === 0 ? 6 : day - 1;
       })()
     : new Date().getDay() === 0
       ? 6
       : new Date().getDay() - 1;
-  return data.weekly_plan.sessions.find((s) => (s.day_offset ?? -1) === todayOffset) || null;
+  return data.weekly_plan.sessions.find((session) => (session.weekday ?? session.day_offset ?? -1) === todayOffset) || null;
 }
 
 function toTodayPayload(data: ReturnType<typeof usePlan>["data"]): TodayDashboardPayload | null {
@@ -55,7 +62,13 @@ function toTodayPayload(data: ReturnType<typeof usePlan>["data"]): TodayDashboar
 
 export default function PlanPage() {
   const [horizon, setHorizon] = useState<PlanHorizon>("week");
+  const [planChange, setPlanChange] = useState<ChangeExplanationPayload | null>(null);
   const query = usePlan();
+  useEffect(() => {
+    api.getRecentChanges({ result_type: "recommendation" }).then((payload) => {
+      setPlanChange((payload.rows || [])[0] || null);
+    }).catch(() => setPlanChange(null));
+  }, []);
   const data = query.data;
   const hasPlanSession = Boolean(data?.weekly_plan?.sessions?.length);
   const todayQuery = useTodayDashboard(undefined, !query.isLoading && !hasPlanSession);
@@ -127,6 +140,7 @@ export default function PlanPage() {
       </header>
 
       <AnalysisBasisPanel analysis="plan" endDate={data.as_of || undefined} compact />
+      <ChangeExplanation change={planChange} />
 
       {horizon === "today" && todayPayload ? (
         <NextWorkoutCard data={todayPayload} />
@@ -150,7 +164,7 @@ export default function PlanPage() {
                         {workoutTypeLabel(session.type)}
                       </p>
                       <p className="text-xs text-slate-500">
-                        Dag +{session.day_offset ?? index}
+                        {session.date || `Dag +${session.day_offset ?? index}`}
                         {session.duration_min
                           ? ` · ${
                               Array.isArray(session.duration_min)

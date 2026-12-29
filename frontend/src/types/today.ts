@@ -138,6 +138,8 @@ export interface AthleteStatePayload {
 
 export interface PlannedSession {
   day_offset?: number;
+  date?: string;
+  weekday?: number;
   type?: string;
   duration_min?: number | number[];
   purpose?: string;

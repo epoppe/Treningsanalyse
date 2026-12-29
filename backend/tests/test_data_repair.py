@@ -425,6 +425,20 @@ class RemainingRepairScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["garmin_calls"], 0)
         self.assertEqual(result["progress"]["locally_recovered"], 0)
 
+    async def test_new_repair_runs_after_previous_cancel_stop(self):
+        GarminHealthSyncService(SimpleNamespace(db=self.db, garmin_client=None)).request_stop()
+        service = DataRepairService(self.db)
+        started = service.start({
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-01",
+            "local_only": True,
+            "recalculate": False,
+            "metric_ids": ["activity.aerobic_te"],
+        })
+        result = await service.execute_job(started["job_id"])
+        self.assertNotEqual(result.get("outcome"), "CANCELLED")
+        self.assertFalse(GarminHealthSyncService(SimpleNamespace(db=self.db, garmin_client=None)).stop_requested())
+
     async def test_local_repair_scan_does_not_block_event_loop(self):
         service = DataRepairService(self.db)
         started = service.start({

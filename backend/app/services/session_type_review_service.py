@@ -112,6 +112,14 @@ class SessionTypeReviewService:
         row.classification_source_at_review = automatic["interval_structure_source"]
         finalize_write(self.db, commit=True)
         self.db.refresh(row)
+        if not same:
+            try:
+                from .activity_time import activity_local_date
+                from .change_hooks import record_classification
+
+                record_classification(self.db, str(activity_id), activity_local_date(activity))
+            except Exception:
+                pass
         return self._payload(activity_id, automatic, row)
 
     def reset(self, activity_id: str, *, use_fit_interval_fallback: bool = False) -> dict[str, Any]:

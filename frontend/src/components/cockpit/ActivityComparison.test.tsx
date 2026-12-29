@@ -490,6 +490,21 @@ describe("activity comparison", () => {
     expect(await screen.findByText(/har et større brudd i distanseserien/)).toBeInTheDocument();
   });
 
+  it("forklarer at tredemølle ikke inngår i sammenlignbare økter", () => {
+    mockedComparable.mockReturnValue({
+      data: { status: "not_applicable", activity_id: "100", matches: [] },
+      isLoading: false,
+      isError: false,
+      refetch: jest.fn(),
+    });
+    renderSection();
+    expect(
+      screen.getByText("Sammenlignbare økter gjelder utendørs løping. Denne aktiviteten inngår ikke i den sammenligningen."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Kunne ikke hente sammenlignbare økter")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Velg annen løpetur" })).toBeInTheDocument();
+  });
+
   it("opens the difference tooltip from the keyboard", async () => {
     renderSection();
     fireEvent.click(screen.getAllByRole("button", { name: "Sammenlign" })[0]);

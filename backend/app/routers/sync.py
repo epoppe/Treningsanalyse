@@ -194,6 +194,8 @@ async def run_health_sync(job_id: str, garmin_client: GarminClient, storage: Dat
         db_session = SessionLocal()
         sync_service = SyncService(garmin_client, storage, db_session)
         await sync_service.sync_health_data(start_date, end_date)
+        from ..services.change_hooks import record_health_sync
+        record_health_sync(db_session, start_date.date(), end_date.date(), source_ref=job_id)
         sync_jobs[job_id].update({"status": "completed", "result": "OK", "end_time": datetime.now(timezone.utc)})
     except Exception as e:
         logger.critical(f"Feil i helsesynk (jobb {job_id}): {e}", exc_info=True)
@@ -210,6 +212,8 @@ async def run_health_sync_with_force(job_id: str, garmin_client: GarminClient, s
         db_session = SessionLocal()
         sync_service = SyncService(garmin_client, storage, db_session)
         await sync_service.sync_health_data(start_date, end_date, force_refresh_recent)
+        from ..services.change_hooks import record_health_sync
+        record_health_sync(db_session, start_date.date(), end_date.date(), source_ref=job_id)
         sync_jobs[job_id].update({"status": "completed", "result": "OK", "end_time": datetime.now(timezone.utc)})
     except Exception as e:
         logger.critical(f"Feil i helsesynk (jobb {job_id}): {e}", exc_info=True)

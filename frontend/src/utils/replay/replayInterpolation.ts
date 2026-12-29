@@ -63,7 +63,7 @@ export function pointAtTime(samples: ReplaySample[], elapsed: number): ReplayPoi
     heartRate: lerpNullable(left.heartRate, right.heartRate, share, gap <= GPS_GAP_SECONDS),
     cadence: lerpNullable(left.cadence, right.cadence, share, gap <= GPS_GAP_SECONDS),
     power: lerpNullable(left.power, right.power, share, gap <= GPS_GAP_SECONDS),
-    gpsKnown: !gpsGap || share === 0,
+    gpsKnown: left.latitude !== null && left.longitude !== null && (!gpsGap || share === 0),
     qualityFlags: flags,
   };
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { PostSyncSummaryPayload, WhatChangedPayload } from "@/types/dashboard";
+import { ChangeExplanation } from "@/components/changes/ChangeExplanation";
 import { workoutTypeLabel } from "./cockpitUtils";
 
 const QUALITY_LABELS: Record<string, string> = {
@@ -52,6 +53,7 @@ export function SinceLastUpdate({
             Siden sist
           </p>
           <h2 className="mt-1 text-lg font-semibold text-slate-900">{headline}</h2>
+          <ChangeExplanation change={whatChanged?.change_explanation} />
           {postSync?.activity_name ? (
             <p className="mt-1 text-sm text-slate-600">
               {postSync.activity_name}

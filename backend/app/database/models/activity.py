@@ -40,6 +40,19 @@ class Activity(Base):
             'start_time',
             sqlite_where=text("total_training_effect IS NULL"),
         ),
+        # collect_versions summerer disse kolonnene. Uten dekkende indeks
+        # leser SQLite hele aktivitetsraden, inkludert detailed_metrics.
+        Index(
+            'idx_activities_data_version',
+            'activity_id',
+            'start_time',
+            'duration',
+            'distance',
+            'average_heart_rate',
+            'training_effect_label',
+            'activity_type_id',
+            'training_stress_score',
+        ),
     )
 
     # Primærnøkkel - bruker Garmin activity ID

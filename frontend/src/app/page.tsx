@@ -235,8 +235,6 @@ export default function TodayCockpitPage() {
         ) : null}
         {weekQuery.data ? (
           <WeeklyPlanStrip data={{ as_of: asOf, weekly_plan: weekQuery.data }} />
-        ) : data ? (
-          <WeeklyPlanStrip data={data} />
         ) : null}
       </SectionErrorBoundary>
 

@@ -2,6 +2,8 @@
 
 export interface PlannedSessionDetail {
   day_offset?: number;
+  date?: string;
+  weekday?: number;
   type?: string;
   duration_min?: number | number[];
   purpose?: string;

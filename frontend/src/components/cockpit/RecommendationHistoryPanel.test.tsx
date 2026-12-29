@@ -73,4 +73,26 @@ describe("RecommendationHistoryPanel", () => {
     expect(row).toHaveTextContent("Venter");
     expect(row).not.toHaveTextContent("Hoppet over");
   });
+
+  it("shows an unknown activity type in Norwegian", () => {
+    mockUseRecommendationHistory.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 3,
+            as_of_date: "2026-12-25",
+            recommended: "easy_run",
+            actual_type: "unknown",
+            activity_id: "99",
+            execution_status: "replaced",
+          },
+        ],
+        count: 1,
+      },
+      isLoading: false,
+    });
+    render(<RecommendationHistoryPanel />);
+    expect(screen.getByRole("link", { name: "Ukjent" })).toBeInTheDocument();
+    expect(screen.queryByText("unknown")).not.toBeInTheDocument();
+  });
 });

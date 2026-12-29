@@ -22,7 +22,7 @@ from .plan_vs_actual_service import PlanVsActualService
 from .ppap_metrics_service import PpapMetricsService
 from .training_phase_service import TrainingPhaseService
 from .result_publish import ResultPublishError, StaleResultError, publish_missing_error
-from .training_plan_store import TrainingPlanStore
+from .training_plan_store import TrainingPlanStore, sessions_in_plan_window
 
 PLAN_KIND = "plan_dashboard"
 PLAN_ALGORITHM_VERSION = "plan-dashboard-1"
@@ -50,6 +50,8 @@ def _format_plan_sessions(sessions: List[Dict[str, Any]]) -> List[Dict[str, Any]
         formatted.append(
             {
                 "day_offset": session.get("day_offset"),
+                "date": session.get("date"),
+                "weekday": session.get("weekday"),
                 "type": session.get("type"),
                 "duration_min": session.get("duration_min"),
                 "purpose": session.get("purpose"),
@@ -122,7 +124,13 @@ class PlanDashboardService:
         return f"{day.isoformat()}|weeks={mesocycle_weeks}"
 
     def stored_weekly(self, day: date) -> Optional[Dict[str, Any]]:
-        return TrainingPlanStore(self.db).get_plan_for_date(day)
+        stored = TrainingPlanStore(self.db).get_plan_for_date(day)
+        if not stored:
+            return None
+        stored_start = date.fromisoformat(str(stored.get("week_start") or _week_start(day).isoformat()))
+        stored["week_start"] = stored_start.isoformat()
+        stored["sessions"] = sessions_in_plan_window(stored_start, stored.get("sessions") or [])
+        return stored
 
     def matching(self, cache_key: str, data_version: str) -> Optional[AnalysisResultSnapshot]:
         return (
@@ -175,6 +183,13 @@ class PlanDashboardService:
                     "scores": stored.get("scores"),
                 }
                 payload["version_history"] = version_history or payload.get("version_history") or []
+                try:
+                    week_start = date.fromisoformat(str(stored.get("week_start") or _week_start(day).isoformat()))
+                    payload["vs_actual"] = PlanVsActualService(self.db, self.storage).compare(stored, week_start=week_start)
+                except Exception:
+                    payload["vs_actual"] = {"days": [], "summary": None, "status": "unavailable"}
+            else:
+                payload["vs_actual"] = {"days": [], "summary": None}
             return payload
 
         weekly = stored or {
@@ -211,6 +226,23 @@ class PlanDashboardService:
                 payload = dict(ready.payload)
                 payload["plan_status"] = "READY"
                 payload["cache_status"] = "hit"
+                if stored:
+                    payload["weekly_plan"] = {
+                        "plan_id": stored.get("plan_id") or stored.get("id"),
+                        "version": stored.get("version"),
+                        "week_objective": stored.get("week_objective"),
+                        "sessions": _format_plan_sessions(stored.get("sessions") or []),
+                        "target_volume_min": stored.get("target_volume_min"),
+                        "hard_sessions": stored.get("hard_sessions"),
+                        "scores": stored.get("scores"),
+                    }
+                    try:
+                        week_start = date.fromisoformat(str(stored.get("week_start") or _week_start(day).isoformat()))
+                        payload["vs_actual"] = PlanVsActualService(self.db, self.storage).compare(stored, week_start=week_start)
+                    except Exception:
+                        payload["vs_actual"] = {"days": [], "summary": None, "status": "unavailable"}
+                else:
+                    payload["vs_actual"] = {"days": [], "summary": None}
                 return payload
             job.error_type = job.error_type or "ResultNotPublished"
 

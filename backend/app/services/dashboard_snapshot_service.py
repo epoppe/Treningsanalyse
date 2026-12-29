@@ -20,7 +20,7 @@ from .phase_timing import measure_phase
 from .recommendation_ledger_service import RecommendationLedgerService
 from .request_observability import mark_cache, mark_job
 from .result_publish import ResultPublishError, StaleResultError, publish_missing_error
-from .training_plan_store import TrainingPlanStore
+from .training_plan_store import TrainingPlanStore, sessions_in_plan_window
 
 
 def _now() -> datetime:
@@ -81,13 +81,14 @@ class DashboardSnapshotService:
                 "week_objective": None,
                 "sessions": [],
             }
+        stored_start = date.fromisoformat(str(stored.get("week_start") or week_start.isoformat()))
         return {
             "status": "READY",
             "plan_id": stored.get("plan_id") or stored.get("id"),
             "version": stored.get("version"),
-            "week_start": stored.get("week_start") or week_start.isoformat(),
+            "week_start": stored_start.isoformat(),
             "week_objective": stored.get("week_objective"),
-            "sessions": stored.get("sessions") or [],
+            "sessions": sessions_in_plan_window(stored_start, stored.get("sessions") or []),
         }
 
     def pending_payload(
@@ -134,7 +135,7 @@ class DashboardSnapshotService:
                     "job_id": job_id,
                     "last_successful_at": _iso(previous.calculated_at),
                     "data_quality_overview": quality or stale.get("data_quality_overview"),
-                    "weekly_plan": payload["weekly_plan"] if week.get("sessions") else stale.get("weekly_plan"),
+                    "weekly_plan": payload["weekly_plan"],
                 }
             )
             return stale
@@ -147,7 +148,7 @@ class DashboardSnapshotService:
                     "job_id": job_id,
                     "last_successful_at": _iso(previous.calculated_at),
                     "data_quality_overview": quality or previous.payload.get("data_quality_overview"),
-                    "weekly_plan": payload["weekly_plan"] if week.get("sessions") else previous.payload.get("weekly_plan"),
+                    "weekly_plan": payload["weekly_plan"],
                     "result_as_of": (previous.payload or {}).get("as_of") or previous.as_of_date.isoformat(),
                     "result_data_version": previous.data_version,
                     "error": {

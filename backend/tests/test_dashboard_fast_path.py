@@ -97,6 +97,22 @@ class DashboardFastPathTests(unittest.TestCase):
             result = service.read_or_schedule(date.today())
         self.assertEqual(result["coaching_status"], "STALE")
         self.assertEqual(result["cache_status"], "stale")
+        self.assertEqual(result["weekly_plan"]["sessions"][0]["type"], "easy_run")
+
+    def test_stale_read_does_not_keep_previous_week_when_plan_is_missing(self):
+        self._ready_row({
+            "as_of": date.today().isoformat(),
+            "weekly_plan": {"sessions": [{"day_offset": 0, "type": "easy_run"}]},
+        }, version="old")
+        service = DashboardSnapshotService(self.db, self.storage)
+        job = MagicMock(job_id="job-week", status="RUNNING")
+        with patch("app.services.dashboard_snapshot_service.collect_versions", return_value=VERSIONS), \
+             patch.object(service, "schedule", return_value=job), \
+             patch.object(service, "light_week", return_value={"status": "MISSING", "sessions": [], "plan_id": None}), \
+             patch("app.services.dashboard_snapshot_service.dashboard_data_quality", return_value=None):
+            result = service.read_or_schedule(date.today())
+        self.assertEqual(result["coaching_status"], "STALE")
+        self.assertEqual(result["weekly_plan"]["sessions"], [])
 
     def test_failed_job_returns_failed_status(self):
         service = DashboardSnapshotService(self.db, self.storage)

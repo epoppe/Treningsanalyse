@@ -130,8 +130,15 @@ class ComparableSessionService:
             .filter_by(activity_id=str(activity_id))
             .first()
         )
-        if activity is None or not is_running_activity(activity, include_treadmill=include_treadmill):
+        if activity is None:
             return {"status": "not_found", "activity_id": activity_id, "matches": []}
+        if not is_running_activity(activity, include_treadmill=include_treadmill):
+            return {
+                "status": "not_applicable",
+                "activity_id": activity_id,
+                "matches": [],
+                "reason": "outdoor_running_only",
+            }
 
         self._prime_thresholds([activity], include_treadmill)
         prefetch_activity_details(self.storage, [activity.activity_id])
