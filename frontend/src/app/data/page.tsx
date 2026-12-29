@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackupPanel } from "@/components/backup/BackupPanel";
 
 export default function DataPage() {
   return (
@@ -18,6 +19,7 @@ export default function DataPage() {
           <p className="mt-1 text-sm text-slate-600">Hent data og se historisk Garmin-dekning.</p>
         </Link>
       </div>
+      <BackupPanel />
     </div>
   );
 }

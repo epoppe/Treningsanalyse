@@ -27,6 +27,7 @@ from app.services.coaching_job_runner import CoachingJobRunner
 from app.services.dashboard_data_version import ALGORITHM_VERSION, collect_versions
 from app.services.dashboard_snapshot_service import DashboardSnapshotService
 from app.services.plan_dashboard_service import PlanDashboardService
+from app.services.plan_vs_actual_service import PlanVsActualService
 from app.services.result_publish import ResultPublishError, StaleResultError
 from app.services.training_plan_store import TrainingPlanStore
 
@@ -379,6 +380,35 @@ class PlanDateTests(unittest.TestCase):
         self.assertEqual(found["plan_id"], created["plan_id"])
         self.assertEqual(plan["plan_id"], created["plan_id"])
         self.assertEqual(found["week_start"], "2026-12-23")
+
+    def test_midweek_plan_keeps_only_days_through_sunday(self):
+        created = self._plan(date(2026, 12, 25), "Fredagsstart")
+        self.store.persist_new_plan(
+            week_start=date(2026, 12, 25),
+            payload={
+                "week_objective": "Fredagsstart",
+                "sessions": [
+                    {"day_offset": 0, "type": "easy_run", "duration_min": 40},
+                    {"day_offset": 1, "type": "easy_run", "duration_min": 35},
+                    {"day_offset": 2, "type": "rest", "duration_min": 0},
+                    {"day_offset": 3, "type": "long_run", "duration_min": 70},
+                ],
+            },
+            previous_plan_id=created["plan_id"],
+        )
+        week = DashboardSnapshotService(self.db, None).light_week(date(2026, 12, 26))
+        plan = PlanDashboardService(self.db, None).stored_weekly(date(2026, 12, 26))
+        self.assertEqual([session["date"] for session in week["sessions"]], [
+            "2026-12-25", "2026-12-26", "2026-12-27",
+        ])
+        self.assertEqual([session["weekday"] for session in week["sessions"]], [4, 5, 6])
+        self.assertEqual([session["date"] for session in plan["sessions"]], [
+            "2026-12-25", "2026-12-26", "2026-12-27",
+        ])
+        compared = PlanVsActualService(self.db).compare(plan, week_start=date(2026, 12, 25))
+        self.assertEqual([day["date"] for day in compared["days"]], [
+            "2026-12-25", "2026-12-26", "2026-12-27",
+        ])
 
     def test_other_weeks_are_not_used(self):
         self._plan(date(2026, 12, 14), "Forrige")

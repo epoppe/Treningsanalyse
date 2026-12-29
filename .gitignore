@@ -291,6 +291,8 @@ test_*.py
 !backend/tests/test_analysis_basis.py
 !backend/tests/test_local_health_reads.py
 !backend/tests/test_garmin_personal_api.py
+!backend/tests/test_change_explanations.py
+!backend/tests/test_app_backup.py
 !docs/GARMIN_PERSONAL_API.md
 !frontend/src/components/garmin/GarminPersonalPanel.test.tsx
 !ANALYTICS_METRICS.md
@@ -370,6 +372,9 @@ test_*.py
 !docs/DATA_DEPENDENCIES.md
 !docs/GARMIN_BACKFILL.md
 !docs/NIGHT_DAY_VIEW.md
+!docs/OPPGAVE7_INTEGRASJONSKONTROLL.md
+!docs/CHANGE_EXPLANATIONS.md
+!docs/BACKUP_RESTORE.md
 
 # Next.js helpers under frontend/src/lib (Python lib/ still ignored)
 !frontend/src/lib/

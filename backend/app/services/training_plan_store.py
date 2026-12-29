@@ -13,6 +13,34 @@ from .coaching_tx import finalize_write
 from .payload_hash import plan_payload_hash
 
 
+def plan_calendar_sunday(week_start: date) -> date:
+    monday = week_start - timedelta(days=week_start.weekday())
+    return monday + timedelta(days=6)
+
+
+def sessions_in_plan_window(week_start: date, sessions: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Behold økter fra planens startdato og ut kalenderuken den startet i.
+
+    day_offset er dager fra planens egen week_start, ikke fra mandag.
+    Økter etter søndag i samme kalenderuke hører ikke til denne planen.
+    """
+    sunday = plan_calendar_sunday(week_start)
+    kept: List[Dict[str, Any]] = []
+    for session in sessions or []:
+        try:
+            offset = int(session.get("day_offset") or 0)
+        except (TypeError, ValueError):
+            continue
+        day = week_start + timedelta(days=offset)
+        if day < week_start or day > sunday:
+            continue
+        item = dict(session)
+        item["date"] = day.isoformat()
+        item["weekday"] = day.weekday()
+        kept.append(item)
+    return kept
+
+
 class TrainingPlanStore:
     def __init__(self, db: Session):
         self.db = db

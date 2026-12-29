@@ -175,6 +175,20 @@ describe("ThresholdTimeSection", () => {
     expect(await screen.findByText("Kunne ikke beregne tid nær terskelpuls.")).toBeInTheDocument();
   });
 
+  it("forklarer at tredemølle ikke klassifiseres automatisk", async () => {
+    classificationApi.get.mockRejectedValue(new Error("activity is not a run"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionClassificationReview activityId="42" />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText("Øktklassifisering gjelder utendørs løping. Denne aktiviteten klassifiseres ikke automatisk."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("activity is not a run")).not.toBeInTheDocument();
+  });
+
   it("keeps the existing session classification visible", async () => {
     classificationApi.get.mockResolvedValue(classification);
     mockPayload(payload());

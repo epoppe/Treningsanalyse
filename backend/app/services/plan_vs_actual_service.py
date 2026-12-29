@@ -12,6 +12,7 @@ from ..database.models.activity import Activity
 from ..database.models.coaching_v5 import RecommendationExecution, RecommendationRecord
 from ..utils.activity_filters import is_running_activity
 from .session_classifier_service import SessionClassifierService
+from .training_plan_store import plan_calendar_sunday
 
 
 class PlanVsActualService:
@@ -28,10 +29,13 @@ class PlanVsActualService:
         week_start = week_start or self._resolve_week_start(plan)
         sessions = plan.get("sessions") or []
         days: List[Dict[str, Any]] = []
+        sunday = plan_calendar_sunday(week_start)
 
         for session in sessions:
             offset = int(session.get("day_offset") or 0)
             day_date = week_start + timedelta(days=offset)
+            if day_date < week_start or day_date > sunday:
+                continue
             actual = self._actual_for_day(day_date)
             planned_type = session.get("type")
             actual_type = actual.get("type")

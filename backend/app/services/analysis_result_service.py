@@ -253,6 +253,7 @@ class AnalysisResultService:
         if current["data_version"] != versions["data_version"]:
             raise StaleResultError("datagrunnlaget endret seg før publisering")
         latest = self.latest(kind, cache_key)
+        previous_snapshot = latest
         generation = 1 if latest is None else int(getattr(latest, "generation", 0) or 0) + 1
         if latest is not None and getattr(latest, "status", None) == "READY":
             latest.status = "STALE"
@@ -303,6 +304,41 @@ class AnalysisResultService:
             self._trim(kind)
         except Exception:
             self.db.rollback()
+        if kind == "development" and previous_snapshot is not None and isinstance(previous_snapshot.payload, dict):
+            try:
+                from .change_explanation_service import development_headline, publish_change
+
+                before = development_headline(previous_snapshot.payload)
+                after = development_headline(payload)
+                publish_change(
+                    self.db,
+                    result_type="form_development",
+                    result_id=cache_key,
+                    idempotency_key=f"development:{cache_key}:{previous_snapshot.snapshot_id}:{row.snapshot_id}",
+                    previous_version=previous_snapshot.data_version,
+                    new_version=row.data_version,
+                    previous_value=before.get("value"),
+                    new_value=after.get("value"),
+                    previous_text=before.get("label"),
+                    new_text=after.get("label"),
+                    unit=after.get("unit") or before.get("unit"),
+                    period=spec.get("period"),
+                    previous_period=previous_snapshot.period,
+                    analysis_start=start,
+                    analysis_end=end,
+                    as_of=end,
+                    calculated_at=row.calculated_at,
+                    previous_calculated_at=previous_snapshot.calculated_at,
+                    previous_algorithm=previous_snapshot.algorithm_version,
+                    new_algorithm=row.algorithm_version,
+                    previous_model=previous_snapshot.model_version,
+                    new_model=row.model_version,
+                    generation=generation,
+                    latest_generation=int(getattr(self.latest(kind, cache_key), "generation", generation) or generation),
+                    commit=True,
+                )
+            except Exception:
+                self.db.rollback()
         stored = dict(payload)
         stored["analysis_status"] = "READY"
         stored["cache_status"] = "computed"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import tempfile
 import threading
 import unittest
@@ -124,7 +125,15 @@ class PersonalAuthTests(unittest.TestCase):
         self.assertEqual(first.access_token, token)
         self.assertEqual(second.access_token, token)
         self.assertEqual(len(self.session.posts), 1)
-        self.assertEqual(self.token_file.stat().st_mode & 0o777, 0o600)
+        if os.name == "nt":
+            import subprocess
+
+            acl = subprocess.check_output(["icacls", str(self.token_file)], text=True, encoding="utf-8", errors="replace")
+            self.assertNotIn("Everyone", acl)
+            self.assertNotIn("BUILTIN\\Users", acl)
+            self.assertIn(os.environ.get("USERNAME", ""), acl)
+        else:
+            self.assertEqual(self.token_file.stat().st_mode & 0o777, 0o600)
 
     def test_expired_token_is_refreshed(self):
         expired = _jwt(self.now - 10)

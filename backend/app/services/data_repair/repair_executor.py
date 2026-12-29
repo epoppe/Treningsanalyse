@@ -100,6 +100,10 @@ async def execute(
     update_job(db, job_id, status="processing", started_at=datetime.utcnow(), progress=progress)
     started = datetime.utcnow()
     max_runtime = int(params.get("max_runtime_seconds") or DEFAULT_MAX_RUNTIME_SECONDS)
+    # En tidligere avbrutt jobb skal ikke stoppe en ny reparasjon.
+    if not resume:
+        dummy = type("Sync", (), {"db": db, "garmin_client": None})()
+        GarminHealthSyncService(dummy).clear_stop()
 
     def _timed_out() -> bool:
         return (datetime.utcnow() - started).total_seconds() > max_runtime
@@ -261,4 +265,17 @@ async def execute(
         result=result,
         finished_at=datetime.utcnow(),
     )
+    if status == "completed":
+        try:
+            from ..change_hooks import record_repair
+
+            params = {}
+            job = get_job(db, job_id)
+            if job is not None and isinstance(job.params, dict):
+                params = job.params
+            start = date.fromisoformat(params["start_date"]) if params.get("start_date") else None
+            end = date.fromisoformat(params["end_date"]) if params.get("end_date") else None
+            record_repair(db, job_id=job_id, start=start, end=end)
+        except Exception:
+            logger.exception("Kunne ikke registrere reparasjonsårsak")
     return result

@@ -13,10 +13,12 @@ eller til nøkkelen utløper.
 from __future__ import annotations
 
 import base64
+import getpass
 import hashlib
 import json
 import logging
 import os
+import subprocess
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -36,6 +38,24 @@ from .garmin_personal_errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def restrict_private_file(path: Path) -> None:
+    """Begrens tokenfilen til eieren. Unix bruker 0600. Windows bruker ACL, fordi chmod ikke fjerner Users/Everyone."""
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+        return
+    user = (os.environ.get("USERNAME") or getpass.getuser() or "").strip()
+    if not user:
+        raise GarminPersonalAuthError("Kunne ikke begrense Personal API-tokenfilen")
+    completed = subprocess.run(
+        ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise GarminPersonalAuthError("Kunne ikke begrense Personal API-tokenfilen")
 
 
 def _lock_file(handle) -> None:
@@ -311,4 +331,4 @@ class GarminPersonalAuth:
                 },
                 handle,
             )
-        os.chmod(self.token_file, 0o600)
+        restrict_private_file(self.token_file)

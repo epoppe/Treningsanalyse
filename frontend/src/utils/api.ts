@@ -772,12 +772,24 @@ export const syncApi = {
 };
 
 export const api = {
+  getBackupStatus: () => apiCall<any>('get', '/backup/status'),
+  runBackup: () => apiCall<any>('post', '/backup/run', { timeout: 120000 }),
+  verifyBackup: (backupId: string) => apiCall<any>('post', '/backup/verify', { body: { backup_id: backupId }, timeout: 120000 }),
+  previewRestore: (backupId: string) => apiCall<any>('post', '/backup/restore/preview', { body: { backup_id: backupId } }),
+  getRecentChanges: (params?: { result_type?: string; result_id?: string }) =>
+    apiCall<{ rows: any[] }>('get', '/changes/recent', { params }),
   ...activitiesApi,
   ...healthApi,
   ...analysisApi,
   ...analyticsApi,
   ...syncApi,
-} as typeof activitiesApi & typeof healthApi & typeof analysisApi & typeof analyticsApi & typeof syncApi;
+} as typeof activitiesApi & typeof healthApi & typeof analysisApi & typeof analyticsApi & typeof syncApi & {
+  getBackupStatus: () => Promise<any>;
+  runBackup: () => Promise<any>;
+  verifyBackup: (backupId: string) => Promise<any>;
+  previewRestore: (backupId: string) => Promise<any>;
+  getRecentChanges: (params?: { result_type?: string; result_id?: string }) => Promise<{ rows: any[] }>;
+};
 
 export const errorHandler = (error: any) => {
   if (error.response) {

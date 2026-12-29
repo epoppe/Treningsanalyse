@@ -179,6 +179,19 @@ def get_what_changed(
         compare_before = before
 
     delta = UpdateDeltaService().compute(compare_before, after)
+    from ..services.change_explanation_service import explain_stored_history, latest_changes
+
+    try:
+        explain_stored_history(db)
+    except Exception:
+        db.rollback()
+    explanations = latest_changes(db, result_type="recommendation", result_id=day.isoformat(), limit=3)
+    highlighted = next((item for item in explanations if item.get("notify")), None)
+    if highlighted:
+        delta["change_explanation"] = highlighted
+        if highlighted.get("explanation"):
+            delta["summary"] = highlighted["explanation"]
+    delta["change_explanations"] = explanations
     return {
         "status": "ok",
         "as_of": day.isoformat(),

@@ -238,6 +238,37 @@ class HealthTimelineTests(unittest.TestCase):
         self.assertEqual(battery["summary"]["daily"][0]["charged"], 40)
         self.assertEqual(activity["intervals"][0]["href"], "/activities/42")
 
+    def test_day_activities_ignore_older_rows_without_end_time(self):
+        self.db.add(Activity(
+            activity_id="old",
+            activity_name="Gammel økt",
+            start_time=datetime(2026, 5, 1, 6, 0),
+            end_time=None,
+            duration=3600,
+            detailed_metrics={"samples": [1, 2, 3]},
+        ))
+        self.db.add(Activity(
+            activity_id="42",
+            activity_name="Morgenløp",
+            start_time=datetime(2026, 6, 6, 6, 0),
+            end_time=None,
+            duration=3600,
+        ))
+        self.db.add(Activity(
+            activity_id="43",
+            activity_name="Kveldsøkt",
+            start_time=datetime(2026, 6, 5, 23, 30),
+            end_time=None,
+            duration=3600,
+        ))
+        self.db.commit()
+        activity = read_health_timeline(
+            self.db, mode="day", day=date(2026, 6, 6), timezone_name="UTC", tracks=["activities"],
+        )["tracks"][0]
+        ids = [item["activity_id"] for item in activity["intervals"]]
+        self.assertEqual(ids, ["43", "42"])
+        self.assertNotIn("old", ids)
+
     def test_get_reads_locally_and_does_not_write(self):
         self._night()
         app = FastAPI()

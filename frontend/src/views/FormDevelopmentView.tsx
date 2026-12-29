@@ -18,6 +18,8 @@ import {
 } from "recharts";
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
+import { ChangeExplanation, type ChangeExplanationPayload } from "@/components/changes/ChangeExplanation";
+import { api } from "@/utils/api";
 import { CLASSIFICATION_LABELS, CONFIDENCE_LABELS, WARNING_LABELS, formatNumber, formatPaceFromSpeed, formatSeconds } from "@/components/performance/performanceFormat";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { formatChartAxisDate } from "@/lib/chartFormatters";
@@ -100,6 +102,20 @@ function FormutviklingInner() {
     distanceM: get("distance") || DEFAULT_FILTERS.distanceM,
   }));
   const quality = usePerformanceEndpoint<{ latestObservationDate?: string | null; segmentObservations?: number; activityDays?: number; byYear?: Record<string, number>; exclusionCounts?: Record<string, number> }>("data-quality", filters);
+  const [formChange, setFormChange] = useState<ChangeExplanationPayload | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.getRecentChanges({ result_type: "form_development" }).then((payload: { rows?: ChangeExplanationPayload[] }) => {
+      const period = `${filters.preset}d`;
+      const match = (payload.rows || []).find((row) => !row.period || row.period === period || row.period === filters.preset);
+      if (!cancelled) setFormChange(match || null);
+    }).catch(() => {
+      if (!cancelled) setFormChange(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.preset, filters.dateFrom, filters.dateTo]);
   const overview = usePerformanceEndpoint<{
     summary?: string;
     periods?: Record<string, string>;
@@ -162,6 +178,7 @@ function FormutviklingInner() {
           Nullstill filtre
         </button>
       </div>
+      <ChangeExplanation change={formChange} />
 
       <section className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 md:grid-cols-4">
         <label className="text-xs text-slate-600">Periode

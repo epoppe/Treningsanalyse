@@ -192,6 +192,7 @@ class AlembicMigrationTests(unittest.TestCase):
 
             activity_indexes = {idx["name"] for idx in inspector.get_indexes("activities")}
             self.assertIn("idx_activities_missing_training_effect", activity_indexes)
+            self.assertIn("idx_activities_data_version", activity_indexes)
 
             tables = set(inspector.get_table_names())
             self.assertIn("recommendation_records", tables)

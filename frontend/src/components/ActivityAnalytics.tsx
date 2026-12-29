@@ -122,8 +122,9 @@ const ActivityAnalytics = ({ activityId }: ActivityAnalyticsProps) => {
 
   const formatPace = (pace: number | null | undefined) => {
     if (pace === null || pace === undefined || Number.isNaN(pace)) return "—";
-    const minutes = Math.floor(pace);
-    const seconds = Math.round((pace - minutes) * 60);
+    const totalSeconds = Math.round(pace * 60);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   };
 

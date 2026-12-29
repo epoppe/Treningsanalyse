@@ -799,4 +799,13 @@ class ActivitySyncService:
         await self._run_steady_segment_batch(summary, fresh)
         if summary["success"] and summary.get("metrics_confidence") == "reduced":
             summary["status"] = "Fullført med ufullstendige metrikker"
+        try:
+            from ..change_hooks import record_activity_sync, record_fit_backfill
+
+            record_activity_sync(self.db, summary, source_ref=str(sync_run_id or summary.get("requested_start")))
+            fit_ids = (summary.get("fit_data_result") or {}).get("activity_ids") or []
+            if fit_ids:
+                record_fit_backfill(self.db, fit_ids, source_ref=str(sync_run_id or "fit"))
+        except Exception:
+            logger.exception("Kunne ikke registrere årsak etter aktivitetssynk")
         return summary

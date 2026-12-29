@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -238,6 +238,38 @@ class DataVersionTests(unittest.TestCase):
         self.db.commit()
         before = collect_versions(self.db)
         row.duration = 1900
+        self.db.commit()
+        after = collect_versions(self.db)
+        self.assertNotEqual(before["activity_version"], after["activity_version"])
+        self.assertNotEqual(before["data_version"], after["data_version"])
+
+    def test_activity_version_uses_covering_index_and_detects_heart_rate_change(self):
+        self.db.add(
+            Activity(
+                activity_id="fat",
+                start_time=datetime(2026, 12, 20, 7, 0, 0),
+                duration=1800,
+                distance=5000,
+                average_heart_rate=140,
+                training_effect_label="AEROBIC_BASE",
+                activity_type_id=1,
+                training_stress_score=40,
+                detailed_metrics={"blob": "x" * 20000},
+            )
+        )
+        self.db.commit()
+        plan = self.db.execute(
+            text(
+                "EXPLAIN QUERY PLAN SELECT COUNT(activity_id), MAX(start_time), SUM(duration), "
+                "SUM(distance), SUM(average_heart_rate), MAX(training_effect_label), "
+                "SUM(activity_type_id), SUM(training_stress_score) FROM activities"
+            )
+        ).fetchall()
+        plan_text = " ".join(str(part) for row in plan for part in row)
+        self.assertIn("idx_activities_data_version", plan_text)
+        before = collect_versions(self.db)
+        row = self.db.query(Activity).filter(Activity.activity_id == "fat").one()
+        row.average_heart_rate = 151
         self.db.commit()
         after = collect_versions(self.db)
         self.assertNotEqual(before["activity_version"], after["activity_version"])

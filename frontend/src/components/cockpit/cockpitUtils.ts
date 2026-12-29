@@ -78,6 +78,7 @@ const WORKOUT_LABELS: Record<string, string> = {
   race_pace: "Konkurransetempo",
   anaerobic: "Anaerob",
   race: "Konkurranse",
+  unknown: "Ukjent",
 };
 
 const TREND_LABELS: Record<string, string> = {
@@ -109,8 +110,9 @@ export function trendLabel(trend?: string | null): string {
 export function formatPaceRange(pace?: number | number[] | null): string | null {
   if (pace == null) return null;
   const toStr = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec % 60);
+    const totalSeconds = Math.round(sec);
+    const m = Math.floor(totalSeconds / 60);
+    const s = totalSeconds % 60;
     return `${m}:${String(s).padStart(2, "0")}/km`;
   };
   if (Array.isArray(pace)) {

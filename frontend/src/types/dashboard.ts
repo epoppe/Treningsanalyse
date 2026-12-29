@@ -21,6 +21,8 @@ export interface WhatChangedPayload {
   reason_codes_removed?: string[];
   has_material_change?: boolean;
   summary?: string;
+  change_explanation?: import("@/components/changes/ChangeExplanation").ChangeExplanationPayload | null;
+  change_explanations?: import("@/components/changes/ChangeExplanation").ChangeExplanationPayload[];
 }
 
 export interface PostSyncSummaryPayload {

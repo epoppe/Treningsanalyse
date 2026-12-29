@@ -50,7 +50,12 @@ export function SessionClassificationReview({ activityId }: { activityId: string
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Kunne ikke lese øktklassifiseringen");
+          const message = err instanceof Error ? err.message : "Kunne ikke lese øktklassifiseringen";
+          setError(
+            message === "activity is not a run"
+              ? "Øktklassifisering gjelder utendørs løping. Denne aktiviteten klassifiseres ikke automatisk."
+              : message,
+          );
         }
       });
     return () => {

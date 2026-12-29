@@ -118,6 +118,26 @@ class AdaptiveCoachingV3Tests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertGreaterEqual(result["count"], 1)
 
+    def test_comparable_treadmill_is_not_applicable(self):
+        treadmill = ActivityType(type_key="treadmill_running", type_name="Treadmill")
+        self.db.add(treadmill)
+        self.db.flush()
+        activity = Activity(
+            activity_id="tm1",
+            activity_name="Tredemølle",
+            start_time=datetime(2026, 5, 10, 8, tzinfo=timezone.utc),
+            duration=1800,
+            distance=5000,
+            activity_type_id=treadmill.id,
+        )
+        activity.activity_type = treadmill
+        self.db.add(activity)
+        self.db.commit()
+        result = ComparableSessionService(self.db, None).compare_to_personal_baseline("tm1")
+        self.assertEqual(result["status"], "not_applicable")
+        missing = ComparableSessionService(self.db, None).compare_to_personal_baseline("missing")
+        self.assertEqual(missing["status"], "not_found")
+
     def test_comparable_missing_weather_still_works(self):
         self._run("w1", date(2026, 5, 10), temp=None)
         self._run("w2", date(2026, 5, 17), temp=None)

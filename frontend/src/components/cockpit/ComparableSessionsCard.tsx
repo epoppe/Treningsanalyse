@@ -49,6 +49,13 @@ export function ComparableSessionsCard({
       <AnalysisError title="Kunne ikke hente sammenlignbare økter" onRetry={onRetry} />
     );
   }
+  if (data?.status === "not_applicable") {
+    return (
+      <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+        Sammenlignbare økter gjelder utendørs løping. Denne aktiviteten inngår ikke i den sammenligningen.
+      </p>
+    );
+  }
   if (!data || data.status !== "ok") return null;
 
   const percentile = data.percentile_vs_comparable;

@@ -37,6 +37,8 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
         'sync': {'max-age': 0, 'public': False, 'no-store': True},  # Ingen cache
         'cache': {'max-age': 0, 'public': False, 'no-store': True},  # Ingen cache
         'bulk': {'max-age': 0, 'public': False, 'no-store': True},  # Ingen cache
+        'backup': {'max-age': 0, 'public': False, 'no-store': True},
+        'changes': {'max-age': 0, 'public': False, 'no-store': True},
     }
     
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
@@ -110,6 +112,8 @@ class CacheHeadersMiddleware(BaseHTTPMiddleware):
         if (
             path.startswith((
                 "/api/dashboard/",
+                "/api/backup/",
+                "/api/changes/",
                 "/api/sync/",
                 "/api/training-stress/",
                 "/api/activities",
