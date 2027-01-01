@@ -33,12 +33,19 @@ export function buildPlotlyLayout({
           legend: { orientation: "h" as const, y: -0.22, x: 0, font: { size: 11 } },
         }
       : {}),
+    hovermode: "x unified" as const,
     xaxis: {
       title: { text: xAxisTitle, font: { size: 12, color: "#475569" } },
       gridcolor: CHART_GRID.stroke,
       linecolor: CHART_AXIS.stroke,
       tickfont: { size: 10, color: CHART_AXIS.tick.fill },
       automargin: true,
+      showspikes: true,
+      spikemode: "across" as const,
+      spikesnap: "cursor" as const,
+      spikethickness: 1,
+      spikecolor: "#0f172a",
+      spikedash: "solid" as const,
     },
     yaxis: {
       title: { text: yAxisTitle, font: { size: 12, color: "#475569" } },

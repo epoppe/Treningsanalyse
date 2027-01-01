@@ -3,6 +3,7 @@
 import {
   LineChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
 import {
@@ -22,6 +23,7 @@ import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, di
 import { useState } from 'react';
 import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
+import { ChartHoverLabel, useChartHover } from '@/components/charts/ChartHoverLabel';
 
 const powerDef = getMetricDefinition('powerPerHr');
 
@@ -72,6 +74,7 @@ export default function PowerPerHeartRateChart({
   timeFilter,
 }: PowerPerHeartRateChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (activities.length === 0) {
     return (
@@ -124,6 +127,7 @@ export default function PowerPerHeartRateChart({
     chartData = runningActivities.map((a) => {
       const powerPerHR = a.averagePowerWatts && a.averageHR ? a.averagePowerWatts / a.averageHR : null;
       return {
+        hoverKey: String(a.activityId),
         date: format(parseISO(a.startTimeLocal), 'dd.MM.yy'),
         powerPerHR: powerPerHR,
         name: a.activityName,
@@ -155,6 +159,7 @@ export default function PowerPerHeartRateChart({
         const powerPerHR = processGroup(monthActivities);
         
         return {
+          hoverKey: monthKey,
           date: format(monthStart, "MMM yy"),
           groupKey: monthKey,
           year: year,
@@ -180,6 +185,7 @@ export default function PowerPerHeartRateChart({
         const powerPerHR = processGroup(weekActivities);
         
         return {
+          hoverKey: weekKey,
           date: format(weekStart, "dd.MM.yy"),
           groupKey: weekKey,
           year: year,
@@ -191,6 +197,11 @@ export default function PowerPerHeartRateChart({
 
   const movingAveragePeriod = timeFilter === '3m' ? 10 : 24;
   const dataWithMovingAverage = calculateMovingAverage(chartData, movingAveragePeriod);
+  const hoverRow = hoverKey
+    ? dataWithMovingAverage.find((row) => row.hoverKey === hoverKey)
+    : undefined;
+  const formatPower = (value: number | null | undefined) =>
+    value == null || !isFinite(value) ? 'mangler' : formatWithUnit(value, powerDef.unit, 2);
 
   const yAxisDomain = () => {
     const allValues = dataWithMovingAverage
@@ -216,17 +227,23 @@ export default function PowerPerHeartRateChart({
         </LegacyChartToggle>
       }
     >
-      <div className="h-[320px]">
+      <div className="h-[320px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataWithMovingAverage}>
+        <LineChart
+          data={dataWithMovingAverage}
+          margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
-          <ThemedXAxis dataKey="date" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
+          <ThemedXAxis dataKey="hoverKey" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
           <ThemedYAxis
+            width={56}
             label={axisLabelProps(powerDef.axisLabel)}
             domain={yAxisDomain()}
             tickFormatter={(tick) => tick.toFixed(2)}
           />
           <ThemedTooltip
+            cursor={{ stroke: '#0f172a', strokeWidth: 1 }}
             formatter={(value: any, name: any) => {
               const isTrend =
                 name === 'movingAverage' ||
@@ -240,16 +257,13 @@ export default function PowerPerHeartRateChart({
                 formattedName,
               ];
             }}
-            labelFormatter={(label, payload) => {
-              if (
-                timeFilter === "3m" &&
-                payload &&
-                payload.length > 0 &&
-                payload[0].payload.name
-              ) {
-                return `${label}: ${payload[0].payload.name}`;
+            labelFormatter={(_label, payload) => {
+              const row = payload && payload.length > 0 ? payload[0].payload : null;
+              if (!row) return '';
+              if (timeFilter === '3m' && row.name) {
+                return `${row.date}: ${row.name}`;
               }
-              return `Dato: ${label}`;
+              return `Dato: ${row.date}`;
             }}
           />
           <ThemedLegend
@@ -265,6 +279,7 @@ export default function PowerPerHeartRateChart({
             stroke={LEGACY_SERIES_COLORS.vo2}
             name="Power/Puls"
             connectNulls
+            activeDot={{ r: 4 }}
           />
           {showTrend && (
             <Line
@@ -275,8 +290,40 @@ export default function PowerPerHeartRateChart({
               strokeWidth={2}
               dot={false}
               connectNulls
+              activeDot={{ r: 4 }}
             />
           )}
+          {hoverKey && hoverRow ? (
+            <ReferenceLine
+              x={hoverKey}
+              stroke="#0f172a"
+              strokeWidth={1}
+              ifOverflow="extendDomain"
+              label={
+                <ChartHoverLabel
+                  plotLeft={64}
+                  lines={[
+                    {
+                      text: timeFilter === '3m' && hoverRow.name
+                        ? `${hoverRow.date}: ${hoverRow.name}`
+                        : String(hoverRow.date),
+                      color: '#0f172a',
+                    },
+                    {
+                      text: `${powerDef.displayName}: ${formatPower(hoverRow.powerPerHR)}`,
+                      color: LEGACY_SERIES_COLORS.vo2,
+                    },
+                    ...(showTrend
+                      ? [{
+                        text: `${SERIES_LABELS.trend6m}: ${formatPower(hoverRow.movingAverage)}`,
+                        color: LEGACY_SERIES_COLORS.form,
+                      }]
+                      : []),
+                  ]}
+                />
+              }
+            />
+          ) : null}
         </LineChart>
       </ResponsiveContainer>
       </div>

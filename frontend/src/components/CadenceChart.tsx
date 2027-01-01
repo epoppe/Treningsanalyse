@@ -3,6 +3,7 @@
 import {
   LineChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
 import {
@@ -21,6 +22,7 @@ import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, di
 import { useState } from 'react';
 import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
+import { ChartHoverLabel, useChartHover } from '@/components/charts/ChartHoverLabel';
 
 const cadenceDef = getMetricDefinition('cadence');
 
@@ -66,6 +68,7 @@ const calculateMovingAverage = (data: any[], period: number) => {
 
 export default function CadenceChart({ activities, title, timeFilter }: CadenceChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (activities.length === 0) {
     return (
@@ -105,9 +108,11 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
   if (showPerActivity) {
     chartData = activitiesWithCadence
       .map(activity => ({
+        hoverKey: String(activity.activityId),
         date: format(parseISO(activity.startTimeLocal), 'dd.MM.yy'),
         cadence: activity.averageRunningCadenceInStepsPerMinute,
-        activityId: activity.activityId
+        activityId: activity.activityId,
+        name: activity.activityName,
       }));
   } else {
     // Alltid ukeverdier
@@ -138,6 +143,7 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
 
       if (weeklyDataMap[weekKey] && weeklyDataMap[weekKey].values.length > 0) {
         return {
+          hoverKey: weekKey,
           date: format(weekStart, 'dd.MM.yy'),
           groupKey: weekKey,
           year: year,
@@ -145,6 +151,7 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
         };
       }
       return {
+        hoverKey: weekKey,
         date: format(weekStart, 'dd.MM.yy'),
         groupKey: weekKey,
         year: year,
@@ -154,6 +161,11 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
   }
   
   const dataWithMovingAverage = calculateMovingAverage(chartData, 24);
+  const hoverRow = hoverKey
+    ? dataWithMovingAverage.find((row) => row.hoverKey === hoverKey)
+    : undefined;
+  const formatCadence = (value: number | null | undefined) =>
+    value == null || !isFinite(value) ? 'mangler' : formatWithUnit(value, cadenceDef.unit, 1);
 
   const yAxisDomain = () => {
     const allValues = dataWithMovingAverage
@@ -179,17 +191,23 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
         </LegacyChartToggle>
       }
     >
-      <div className="h-[320px]">
+      <div className="h-[320px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataWithMovingAverage}>
+        <LineChart
+          data={dataWithMovingAverage}
+          margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
-          <ThemedXAxis dataKey="date" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
+          <ThemedXAxis dataKey="hoverKey" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
           <ThemedYAxis
+            width={56}
             label={axisLabelProps(cadenceDef.axisLabel)}
             domain={yAxisDomain()}
             tickFormatter={(tick) => String(Math.round(tick))}
           />
           <ThemedTooltip
+            cursor={{ stroke: '#0f172a', strokeWidth: 1 }}
             formatter={(value: any, name: any) => {
               const formattedName =
                 name === 'movingAverage' || name === SERIES_LABELS.movingAverage
@@ -202,7 +220,12 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
                 formattedName,
               ];
             }}
-            labelFormatter={(label) => `Dato: ${label}`}
+            labelFormatter={(_label, payload) => {
+              const row = payload && payload.length > 0 ? payload[0].payload : null;
+              if (!row) return '';
+              if (timeFilter === '3m' && row.name) return `${row.date}: ${row.name}`;
+              return `Dato: ${row.date}`;
+            }}
           />
           <ThemedLegend
             formatter={(value) =>
@@ -216,6 +239,7 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
             name="Kadens"
             dot={{ r: 4, fill: LEGACY_SERIES_COLORS.cadence }}
             connectNulls
+            activeDot={{ r: 5 }}
           />
           {showTrend && (
             <Line
@@ -224,8 +248,40 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
               stroke={LEGACY_SERIES_COLORS.vo2}
               name={SERIES_LABELS.movingAverage}
               dot={false}
+              activeDot={{ r: 4 }}
             />
           )}
+          {hoverKey && hoverRow ? (
+            <ReferenceLine
+              x={hoverKey}
+              stroke="#0f172a"
+              strokeWidth={1}
+              ifOverflow="extendDomain"
+              label={
+                <ChartHoverLabel
+                  plotLeft={64}
+                  lines={[
+                    {
+                      text: timeFilter === '3m' && hoverRow.name
+                        ? `${hoverRow.date}: ${hoverRow.name}`
+                        : String(hoverRow.date),
+                      color: '#0f172a',
+                    },
+                    {
+                      text: `${cadenceDef.displayName}: ${formatCadence(hoverRow.cadence)}`,
+                      color: LEGACY_SERIES_COLORS.cadence,
+                    },
+                    ...(showTrend
+                      ? [{
+                        text: `${SERIES_LABELS.movingAverage}: ${formatCadence(hoverRow.movingAverage)}`,
+                        color: LEGACY_SERIES_COLORS.vo2,
+                      }]
+                      : []),
+                  ]}
+                />
+              }
+            />
+          ) : null}
         </LineChart>
       </ResponsiveContainer>
       </div>

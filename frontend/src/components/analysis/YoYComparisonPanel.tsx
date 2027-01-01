@@ -16,6 +16,7 @@ import {
   ThemedYAxis,
 } from "@/components/charts/ThemedRecharts";
 import { axisLabelProps } from "@/lib/chartFormatters";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { AnalysisSkeleton } from "./ui";
 
 type YoYMetric = "duration" | "distance" | "activities" | "tss";
@@ -60,6 +61,7 @@ export function YoYComparisonPanel({
   isLoading?: boolean;
 }) {
   const [metric, setMetric] = useState<YoYMetric>("duration");
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   const chart = useMemo(() => {
     const rows = data?.rows || [];
@@ -106,9 +108,9 @@ export function YoYComparisonPanel({
           </button>
         ))}
       </div>
-      <div className="mt-3 h-56 w-full">
+      <div className="mt-3 h-56 w-full" onMouseLeave={clearHover}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chart.bars} margin={CHART_MARGIN.compact}>
+          <BarChart data={chart.bars} margin={CHART_MARGIN.compact} onMouseMove={onMouseMove}>
             <ThemedCartesianGrid />
             <ThemedXAxis dataKey="label" minTickGap={16} />
             <ThemedYAxis width={44} label={axisLabelProps(yAxisLabel(metric))} />
@@ -130,6 +132,21 @@ export function YoYComparisonPanel({
               fill={colors[1]}
               name={String(chart.currentYear)}
               radius={[3, 3, 0, 0]}
+            />
+            <ChartHoverGuide
+              hoverKey={hoverKey}
+              plotLeft={CHART_MARGIN.compact.left + 44}
+              lines={(() => {
+                const row = chart.bars.find((item) => item.label === hoverKey);
+                if (!row) return [];
+                const previous = row[String(chart.previousYear)];
+                const current = row[String(chart.currentYear)];
+                return [
+                  { text: String(row.label), color: "#0f172a" },
+                  ...(typeof previous === "number" ? [{ text: `${chart.previousYear}: ${previous.toFixed(1)} ${unitLabel(metric)}`, color: colors[0] }] : []),
+                  ...(typeof current === "number" ? [{ text: `${chart.currentYear}: ${current.toFixed(1)} ${unitLabel(metric)}`, color: colors[1] }] : []),
+                ];
+              })()}
             />
           </BarChart>
         </ResponsiveContainer>

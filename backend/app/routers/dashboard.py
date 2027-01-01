@@ -17,6 +17,7 @@ from ..services.coaching_orchestrator import CoachingOrchestrator
 from ..services.comparable_session_service import ComparableSessionService
 from ..services.dashboard_advice import explain_advice
 from ..services.dashboard_data_quality import dashboard_data_quality
+from ..services.dashboard_health_basis import morning_health_basis
 from ..services.decision_historical_support_service import DecisionHistoricalSupportService
 from ..services.goal_context_service import GoalContextService
 from ..services.mesocycle_planner import MesocyclePlanner
@@ -80,9 +81,12 @@ def get_today_dashboard(
         if wait or persist:
             with measure_phase("dashboard"):
                 payload = service.wait_for_result(day, persist=persist)
-            return payload
-        with measure_phase("dashboard_fast"):
-            return service.read_or_schedule(day, persist=False)
+        else:
+            with measure_phase("dashboard_fast"):
+                payload = service.read_or_schedule(day, persist=False)
+        if isinstance(payload, dict):
+            payload["health_basis"] = morning_health_basis(db, day)
+        return payload
     except Exception as exc:
         mark_error(type(exc).__name__)
         return JSONResponse(

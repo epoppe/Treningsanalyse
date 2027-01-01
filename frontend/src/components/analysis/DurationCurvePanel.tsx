@@ -24,6 +24,7 @@ import {
   formatChartTooltipDate,
   formatWithUnit,
 } from "@/lib/chartFormatters";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 
 const ZONE_COLORS = [chartColor(0), chartColor(2), chartColor(1)];
 
@@ -64,7 +65,9 @@ export function IntensityDistributionPanel({
 }: {
   data?: IntensityDistributionPayload;
 }) {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const { keys, rows } = data ? mergeZoneSeries(data) : { keys: [], rows: [] };
+  const hoverRow = hoverKey ? rows.find((row) => String(row.date) === hoverKey) : undefined;
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="text-sm font-semibold text-slate-900">
@@ -74,14 +77,14 @@ export function IntensityDistributionPanel({
       <p className="mt-0.5 text-[11px] text-slate-500">
         Andel tid i sone 1/2/3 — nyttig for å se om fordelingen endret seg før formendring
       </p>
-      <div className="mt-3 h-48 w-full">
+      <div className="mt-3 h-48 w-full" onMouseLeave={clearHover}>
         {rows.length === 0 ? (
           <p className="flex h-full items-center justify-center text-xs text-slate-500">
             Ingen sonefordelingsdata.
           </p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={rows} margin={CHART_MARGIN.compact}>
+            <LineChart data={rows} margin={CHART_MARGIN.compact} onMouseMove={onMouseMove}>
               <ThemedCartesianGrid />
               <ThemedXAxis
                 dataKey="date"
@@ -109,6 +112,21 @@ export function IntensityDistributionPanel({
                   connectNulls
                 />
               ))}
+              <ChartHoverGuide
+                hoverKey={hoverKey}
+                plotLeft={CHART_MARGIN.compact.left + 40}
+                lines={hoverRow ? [
+                  { text: formatChartAxisDate(String(hoverRow.date), "dayMonthYear"), color: "#0f172a" },
+                  ...keys.flatMap((key, index) => {
+                    const value = hoverRow[key];
+                    if (typeof value !== "number") return [];
+                    return [{
+                      text: `${zoneLabel(key)}: ${formatWithUnit(value, "%", 1)}`,
+                      color: ZONE_COLORS[index % ZONE_COLORS.length],
+                    }];
+                  }),
+                ] : []}
+              />
             </LineChart>
           </ResponsiveContainer>
         )}

@@ -8,17 +8,27 @@ import {
   packagedFrontendServer,
 } from "./packaged-paths";
 import { ensureDesktopConfigEnv } from "./config-env";
+import {
+  persistLocalBackendPointer,
+  resolveDataLayout,
+  secretsFromEnvFiles,
+  type DataSource,
+} from "./local-data";
 
 export type AppPaths = {
   userData: string;
+  dataRoot: string;
+  dataSource: DataSource;
   dataDir: string;
   tokenDir: string;
   fitDir: string;
   cacheDir: string;
   logDir: string;
   backupDir: string;
+  exportDir: string;
   configDir: string;
   configEnvFile: string;
+  extraEnvFiles: string[];
   databaseFile: string;
   resourcesRoot: string;
   backendExe: string;
@@ -73,21 +83,44 @@ export function assertPackagedResources(paths: AppPaths): void {
 
 export function resolveAppPaths(): AppPaths {
   const userData = app.getPath("userData");
-  const dataDir = path.join(userData, "data");
-  const tokenDir = path.join(userData, "tokens");
-  const fitDir = path.join(userData, "fit");
-  const cacheDir = path.join(userData, "cache");
-  const logDir = path.join(userData, "logs");
-  const backupDir = path.join(userData, "backups");
-  const configDir = path.join(userData, "config");
-  const databaseFile = path.join(dataDir, "treningsanalyse.db");
+  const layout = resolveDataLayout({ userData });
+  const {
+    dataRoot,
+    dataDir,
+    tokenDir,
+    fitDir,
+    cacheDir,
+    logDir,
+    backupDir,
+    exportDir,
+    configDir,
+    databaseFile,
+    extraEnvFiles,
+  } = layout;
 
-  for (const dir of [dataDir, tokenDir, fitDir, cacheDir, logDir, backupDir, configDir]) {
+  for (const dir of [
+    dataDir,
+    tokenDir,
+    fitDir,
+    cacheDir,
+    logDir,
+    backupDir,
+    exportDir,
+    configDir,
+    path.join(userData, "config"),
+    path.join(userData, "logs"),
+  ]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  ensureDesktopConfigEnv(configDir);
-  const configEnvFile = path.join(configDir, ".env");
+  persistLocalBackendPointer(userData, layout);
+
+  // AppData-oppsett får en tom mal første gang. Eksisterende lokal backend-.env overskrives aldri.
+  const configEnvFile = fs.existsSync(layout.configEnvFile)
+    ? layout.configEnvFile
+    : ensureDesktopConfigEnv(
+        layout.source === "appdata" ? configDir : path.join(userData, "config"),
+      );
 
   const resourcesRoot = isDev()
     ? path.resolve(__dirname, "..", "..", "dist", "desktop")
@@ -113,14 +146,18 @@ export function resolveAppPaths(): AppPaths {
 
   return {
     userData,
+    dataRoot,
+    dataSource: layout.source,
     dataDir,
     tokenDir,
     fitDir,
     cacheDir,
     logDir,
     backupDir,
+    exportDir,
     configDir,
     configEnvFile,
+    extraEnvFiles,
     databaseFile,
     resourcesRoot,
     backendExe,
@@ -135,9 +172,19 @@ export function sqliteUrlForFile(dbPath: string): string {
 }
 
 export function buildBackendEnv(paths: AppPaths, apiPort: number): NodeJS.ProcessEnv {
+  const secrets = secretsFromEnvFiles([
+    ...paths.extraEnvFiles,
+    paths.configEnvFile,
+    path.join(paths.userData, "config", ".env"),
+  ]);
+  const merged: NodeJS.ProcessEnv = { ...process.env };
+  for (const [key, value] of Object.entries(secrets)) {
+    if (!merged[key]) merged[key] = value;
+  }
   return {
-    ...process.env,
-    TRAININGSANALYSE_DATA_DIR: paths.userData,
+    ...merged,
+    TRAININGSANALYSE_DATA_DIR: paths.dataRoot,
+    TRAININGSANALYSE_ENV_FILE: paths.configEnvFile,
     DATABASE_URL: sqliteUrlForFile(paths.databaseFile),
     TOKEN_DIR: paths.tokenDir,
     DATA_DIR: paths.dataDir,
@@ -145,6 +192,7 @@ export function buildBackendEnv(paths: AppPaths, apiPort: number): NodeJS.Proces
     CACHE_DIR: paths.cacheDir,
     LOG_DIR: paths.logDir,
     BACKUP_DIR: paths.backupDir,
+    EXPORT_DIR: paths.exportDir,
     DESKTOP_MODE: "true",
     SKIP_GARMIN_INIT: "true",
     ENVIRONMENT: "desktop",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { analysisApi, recoveryCoverageQueryKey, speedResponseQueryKey, type AnalysisRangeOpts, type ClassificationBasis } from "@/analysis/analysisApi";
 
@@ -25,8 +26,21 @@ export function useAnalysisCatalog() {
   });
 }
 
-function analysisPending(status?: string) {
-  return status === "REFRESHING" || status === "QUEUED" || status === "STALE" || status === "MISSING" || status === "pending";
+export function analysisPending(status?: string) {
+  return (
+    status === "REFRESHING"
+    || status === "QUEUED"
+    || status === "STALE"
+    || status === "MISSING"
+    || status === "pending"
+    || status === "PENDING"
+    || status === "RUNNING"
+    || status === "RETRYING"
+  );
+}
+
+function analysisSettled(status?: string) {
+  return status === "READY" || status === "FAILED" || status === "TIMEOUT";
 }
 
 function documentVisible() {
@@ -39,16 +53,41 @@ export function useDevelopment(
   range?: AnalysisRangeOpts,
   enabled = true,
 ) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["analysis", "development", period, multiHorizon, range?.startDate, range?.endDate],
     queryFn: ({ signal }) => analysisApi.development(period, multiHorizon, range, signal),
     enabled,
-    refetchInterval: (query) => {
-      if (!documentVisible()) return false;
-      return analysisPending(query.state.data?.analysis_status) ? 2000 : false;
-    },
     ...ANALYSIS_QUERY_DEFAULTS,
   });
+  const pending = analysisPending(query.data?.analysis_status);
+  const statusQuery = useQuery({
+    queryKey: ["analysis", "development-status", period, multiHorizon, range?.startDate, range?.endDate],
+    queryFn: ({ signal }) => analysisApi.developmentStatus(period, multiHorizon, range, signal),
+    enabled: enabled && pending,
+    staleTime: 0,
+    refetchInterval: (current) => {
+      if (!documentVisible()) return false;
+      if (!pending) return false;
+      if (analysisSettled(current.state.data?.analysis_status)) return false;
+      return 2000;
+    },
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+  const refetchDevelopment = query.refetch;
+  const settledStatus = statusQuery.data?.analysis_status;
+
+  useEffect(() => {
+    if (!pending) return undefined;
+    if (!analysisSettled(settledStatus)) return undefined;
+    void refetchDevelopment();
+    const timer = window.setTimeout(() => {
+      void refetchDevelopment();
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pending, refetchDevelopment, settledStatus]);
+
+  return query;
 }
 
 export function useTimeseries(period: string, metrics: string[], range?: AnalysisRangeOpts) {

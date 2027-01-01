@@ -407,7 +407,12 @@ class DashboardSnapshotService:
             payload = compose_today_payload(brief)
         with measure_phase("dashboard_data_quality"):
             quality = dashboard_data_quality(self.db, day)
+        from .dashboard_health_basis import morning_health_basis
+
+        basis = morning_health_basis(self.db, day)
+        quality = {**quality, "health_basis": basis}
         payload["data_quality_overview"] = quality
+        payload["health_basis"] = basis
         if brief.get("status") == "ok":
             previous = RecommendationLedgerService(self.db).get_latest_active_recommendation(
                 as_of_date=day - timedelta(days=1),

@@ -23,6 +23,7 @@ import { api } from "@/utils/api";
 import { CLASSIFICATION_LABELS, CONFIDENCE_LABELS, WARNING_LABELS, formatNumber, formatPaceFromSpeed, formatSeconds } from "@/components/performance/performanceFormat";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { formatChartAxisDate } from "@/lib/chartFormatters";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import {
   DEFAULT_FILTERS,
   usePerformanceEndpoint,
@@ -378,18 +379,28 @@ function PulsePanel({ hr, speed, intensity, loading, error }: { hr?: { result?: 
 }
 
 function Chart({ title, data, yLabel }: { title: string; data: Array<{ date: string; value: number }>; yLabel: string }) {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   if (!data.length) return <AnalysisEmpty title={title} description="For få sammenlignbare aktiviteter til å beregne en pålitelig utvikling." />;
+  const hoverRow = hoverKey ? data.find((item) => item.date === hoverKey) : undefined;
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-3">
       <h2 className="text-sm font-medium">{title}</h2>
-      <div className="h-64">
+      <div className="h-64" onMouseLeave={clearHover}>
         <ResponsiveContainer>
-          <LineChart data={data}>
+          <LineChart data={data} onMouseMove={onMouseMove}>
             <CartesianGrid />
             <XAxis dataKey="date" />
             <YAxis label={{ value: yLabel, angle: -90, position: "insideLeft" }} />
             <Tooltip />
             <Line type="monotone" dataKey="value" stroke="#0f172a" dot />
+            <ChartHoverGuide
+              hoverKey={hoverKey}
+              plotLeft={56}
+              lines={hoverRow ? [
+                { text: formatChartAxisDate(hoverRow.date, "dayMonthYear"), color: "#0f172a" },
+                { text: `${title}: ${formatNumber(hoverRow.value, yLabel === "km/t" ? 2 : 0)} ${yLabel}`, color: "#0f172a" },
+              ] : []}
+            />
           </LineChart>
         </ResponsiveContainer>
       </div>

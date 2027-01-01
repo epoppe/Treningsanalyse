@@ -20,6 +20,7 @@ import {
   ThemedXAxis,
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import PlotlyChart from '@/components/PlotlyChart';
 import {
   TREND_WINDOW_DAYS,
@@ -463,6 +464,8 @@ const modelQualityLabel = (quality?: string | null) => {
 };
 
 export default function AnalyticsPage() {
+  const speedHover = useChartHover();
+  const powerHover = useChartHover();
   const { get, pushParams } = useUrlState();
   const periodParam = get('period');
   const period: PeriodKey = periodParam === '90' || periodParam === '90d' ? '90'
@@ -859,11 +862,12 @@ export default function AnalyticsPage() {
                       ? ` · beregnet ${formatDate(speedYearComparison.calculated_at)}`
                       : ''}
                   </SmallMeta>
-                  <ChartBox>
+                  <ChartBox onMouseLeave={speedHover.clearHover}>
                     <ResponsiveContainer width="100%" height={340}>
                       <LineChart
                         data={speedYearChartData.rows}
                         margin={CHART_MARGIN.labeled}
+                        onMouseMove={speedHover.onMouseMove}
                       >
                         <ThemedCartesianGrid />
                         <ThemedXAxis dataKey="duration_label" />
@@ -895,6 +899,25 @@ export default function AnalyticsPage() {
                             connectNulls
                           />
                         ))}
+                        <ChartHoverGuide
+                          hoverKey={speedHover.hoverKey}
+                          plotLeft={84}
+                          lines={(() => {
+                            const row = speedYearChartData.rows.find((item) => item.duration_label === speedHover.hoverKey);
+                            if (!row) return [];
+                            return [
+                              { text: `Varighet: ${String(row.duration_label)}`, color: '#0f172a' },
+                              ...speedYearChartData.yearKeys.flatMap((year, index) => {
+                                const pace = row[`pace_${year}`];
+                                if (typeof pace !== 'number') return [];
+                                return [{
+                                  text: `${year}: ${formatPaceFromSecPerKm(pace)}`,
+                                  color: yearComparisonColors(speedYearChartData.yearKeys.length)[index],
+                                }];
+                              }),
+                            ];
+                          })()}
+                        />
                       </LineChart>
                     </ResponsiveContainer>
                   </ChartBox>
@@ -926,9 +949,9 @@ export default function AnalyticsPage() {
                     {powerCurve?.effort_count ?? 0} beste effort-punkter · beregnet{' '}
                     {formatDate(powerCurve?.calculated_at)}
                   </SmallMeta>
-                  <ChartBox>
+                  <ChartBox onMouseLeave={powerHover.clearHover}>
                     <ResponsiveContainer width="100%" height={320}>
-                      <LineChart data={durationChartData} margin={CHART_MARGIN.labeled}>
+                      <LineChart data={durationChartData} margin={CHART_MARGIN.labeled} onMouseMove={powerHover.onMouseMove}>
                         <ThemedCartesianGrid />
                         <ThemedXAxis dataKey="duration_label" />
                         <ThemedYAxis
@@ -945,6 +968,18 @@ export default function AnalyticsPage() {
                           stroke={chartColor(1)}
                           strokeWidth={2}
                           dot={{ r: 4 }}
+                        />
+                        <ChartHoverGuide
+                          hoverKey={powerHover.hoverKey}
+                          plotLeft={56}
+                          lines={(() => {
+                            const row = durationChartData.find((item) => item.duration_label === powerHover.hoverKey);
+                            if (!row || row.value == null) return [];
+                            return [
+                              { text: `Varighet: ${row.duration_label}`, color: '#0f172a' },
+                              { text: `Power: ${Math.round(row.value)} W`, color: chartColor(1) },
+                            ];
+                          })()}
                         />
                       </LineChart>
                     </ResponsiveContainer>

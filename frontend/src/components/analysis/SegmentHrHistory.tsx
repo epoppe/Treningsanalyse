@@ -6,6 +6,7 @@ import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/ana
 import { ChartShell } from "@/components/charts/ChartShell";
 import { CHART_COLORS } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { useSegmentHrHistory } from "@/hooks/useAnalysisWorkspace";
 import type { SegmentHrHistoryPoint, SegmentHrHistorySeries, SegmentHrQuality } from "@/types/analysis";
 
@@ -264,6 +265,7 @@ export default function SegmentHrHistory() {
   const [selected, setSelected] = useState<number[]>([12]);
   const [showBand, setShowBand] = useState(true);
   const [adjustmentMode, setAdjustmentMode] = useState<"none" | "temperature" | "combined">("none");
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const adjustmentActive = adjustmentMode === "temperature" && selected.length === 1;
   const combinedActive = adjustmentMode === "combined" && selected.length === 1;
   const query = useSegmentHrHistory(months, adjustmentActive ? "temperature" : combinedActive ? "combined" : "none");
@@ -468,14 +470,14 @@ export default function SegmentHrHistory() {
           Den stiplede kurven sammenlignes med observert puls for de samme løpeturene som inngår i justeringen. Den kan avvike fra den heltrukne kurven når aktivitetsutvalget er ulikt.
         </p>
       )}
-      <div className="mt-3">
+      <div className="mt-3" onMouseLeave={clearHover}>
         <ChartShell
           isEmpty={plottedValues.length === 0}
           emptyMessage="Ingen måneder med tilstrekkelig datagrunnlag for valgt hastighet."
           heightClassName="h-72"
         >
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+            <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} onMouseMove={onMouseMove}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
               <ThemedYAxis domain={yDomain(plottedValues.filter((value) => typeof value === "number"))} unit=" bpm" />
@@ -558,6 +560,28 @@ export default function SegmentHrHistory() {
                   isAnimationActive={false}
                 />
               ))}
+              <ChartHoverGuide
+                hoverKey={hoverKey}
+                plotLeft={48}
+                lines={(() => {
+                  const row = chart.find((item) => item.month === hoverKey);
+                  if (!row) return [];
+                  const lines = [{ text: monthLabel(String(row.month)), color: "#0f172a" }];
+                  selected.forEach((speed) => {
+                    const value = row[`hr_${speed}`];
+                    if (typeof value === "number") {
+                      lines.push({ text: `${formatNumber(speed, 1)} km/t: ${formatNumber(value)} bpm`, color: speedColor(speed) });
+                    }
+                  });
+                  if (typeof row.adjusted === "number") {
+                    lines.push({ text: `Justert: ${formatNumber(row.adjusted)} bpm`, color: speedColor(selected[0]) });
+                  }
+                  if (typeof row.matched === "number") {
+                    lines.push({ text: `Observert samme utvalg: ${formatNumber(row.matched)} bpm`, color: speedColor(selected[0]) });
+                  }
+                  return lines;
+                })()}
+              />
             </ComposedChart>
           </ResponsiveContainer>
         </ChartShell>

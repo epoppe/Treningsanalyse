@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ChartHoverLabel } from "@/components/charts/ChartHoverLabel";
 import { useHealthTimeline } from "@/hooks/useHealthTimeline";
 import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import { SleepExtrasPanel } from "@/components/garmin/SleepExtrasPanel";
@@ -400,7 +401,24 @@ function TrackPanel({
                 )}
               />
               <Line dataKey="v" dot={false} stroke="#0f766e" isAnimationActive={false} connectNulls={false} />
-              {cursor != null ? <ReferenceLine x={cursor} stroke="#334155" /> : null}
+              {cursor != null ? (
+                <ReferenceLine
+                  x={cursor}
+                  stroke="#334155"
+                  label={
+                    <ChartHoverLabel
+                      plotLeft={42}
+                      lines={[
+                        { text: formatLocalClock(cursor, timeZone), color: "#0f172a" },
+                        {
+                          text: sample ? `${sample.v} ${unit}` : "Ingen måling nær markøren",
+                          color: "#0f766e",
+                        },
+                      ]}
+                    />
+                  }
+                />
+              ) : null}
             </LineChart>
           </ResponsiveContainer>
         </div>

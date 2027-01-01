@@ -9,6 +9,7 @@ import { evidenceBand, reasonTextNb, workoutTypeLabel } from "./cockpitUtils";
 const METRICS: Record<string, string> = {
   hrv_baseline: "HRV-grunnlag", lt2: "Terskel", critical_speed: "Kritisk fart",
   last_rhr: "Hvilepuls", last_sleep: "Søvn", last_activity: "Siste økt", vo2max: "VO₂maks",
+  body_battery: "Body Battery", last_hrv: "HRV",
 };
 const STATUS: Record<string, string> = {
   fresh: "oppdatert", stale: "foreldet", aging: "eldre", missing: "mangler",

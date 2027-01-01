@@ -17,6 +17,7 @@ import { ConnectionStatus } from "@/components/cockpit/ConnectionStatus";
 import { useWhatChanged } from "@/hooks/useDashboard";
 import { useHighlights } from "@/hooks/useAnalysisWorkspace";
 import { todayKeys, useTodayDashboard, useTodayDataQuality, useTodayStatus, useTodayWeek } from "@/hooks/useTodayDashboard";
+import { useMorningHealthSync } from "@/hooks/useMorningHealthSync";
 import { todayApi } from "@/dashboard/todayApi";
 import { useQueryClient } from "@tanstack/react-query";
 import { RecentAchievements } from "@/components/records/RecentAchievements";
@@ -130,7 +131,9 @@ export default function TodayCockpitPage() {
     hasPreviousResult
     && (data?.coaching_status === "STALE" || data?.coaching_status === "FAILED" || data?.coaching_status === "TIMEOUT"),
   );
-  const recommendationReady = Boolean(hasPreviousResult && (updateSucceeded || showingPrevious));
+  const healthSync = useMorningHealthSync(data?.health_basis, data?.as_of);
+  const waitingForHealth = healthSync.waiting;
+  const recommendationReady = Boolean(hasPreviousResult && (updateSucceeded || showingPrevious) && !waitingForHealth);
   const previousBasis = data?.result_as_of || data?.as_of;
   const statusAligned = !statusQuery.data?.job_id || !data?.job_id || statusQuery.data.job_id === data.job_id;
 
@@ -176,6 +179,16 @@ export default function TodayCockpitPage() {
           />
         ) : null}
         {query.isLoading ? <AnalysisSkeleton className="h-64 w-full" /> : null}
+        {waitingForHealth ? (
+          <p className="text-sm text-slate-600" role="status">
+            Henter fersk søvn, HRV og Body Battery før dagsrådet.
+          </p>
+        ) : null}
+        {healthSync.phase === "failed" && data?.health_basis?.needs_sync ? (
+          <p className="text-sm text-amber-900" role="status">
+            Kunne ikke hente ferske helsedata. Rådet bygger på det som allerede er lagret.
+          </p>
+        ) : null}
         {pendingText && !query.isError ? (
           <p className="text-sm text-slate-600" role="status">
             {pendingText}

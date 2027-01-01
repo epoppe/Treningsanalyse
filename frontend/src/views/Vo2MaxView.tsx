@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { analysisKeys } from '@/hooks/useAnalysis';
 import { useDisplayPeriod } from '@/hooks/useDisplayPeriod';
 import styled from 'styled-components';
-import { Line, LineChart, ReferenceLine, ResponsiveContainer } from 'recharts';
+import { Line, LineChart, ResponsiveContainer } from 'recharts';
 import { CHART_MARGIN, LEGACY_SERIES_COLORS } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
@@ -19,6 +19,7 @@ import { getMetricDefinition } from '@/lib/metrics';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
 import { analysisApi } from '@/utils/api';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
 
@@ -178,6 +179,7 @@ interface VO2MaxResponse {
 const vo2Def = getMetricDefinition('vo2max');
 
 export default function VO2MaxPage() {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'month',
     defaultPeriod: '12m',
@@ -201,8 +203,9 @@ export default function VO2MaxPage() {
   };
 
   const chartData = useMemo(() => {
-    return data.map((item) => {
+    return data.map((item, index) => {
       return {
+        hoverKey: `${item.date}-${index}`,
         date: format(new Date(item.date), 'dd.MM.yyyy'),
         fullDate: item.date,
         vo2max: item.vo2max,
@@ -342,16 +345,17 @@ export default function VO2MaxPage() {
       ) : data.length > 0 ? (
         <>
           <LegacyChartFrame title="VO₂max over tid">
-            <div className="h-[400px]">
+            <div className="h-[400px]" onMouseLeave={clearHover}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={CHART_MARGIN.legacy}>
+              <LineChart data={chartData} margin={CHART_MARGIN.legacy} onMouseMove={onMouseMove}>
                 <ThemedCartesianGrid />
                 <ThemedXAxis
-                  dataKey="date"
+                  dataKey="hoverKey"
                   angle={-45}
                   textAnchor="end"
                   height={80}
                   interval="preserveStartEnd"
+                  tickFormatter={(value) => chartData.find((row) => row.hoverKey === value)?.date || String(value)}
                 />
                 <ThemedYAxis
                   label={axisLabelProps(vo2Def.axisLabel)}
@@ -359,11 +363,15 @@ export default function VO2MaxPage() {
                   tickFormatter={(tick) => String(Number(tick).toFixed(1))}
                 />
                 <ThemedTooltip
+                  cursor={{ stroke: '#0f172a', strokeWidth: 1 }}
                   formatter={(value: any) => [
                     formatWithUnit(Number(value), vo2Def.unit, 1),
                     vo2Def.displayName,
                   ]}
-                  labelFormatter={(label) => `Dato: ${label}`}
+                  labelFormatter={(_label, payload) => {
+                    const row = payload && payload.length > 0 ? payload[0].payload : null;
+                    return row ? `Dato: ${row.date}` : '';
+                  }}
                 />
                 <ThemedLegend />
                 <Line
@@ -373,6 +381,19 @@ export default function VO2MaxPage() {
                   strokeWidth={2}
                   dot={false}
                   name="VO₂max"
+                  activeDot={{ r: 4 }}
+                />
+                <ChartHoverGuide
+                  hoverKey={hoverKey}
+                  plotLeft={CHART_MARGIN.legacy.left + 48}
+                  lines={(() => {
+                    const row = chartData.find((item) => item.hoverKey === hoverKey);
+                    if (!row) return [];
+                    return [
+                      { text: row.activity_name ? `${row.date}: ${row.activity_name}` : row.date, color: '#0f172a' },
+                      { text: `${vo2Def.displayName}: ${formatWithUnit(Number(row.vo2max), vo2Def.unit, 1)}`, color: LEGACY_SERIES_COLORS.vo2 },
+                    ];
+                  })()}
                 />
               </LineChart>
             </ResponsiveContainer>

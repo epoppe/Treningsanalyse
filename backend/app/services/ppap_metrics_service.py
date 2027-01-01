@@ -82,6 +82,9 @@ class PpapMetricsService:
         self._load_series_end: Optional[date] = None
         self._duration_curve_cache: Optional[Dict[str, Any]] = None
         self._polarized_cache: Dict[Tuple[date, int], Dict[str, Any]] = {}
+        self._zone_percentages: Optional[Dict[date, Dict[str, Optional[float]]]] = None
+        self._zone_pct_start: Optional[date] = None
+        self._zone_pct_end: Optional[date] = None
         self._readiness_cache: Dict[date, Dict[str, Any]] = {}
         self._readiness_service: Optional[TrainingReadinessService] = None
         # Delt PerformanceMetricsService + per-dag duration-curve cache for
@@ -163,6 +166,18 @@ class PpapMetricsService:
 
     def get_tsb(self, day: date) -> Optional[float]:
         return self.get_load_metrics(day).get("tsb")
+
+    def get_decision_tsb(self, day: date) -> Optional[float]:
+        """TSB til dagsrådet. En åpen dag bruker siste bekreftede form."""
+        metrics = self.get_load_metrics(day)
+        tsb = metrics.get("tsb")
+        if tsb is not None or day != date.today() or metrics.get("coverage_status") != "unknown":
+            return tsb
+        for offset in range(1, 4):
+            prior = self.get_tsb(day - timedelta(days=offset))
+            if prior is not None:
+                return prior
+        return None
 
     def get_ef_rolling(self, day: date, window_days: int) -> Optional[float]:
         start = day - timedelta(days=window_days - 1)
@@ -348,10 +363,38 @@ class PpapMetricsService:
                 return entry.get("speed_mps")
         return None
 
+    def prime_coaching_zones(self, start_day: date, end_day: date) -> None:
+        """Beregn rullerende soneandeler for hele tidsserien i ett pass."""
+        if (
+            self._zone_percentages is not None
+            and self._zone_pct_start is not None
+            and self._zone_pct_end is not None
+            and self._zone_pct_start <= start_day
+            and end_day <= self._zone_pct_end
+        ):
+            return
+        service = CoachingAnalysisService(self.db, self.storage)
+        self._zone_percentages = service.zone_percentage_series(
+            start_day,
+            end_day,
+            window_days=self.POLARIZED_WINDOW_DAYS,
+            include_treadmill=False,
+        )
+        self._zone_pct_start = start_day
+        self._zone_pct_end = end_day
+
     def get_coaching_zone_pct(self, day: date, zone_key: str) -> Optional[float]:
         bucket = COACHING_ZONE_METRICS.get(zone_key)
         if bucket is None:
             return None
+        if (
+            self._zone_percentages is not None
+            and self._zone_pct_start is not None
+            and self._zone_pct_end is not None
+            and self._zone_pct_start <= day <= self._zone_pct_end
+        ):
+            row = self._zone_percentages.get(day) or {}
+            return row.get(bucket)
         cache_key = (day, self.POLARIZED_WINDOW_DAYS)
         if cache_key not in self._polarized_cache:
             service = CoachingAnalysisService(self.db, self.storage)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Brush,
   Line,
@@ -60,14 +60,19 @@ function HoverValueLabel({
   lines: Array<{ text: string; color: string }>;
 }) {
   if (viewBox?.x == null || lines.length === 0) return null;
-  const x = viewBox.x + 16;
   const y = (viewBox.y ?? 0) + 12;
   const width = Math.max(...lines.map((line) => line.text.length)) * 6.3 + 8;
   const height = lines.length * 13 + 6;
+  const gap = 10;
+  const plotLeft = TIMELINE_MARGIN.left + TIMELINE_Y_AXIS_WIDTH;
+  // Prefer left of the vertical line so the newest points on the right stay visible.
+  const placeLeft = viewBox.x - gap - width >= plotLeft;
+  const textX = placeLeft ? viewBox.x - gap : viewBox.x + gap;
+  const rectX = placeLeft ? textX - width + 4 : textX - 4;
   return (
     <g>
       <rect
-        x={x - 4}
+        x={rectX}
         y={y - 11}
         width={width}
         height={height}
@@ -78,11 +83,12 @@ function HoverValueLabel({
       {lines.map((line, index) => (
         <text
           key={line.text}
-          x={x}
+          x={textX}
           y={y + index * 13}
           fill={line.color}
           fontSize={11}
           fontWeight={600}
+          textAnchor={placeLeft ? "end" : "start"}
         >
           {line.text}
         </text>
@@ -142,7 +148,7 @@ function alignedSeries(
   return alignTimelineRows(series);
 }
 
-export function DevelopmentTimeline({
+export const DevelopmentTimeline = memo(function DevelopmentTimeline({
   data,
   selected,
   onToggleMetric,
@@ -386,9 +392,14 @@ export function DevelopmentTimeline({
                           const from = groupRows[startIndex]?.date;
                           const to = groupRows[endIndex]?.date;
                           if (!from || !to) return;
+                          const nextFrom = String(from);
+                          const nextTo = String(to);
+                          const fullRange = startIndex === 0 && endIndex === groupRows.length - 1;
+                          if (!rangeFrom && !rangeTo && fullRange) return;
+                          if (rangeFrom === nextFrom && rangeTo === nextTo) return;
                           if (debounceRef.current) clearTimeout(debounceRef.current);
                           debounceRef.current = setTimeout(() => {
-                            onRangeSelect(String(from), String(to));
+                            onRangeSelect(nextFrom, nextTo);
                           }, 250);
                         }}
                       />
@@ -433,4 +444,4 @@ export function DevelopmentTimeline({
       {data?.note ? <p className="mt-2 text-[11px] text-slate-500">{data.note}</p> : null}
     </section>
   );
-}
+});

@@ -232,7 +232,7 @@ class NextBestWorkoutService:
         goal: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         readiness = self._ppap.get_readiness_component(day, "readiness.total_score")
-        tsb = self._ppap.get_tsb(day)
+        tsb = self._ppap.get_decision_tsb(day)
         ctl = self._ppap.get_ctl(day)
         atl = self._ppap.get_atl(day)
         hrv_delta = self._ppap.get_hrv_delta_pct(day)
@@ -381,6 +381,31 @@ class NextBestWorkoutService:
                 }
             )
 
+        hrv_blocks = False
+        if ctx.get("hrv_delta_pct") is not None and hrv_warn:
+            effect = (
+                "blocks_hard_session"
+                if ctx["hrv_delta_pct"] < float(hrv_warn.get("value") or -12)
+                else "allows_quality"
+            )
+            trace.append(self._trace("hrv_delta_pct", ctx["hrv_delta_pct"], hrv_warn, effect))
+            hrv_blocks = effect == "blocks_hard_session"
+            if hrv_blocks:
+                contraindications.append("HRV significantly below personalized/default warning")
+                rationale.append("HRV drop suggests incomplete recovery")
+
+        rhr_blocks = False
+        if ctx.get("rhr_delta_bpm") is not None and rhr_warn:
+            effect = (
+                "blocks_hard_session"
+                if ctx["rhr_delta_bpm"] > float(rhr_warn.get("value") or 4)
+                else "allows_quality"
+            )
+            trace.append(self._trace("rhr_delta_bpm", ctx["rhr_delta_bpm"], rhr_warn, effect))
+            rhr_blocks = effect == "blocks_hard_session"
+            if rhr_blocks:
+                contraindications.append("RHR elevated vs baseline")
+
         if ctx.get("rest_required"):
             rationale.append(f"readiness={readiness:.0f} indicates very low recovery")
             return "rest", rationale, contraindications, trace
@@ -389,28 +414,11 @@ class NextBestWorkoutService:
             rationale.append(f"TSB={tsb:.0f} suggests high accumulated fatigue")
             return "recovery_run", rationale, contraindications, trace
 
-        if ctx.get("hrv_delta_pct") is not None and hrv_warn:
-            effect = (
-                "blocks_hard_session"
-                if ctx["hrv_delta_pct"] < float(hrv_warn.get("value") or -12)
-                else "allows_quality"
-            )
-            trace.append(self._trace("hrv_delta_pct", ctx["hrv_delta_pct"], hrv_warn, effect))
-            if effect == "blocks_hard_session":
-                contraindications.append("HRV significantly below personalized/default warning")
-                rationale.append("HRV drop suggests incomplete recovery")
-                return "easy_run", rationale, contraindications, trace
+        if hrv_blocks:
+            return "easy_run", rationale, contraindications, trace
 
-        if ctx.get("rhr_delta_bpm") is not None and rhr_warn:
-            effect = (
-                "blocks_hard_session"
-                if ctx["rhr_delta_bpm"] > float(rhr_warn.get("value") or 4)
-                else "allows_quality"
-            )
-            trace.append(self._trace("rhr_delta_bpm", ctx["rhr_delta_bpm"], rhr_warn, effect))
-            if effect == "blocks_hard_session":
-                contraindications.append("RHR elevated vs baseline")
-                return "easy_run", rationale, contraindications, trace
+        if rhr_blocks:
+            return "easy_run", rationale, contraindications, trace
 
         if ctx.get("sleep_debt_hours") is not None and ctx["sleep_debt_hours"] > 8:
             rationale.append(f"sleep debt={ctx['sleep_debt_hours']:.1f}h")
