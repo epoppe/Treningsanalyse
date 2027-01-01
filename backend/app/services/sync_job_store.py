@@ -150,6 +150,13 @@ class PersistedSyncJobs(dict):
                 stop.set()
             self._finish_sync_run(job_id, payload, status=status)
             self._release_sync_lock(job_id)
+            if status == "completed":
+                try:
+                    from .last_sync_service import record_successful_sync_from_job
+
+                    record_successful_sync_from_job(payload.get("job_type"), payload.get("end_time"))
+                except Exception:
+                    logger.warning("Kunne ikke lagre tidspunkt for siste synkronisering", exc_info=True)
 
     def _start_sync_run(self, job_id: str, payload: Dict[str, Any]) -> None:
         if payload.get("sync_run_id") is not None:

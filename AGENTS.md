@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Stående produktregel: synkronisering
+
+Frontend skal alltid vise en tydelig knapp med teksten **Synkroniser nå**, minst på I dag-visningen der dagsanbefalingen står. Knappen er den eksplisitte utløseren for å hente ferske Garmin-data og oppdatere anbefalingene. Vanlig sideåpning skal fortsatt lese lokale snapshots og ikke starte Garmin-kall.
+
+Frontend skal alltid vise dato og klokkeslett for siste vellykkede synkronisering i Europe/Oslo, for eksempel «Sist synkronisert: fredag 1. januar 2027 kl. 18:13». Hvis ingen synkronisering er registrert, skal det stå tydelig. Tidspunktet skal oppdateres rett etter en vellykket synk.
+
+Disse to elementene er faste. Senere endringer skal ikke fjerne, skjule eller gjøre dem utilgjengelige.
+
 ## Cursor Cloud specific instructions
 
 Treningsanalyse is a Garmin training-analysis app: a FastAPI backend (`backend/`) and a Next.js 14 frontend (`frontend/`). The update script provisions both, so the notes below focus on running/testing, not installation.

@@ -36,6 +36,7 @@ export function invalidateAfterSync(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: activityKeys.latest() });
   void queryClient.invalidateQueries({ queryKey: activitiesKeys.all });
   void queryClient.invalidateQueries({ queryKey: todayKeys.all });
+  void queryClient.invalidateQueries({ queryKey: ["sync", "last"] });
   invalidateHealthViews(queryClient);
   void queryClient.invalidateQueries({ queryKey: whatChangedKeys.all });
   void queryClient.invalidateQueries({ queryKey: ["analysis"] });
