@@ -154,7 +154,11 @@ class PersistedSyncJobs(dict):
                 try:
                     from .last_sync_service import record_successful_sync_from_job
 
-                    record_successful_sync_from_job(payload.get("job_type"), payload.get("end_time"))
+                    record_successful_sync_from_job(
+                        payload.get("job_type"),
+                        payload.get("end_time"),
+                        payload.get("result"),
+                    )
                 except Exception:
                     logger.warning("Kunne ikke lagre tidspunkt for siste synkronisering", exc_info=True)
 

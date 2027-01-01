@@ -86,6 +86,25 @@ class LastSyncServiceTests(unittest.TestCase):
         payload = last_sync_payload(self.db)
         self.assertTrue(payload["last_successful_at"].startswith("2027-01-01T17:25:57"))
 
+    def test_completed_job_with_auth_failure_does_not_count(self):
+        self.db.add(SyncJob(
+            job_id="job-ok",
+            job_type="new_activities_sync",
+            status="completed",
+            result={"sync_status": "SUCCESS"},
+            end_time=datetime(2027, 1, 1, 17, 0, tzinfo=timezone.utc),
+        ))
+        self.db.add(SyncJob(
+            job_id="job-te-auth",
+            job_type="training_effect_sync",
+            status="completed",
+            result={"status": "Feil", "message": "Kunne ikke autentisere mot Garmin"},
+            end_time=datetime(2027, 1, 1, 17, 40, tzinfo=timezone.utc),
+        ))
+        self.db.commit()
+        payload = last_sync_payload(self.db)
+        self.assertTrue(payload["last_successful_at"].startswith("2027-01-01T17:00:00"))
+
     def test_falls_back_to_completed_garmin_job(self):
         self.db.add(SyncJob(
             job_id="job-ok",
