@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -13,6 +13,19 @@ from ..database.models.sync_state import SyncState
 from ..database.session import SessionLocal
 
 LAST_SYNC_KEY = "last_successful_sync"
+
+# SyncState-nøkler som faktisk kommer fra Garmin. Vedlikeholdsstempler i lokal tid skal ikke brukes.
+GARMIN_SYNC_STATE_KEYS = frozenset({
+    "activities",
+    "sleep",
+    "hrv",
+    "resting_heart_rate",
+    "body_battery",
+    "stress",
+    "training_effect",
+    "garmin_performance_metrics",
+    "activity_weather",
+})
 
 # Jobber som henter data fra Garmin. Lokale beregninger teller ikke.
 GARMIN_SYNC_JOB_TYPES = frozenset({
@@ -42,6 +55,19 @@ def _iso(stamp: Optional[datetime]) -> Optional[str]:
     return utc.isoformat() if utc else None
 
 
+def _naive_utc(stamp: datetime) -> datetime:
+    return _as_utc(stamp).replace(tzinfo=None)
+
+
+def _not_in_future(stamp: Optional[datetime]) -> Optional[datetime]:
+    utc = _as_utc(stamp)
+    if utc is None:
+        return None
+    if utc > datetime.now(timezone.utc) + timedelta(minutes=2):
+        return None
+    return utc
+
+
 def _parse_stamp(value: Any) -> Optional[datetime]:
     if isinstance(value, datetime):
         return _as_utc(value)
@@ -67,9 +93,10 @@ def record_successful_sync(
     if row is None:
         row = SyncState(key=LAST_SYNC_KEY)
         db.add(row)
-    existing = _as_utc(row.last_synced_at)
+    existing = _not_in_future(row.last_synced_at)
     if existing is None or stamp >= existing:
-        row.last_synced_at = stamp
+        # SQLite lagrer naive UTC, samme konvensjon som resten av synkstemplene.
+        row.last_synced_at = _naive_utc(stamp)
         row.last_synced_date = stamp.date()
         db.commit()
         db.refresh(row)
@@ -104,12 +131,11 @@ def _latest_completed_job_stamp(db: Session) -> Optional[datetime]:
 
 def _latest_sync_state_stamp(db: Session) -> Optional[datetime]:
     stamps = [
-        _as_utc(stamp)
+        _not_in_future(stamp)
         for stamp, in db.query(SyncState.last_synced_at)
         .filter(
             SyncState.last_synced_at.isnot(None),
-            ~SyncState.key.startswith("activity_source:"),
-            SyncState.key != LAST_SYNC_KEY,
+            SyncState.key.in_(tuple(GARMIN_SYNC_STATE_KEYS)),
         )
         .all()
     ]
@@ -118,16 +144,18 @@ def _latest_sync_state_stamp(db: Session) -> Optional[datetime]:
 
 
 def last_successful_sync_at(db: Session) -> Optional[datetime]:
-    """Les lagret tidspunkt, med fallback til historiske jobber og SyncState."""
+    """Les lagret tidspunkt, med fallback til historiske jobber og Garmin-SyncState."""
     row = db.query(SyncState).filter_by(key=LAST_SYNC_KEY).first()
-    stored = _as_utc(row.last_synced_at) if row is not None else None
-    if stored is not None:
-        return stored
-    fallback = _latest_completed_job_stamp(db) or _latest_sync_state_stamp(db)
-    if fallback is None:
+    stored = _not_in_future(row.last_synced_at) if row is not None else None
+    job_stamp = _not_in_future(_latest_completed_job_stamp(db))
+    state_stamp = _latest_sync_state_stamp(db)
+    candidates = [stamp for stamp in (stored, job_stamp, state_stamp) if stamp is not None]
+    if not candidates:
         return None
-    record_successful_sync(db, when=fallback)
-    return fallback
+    chosen = max(candidates)
+    if stored is None or chosen > stored:
+        record_successful_sync(db, when=chosen)
+    return chosen
 
 
 def last_sync_payload(db: Session) -> dict[str, Any]:

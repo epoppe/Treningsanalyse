@@ -51,6 +51,41 @@ class LastSyncServiceTests(unittest.TestCase):
         )
         self.assertIsNone(last_sync_payload(self.db)["last_successful_at"])
 
+    def test_ignores_local_maintenance_stamp_and_future_canonical_stamp(self):
+        self.db.add(SyncState(
+            key="data_repair_maintenance:nightly_30d",
+            last_synced_at=datetime(2099, 1, 1, 18, 19, 27),
+        ))
+        self.db.add(SyncState(
+            key=LAST_SYNC_KEY,
+            last_synced_at=datetime(2099, 1, 1, 18, 19, 27),
+        ))
+        self.db.add(SyncJob(
+            job_id="job-ok",
+            job_type="new_activities_sync",
+            status="completed",
+            end_time=datetime(2027, 1, 1, 17, 25, 57),
+        ))
+        self.db.commit()
+        payload = last_sync_payload(self.db)
+        self.assertTrue(payload["last_successful_at"].startswith("2027-01-01T17:25:57"))
+
+    def test_later_completed_job_updates_canonical_stamp(self):
+        record_successful_sync(
+            self.db,
+            when=datetime(2027, 1, 1, 17, 0, tzinfo=timezone.utc),
+            job_type="health_sync",
+        )
+        self.db.add(SyncJob(
+            job_id="job-later",
+            job_type="new_activities_sync",
+            status="completed",
+            end_time=datetime(2027, 1, 1, 17, 25, 57),
+        ))
+        self.db.commit()
+        payload = last_sync_payload(self.db)
+        self.assertTrue(payload["last_successful_at"].startswith("2027-01-01T17:25:57"))
+
     def test_falls_back_to_completed_garmin_job(self):
         self.db.add(SyncJob(
             job_id="job-ok",
