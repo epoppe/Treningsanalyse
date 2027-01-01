@@ -92,6 +92,7 @@ describe("NextWorkoutCard", () => {
     expect(screen.queryByText(/74%/)).not.toBeInTheDocument();
     expect(screen.getByText(/158–164 slag\/min/i)).toBeInTheDocument();
     expect(screen.getByText(/5:35\/km–5:45\/km/i)).toBeInTheDocument();
+    expect(screen.getByText(/Dagens anbefaling/)).toBeInTheDocument();
   });
 
   it("shows lowered confidence when derived metrics were skipped", () => {
@@ -99,20 +100,35 @@ describe("NextWorkoutCard", () => {
       <NextWorkoutCard
         data={{
           ...thresholdPayload,
-          freshness: { derived_activity_metrics: { status: "incomplete" } },
+          recommendation: { ...thresholdPayload.recommendation, evidence_strength: 0.4 },
+          decision_explanation: {
+            advice: {
+              assessment: "Forsiktig forslag",
+              supporting: [],
+              cautions: [],
+              limitations: ["Avledede beregninger mangler."],
+              adjustment: "Juster etter oppvarming.",
+              confidence_reduced: true,
+              since_yesterday: null,
+            },
+          },
         }}
       />,
     );
-    expect(
-      screen.getByText(/Avledede beregninger mangler/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/sikkerheten er redusert/i)).toBeInTheDocument();
   });
 
   it("renders abstain alternatives instead of a single prescription", () => {
-    render(<NextWorkoutCard data={abstainPayload} />);
+    render(<NextWorkoutCard data={{
+      ...abstainPayload,
+      recommendation: {
+        ...abstainPayload.recommendation,
+        conditional_alternative: { workout_type: "easy_run", condition: "Passer hvis du vil bevege deg rolig." },
+      },
+      decision_explanation: { advice: { assessment: "Ingen entydig anbefaling", supporting: [], cautions: [], limitations: [], adjustment: "", confidence_reduced: true, since_yesterday: null } },
+    }} />);
     expect(screen.getByText(/Ingen entydig anbefaling/i)).toBeInTheDocument();
-    expect(screen.getByText(/Alternativ A/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rolig løp/i)).toBeInTheDocument();
+    expect(screen.getByText(/Alternativ: Rolig løp/i)).toBeInTheDocument();
   });
 
   it("viser ikke forkastede kandidater som trygge alternativer", () => {
@@ -131,14 +147,13 @@ describe("NextWorkoutCard", () => {
         workout_type: "easy_run",
         prescription: { main_set: { target_pace_sec_km: null, pace_omitted_reason: "threshold_confidence_low" } },
         workout: { duration_min: [40, 60], target_pace: [300, 320] },
-        safe_alternatives: [{ workout_type: "easy_run" }, { workout_type: "recovery_run" }],
+        conditional_alternative: { workout_type: "recovery_run", condition: "Passer hvis kroppen kjennes tung." },
       },
     }} />);
     expect(screen.queryByText(/5:00\/km/)).not.toBeInTheDocument();
     expect(screen.getByText(/Styr etter opplevd anstrengelse/)).toBeInTheDocument();
     expect(screen.getByText(/40–60 min/)).toBeInTheDocument();
-    expect(screen.getByText("Restitusjonsløp")).toBeInTheDocument();
-    expect(screen.getAllByText("Rolig løp")).toHaveLength(1);
+    expect(screen.getByText(/Alternativ: Restitusjonsløp/)).toBeInTheDocument();
   });
 
   it("utelater tempo og varighet på en hviledag", () => {
@@ -177,71 +192,24 @@ describe("WhatChangedCard", () => {
 });
 
 describe("WhyThisWorkout", () => {
-  it("shows top reasons at level 1", () => {
-    render(
-      <WhyThisWorkout
-        explanation={thresholdPayload.decision_explanation}
-        workoutType="threshold"
-      />,
-    );
-    expect(screen.getByText(/gått nok tid siden forrige harde økt/i)).toBeInTheDocument();
-  });
-
-  it("skiller fysiologiske signaler fra datamangler og viser endring fra i går", () => {
+  it("shows the full assessment without overlapping detail levels", () => {
     render(<WhyThisWorkout workoutType="threshold" explanation={{
-      ...thresholdPayload.decision_explanation,
-      decision_status: "recommend",
-      data_freshness: { last_sleep: { status: "aging", age_days: 17 } },
       advice: {
-        assessment: "Anbefalt økt", supporting: ["Dagsformen taler for trening."],
+        assessment: "Anbefalt økt",
+        supporting: ["Det er gått nok tid siden siste registrerte harde økt."],
         cautions: ["Hvilepulsen er høyere enn vanlig."],
-        limitations: ["Terskelmålingen mangler."], adjustment: "Juster etter dagsform.", confidence_reduced: true,
-        since_yesterday: {
-          previous_workout: "easy_run", previous_status: "recommend", changed: true,
-          changes: ["Dagsformen er høyere enn i går."],
-        },
+        limitations: ["Terskelmålingen mangler."],
+        adjustment: "Juster etter oppvarming.",
+        confidence_reduced: true,
+        since_yesterday: null,
       },
     }} />);
-    expect(screen.getByText("Taler for trening")).toBeVisible();
-    expect(screen.getByText("Taler for lavere belastning")).toBeVisible();
-    expect(screen.getByText("Usikkerhet i datagrunnlaget")).toBeVisible();
+    expect(screen.getByText("Hele vurderingen")).toBeVisible();
+    expect(screen.getByText("Taler for")).toBeVisible();
+    expect(screen.getByText("Taler imot")).toBeVisible();
+    expect(screen.getByText("Usikkerhet")).toBeVisible();
     expect(screen.getByText(/ikke at du trenger hvile/)).toBeVisible();
-    expect(screen.getByText(/Rolig løp → Kontrollert terskel/)).toBeVisible();
-    expect(screen.getByText(/Dagsformen er høyere/)).toBeVisible();
-    fireEvent.click(screen.getByRole("tab", { name: "Mer" }));
-    expect(screen.getByText("Søvn: eldre · 17 dager")).toBeVisible();
-    fireEvent.click(screen.getByRole("tab", { name: "Evidens" }));
-    expect(screen.queryByText(/74%/)).not.toBeInTheDocument();
-  });
-
-  it("shows historical support at level 3", () => {
-    const { useDecisionHistoricalSupport } = jest.requireMock("@/hooks/useDashboard");
-    useDecisionHistoricalSupport.mockReturnValue({
-      data: {
-        items: [
-          {
-            kind: "ledger",
-            label: "Tidligere anbefalinger",
-            detail: "12 lagrede anbefalinger av threshold",
-            evidence: "supported",
-          },
-        ],
-        disclaimer: "Historical support describes past patterns.",
-      },
-      isLoading: false,
-      isError: false,
-    });
-
-    render(
-      <WhyThisWorkout
-        explanation={thresholdPayload.decision_explanation}
-        workoutType="threshold"
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("tab", { name: "Evidens" }));
-    expect(screen.getByText(/Tidligere anbefalinger/i)).toBeInTheDocument();
-    expect(screen.getByText(/12 lagrede anbefalinger/i)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Mer" })).not.toBeInTheDocument();
   });
 });
 

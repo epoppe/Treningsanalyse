@@ -6,6 +6,7 @@ import { AthleteStateCard } from "@/components/cockpit/AthleteStateCard";
 import { DataQualityCard } from "@/components/cockpit/DataQualityCard";
 import { AnalysisBasisPanel } from "@/components/quality/AnalysisBasisPanel";
 import { DevelopmentStrip, WeeklyPlanStrip } from "@/components/cockpit/WeeklyPlanStrip";
+import { DayCheckForm } from "@/components/cockpit/DayCheckForm";
 import { NextWorkoutCard } from "@/components/cockpit/NextWorkoutCard";
 import { WhyThisWorkout } from "@/components/cockpit/WhyThisWorkout";
 import { AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
@@ -21,7 +22,7 @@ import { useMorningHealthSync } from "@/hooks/useMorningHealthSync";
 import { todayApi } from "@/dashboard/todayApi";
 import { useQueryClient } from "@tanstack/react-query";
 import { RecentAchievements } from "@/components/records/RecentAchievements";
-import { ExpandableSection, MetricCard, MetricGrid } from "@/components/ui/PagePrimitives";
+import { MetricCard, MetricGrid } from "@/components/ui/PagePrimitives";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useLatestActivity } from "@/hooks/useActivityQueries";
@@ -42,6 +43,7 @@ function LastActivityCard() {
     );
   }
   if (!activity) return <p className="text-sm text-slate-600">Ingen aktivitet er registrert ennå.</p>;
+  const treadmill = (activity.activityType?.typeKey || "").includes("treadmill");
   return (
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
@@ -57,9 +59,18 @@ function LastActivityCard() {
       <MetricGrid>
         <MetricCard label="Distanse" value={formatDistance(activity.distance)} hint={<InfoTooltip metric="activity_distance" />} />
         <MetricCard label="Varighet" value={formatDuration(activity.duration)} hint={<InfoTooltip metric="activity_duration" />} />
-        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} hint={<InfoTooltip metric="activity_pace" />} />
+        <MetricCard
+          label="Tempo"
+          value={treadmill ? "Usikkert" : formatPaceFromElapsed(activity.duration, activity.distance)}
+          hint={<InfoTooltip metric="activity_pace" />}
+        />
         <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} hint={<InfoTooltip metric="activity_hr" />} />
       </MetricGrid>
+      {treadmill ? (
+        <p className="mt-2 text-xs text-slate-600">
+          Mølledistanse kan være usikker. Varighet og puls beholdes. Lagret varighet for siste mølleøkt er den totale tiden, ikke nødvendigvis bevegelsestid.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -158,18 +169,6 @@ export default function TodayCockpitPage() {
         ) : null}
       </header>
 
-      <SectionErrorBoundary title="Siste aktivitet kunne ikke vises.">
-        <LastActivityCard />
-      </SectionErrorBoundary>
-
-      <SectionErrorBoundary title="Dagsstatus kunne ikke vises.">
-        {query.isLoading ? <AnalysisSkeleton className="h-28 w-full" /> : null}
-        {data?.athlete_state ? <AthleteStateCard state={data.athlete_state} /> : null}
-        {!query.isLoading && !data?.athlete_state && pendingText ? (
-          <p className="text-sm text-slate-600" role="status">{pendingText}</p>
-        ) : null}
-      </SectionErrorBoundary>
-
       <SectionErrorBoundary title="Anbefalingen kunne ikke vises.">
         {query.isError ? (
           <AnalysisError
@@ -218,28 +217,46 @@ export default function TodayCockpitPage() {
             Prøv igjen
           </button>
         ) : null}
+        {recommendationReady && data ? <NextWorkoutCard data={data} /> : null}
         {recommendationReady && data ? (
-          <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-            <NextWorkoutCard data={data} />
-            <ExpandableSection title="Hvorfor denne økten?">
+          <details className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-900">Se hele vurderingen</summary>
+            <div className="mt-3">
               <WhyThisWorkout
                 explanation={data.decision_explanation}
                 fallbackReasons={data.why}
                 workoutType={data.recommendation?.workout_type}
                 asOfDate={data.as_of}
+                data={{
+                  ...data,
+                  weekly_plan: weekQuery.data
+                    ? {
+                      week_objective: weekQuery.data.week_objective,
+                      sessions: weekQuery.data.sessions,
+                    }
+                    : data.weekly_plan,
+                }}
               />
-            </ExpandableSection>
-          </div>
+            </div>
+          </details>
         ) : null}
       </SectionErrorBoundary>
 
-      {data?.warnings && data.warnings.length > 0 ? (
-        <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          {data.warnings.slice(0, 3).map((warning) => (
-            <p key={warning}>{warningLabel(warning)}</p>
-          ))}
-        </section>
-      ) : null}
+      <DayCheckForm
+        existing={data?.recommendation?.day_check}
+        onSaved={() => {
+          void queryClient.invalidateQueries({ queryKey: todayKeys.dashboard() });
+          void queryClient.invalidateQueries({ queryKey: todayKeys.status() });
+        }}
+      />
+
+      <SectionErrorBoundary title="Dagsstatus kunne ikke vises.">
+        {query.isLoading ? <AnalysisSkeleton className="h-28 w-full" /> : null}
+        {data?.athlete_state ? <AthleteStateCard state={data.athlete_state} /> : null}
+        {!query.isLoading && !data?.athlete_state && pendingText ? (
+          <p className="text-sm text-slate-600" role="status">{pendingText}</p>
+        ) : null}
+      </SectionErrorBoundary>
 
       <SectionErrorBoundary title="Ukeplanen kunne ikke vises.">
         {weekQuery.isLoading ? <AnalysisSkeleton className="h-32 w-full" /> : null}
@@ -251,9 +268,22 @@ export default function TodayCockpitPage() {
         ) : null}
       </SectionErrorBoundary>
 
+      <SectionErrorBoundary title="Siste aktivitet kunne ikke vises.">
+        <LastActivityCard />
+      </SectionErrorBoundary>
+
       <AnalysisBasisPanel analysis="today" endDate={asOf} compact />
       {qualityQuery.isLoading ? <p className="text-sm text-slate-600" role="status">Laster datakvalitet…</p> : null}
-      {qualityNeedsAttention && quality ? <DataQualityCard overview={quality} forceOpen /> : null}
+      {(qualityNeedsAttention || (data?.warnings && data.warnings.length > 0)) && quality ? (
+        <DataQualityCard overview={quality} forceOpen={qualityNeedsAttention} />
+      ) : null}
+      {data?.warnings && data.warnings.length > 0 ? (
+        <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {[...new Set(data.warnings)].slice(0, 3).map((warning) => (
+            <p key={warning}>{warningLabel(warning)}</p>
+          ))}
+        </section>
+      ) : null}
 
       <SinceLastUpdate whatChanged={whatChanged} postSync={postSyncSummary} />
       <RecentAchievements />
@@ -261,7 +291,6 @@ export default function TodayCockpitPage() {
       <InsightFeed data={highlights.data} />
       {data ? <DevelopmentStrip data={data} /> : null}
 
-      {!qualityNeedsAttention && quality ? <DataQualityCard overview={quality} /> : null}
       {qualityQuery.isError ? (
         <AnalysisError title="Kunne ikke hente datakvalitet." onRetry={() => qualityQuery.refetch()} />
       ) : null}

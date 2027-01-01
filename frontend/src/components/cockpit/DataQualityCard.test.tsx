@@ -86,7 +86,7 @@ describe("Datakvalitet", () => {
     expect(screen.getByText(/Grunnimport fullført med mangler · Ufullstendige beregninger/)).toBeVisible();
     fireEvent.click(screen.getByText("Datakvalitet"));
     expect(screen.getByText(/2 \(herav 1 med tidsavbrudd\).*ikke oppdatert/)).toBeVisible();
-    expect(screen.getByText(/Av 2 økter.*1 belastning/)).toBeVisible();
+    expect(screen.getByText(/Av 2 økter.*1 lagret belastning/)).toBeVisible();
     expect(screen.getByText(/3 venter på nytt forsøk.*20:15.*1 krever manuelt/)).toBeVisible();
     expect(screen.getByText(/2 venter på grunndata/)).toBeVisible();
     expect(screen.getByText(/prestasjonstall feilet/)).toBeVisible();

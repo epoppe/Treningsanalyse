@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -17,6 +17,7 @@ from ..services.coaching_orchestrator import CoachingOrchestrator
 from ..services.comparable_session_service import ComparableSessionService
 from ..services.dashboard_advice import explain_advice
 from ..services.dashboard_data_quality import dashboard_data_quality
+from ..services.daily_check_service import DailyCheckService
 from ..services.dashboard_health_basis import morning_health_basis
 from ..services.decision_historical_support_service import DecisionHistoricalSupportService
 from ..services.goal_context_service import GoalContextService
@@ -116,6 +117,33 @@ def get_today_status(
 ) -> dict:
     day = target_date or date.today()
     return DashboardSnapshotService(db, storage).status_only(day, persist=False)
+
+
+@router.get("/today/check")
+def get_today_check(
+    target_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    day = target_date or date.today()
+    service = DailyCheckService(db)
+    return {
+        "today": service.to_dict(service.for_day(day)),
+        "previous": service.to_dict(service.latest_before(day)),
+    }
+
+
+@router.post("/today/check")
+def save_today_check(
+    payload: Dict[str, Any] = Body(default_factory=dict),
+    target_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    day = target_date or date.today()
+    try:
+        row = DailyCheckService(db).save(day, payload or {})
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"saved": DailyCheckService.to_dict(row), "reassess": True}
 
 
 @router.post("/today/retry")

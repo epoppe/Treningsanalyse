@@ -54,6 +54,19 @@ export const todayApi = {
       signal,
     );
   },
+  saveCheck: (payload: Record<string, unknown>, date?: string) => {
+    const params = new URLSearchParams();
+    if (date) params.set("target_date", date);
+    const q = params.toString();
+    return fetch(`/api/dashboard/today/check${q ? `?${q}` : ""}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      if (!res.ok) throw await readApiError(res, "Kunne ikke lagre dagsjekken.");
+      return res.json();
+    });
+  },
   retry: (date?: string) => {
     const params = new URLSearchParams();
     if (date) params.set("target_date", date);

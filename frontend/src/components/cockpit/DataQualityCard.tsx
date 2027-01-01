@@ -114,7 +114,7 @@ export function DataQualityCard({ overview, forceOpen = false }: { overview: Dat
           {activity.count ? (
             <p className="mt-1 text-xs">
               Av {activity.count} {activity.count === 1 ? "økt" : "økter"} har {activity.with_hr} pulsdata og{" "}
-              {activity.with_load} belastning (TSS eller EPOC).
+              {activity.with_load} lagret belastning.
             </p>
           ) : null}
         </div>

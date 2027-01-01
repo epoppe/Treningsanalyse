@@ -107,8 +107,29 @@ class DashboardAdviceTests(unittest.TestCase):
             {"factor": "hrv_delta_pct", "effect": "blocks_hard_session", "value": -14.7},
         ]
         advice = explain_advice(self.brief, self.quality)
-        self.assertIn("Dagsformen tilsier hvile.", advice["cautions"])
+        self.assertIn("Appens vurdering av dagsform er under hvilegrensen.", advice["cautions"])
         self.assertIn("HRV ligger lavere enn vanlig for deg.", advice["cautions"])
+
+    def test_day_check_is_explained_with_concrete_answers(self):
+        self.brief["recommendation"] = {
+            "workout_type": "rest",
+            "decision_status": "recommend",
+            "day_check": {
+                "recorded_at": "2027-01-01T14:08:02+00:00",
+                "surplus": 2,
+                "legs": "heavy",
+                "pain": None,
+                "illness": None,
+                "available_minutes": 30,
+            },
+        }
+        self.brief["decision_trace"] = [{"factor": "day_check", "effect": "self_report"}]
+        advice = explain_advice(self.brief, self.quality)
+        joined = " ".join(advice["cautions"] + advice["supporting"])
+        self.assertIn("Opplevd overskudd er 2 av 5.", joined)
+        self.assertIn("Beina er registrert som tunge eller støle.", joined)
+        self.assertIn("Tilgjengelig tid er 30 minutter.", joined)
+        self.assertNotIn("ukjent", joined.lower())
 
     def test_advice_waits_for_fresh_morning_health(self):
         self.quality["health_basis"] = {

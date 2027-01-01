@@ -203,9 +203,9 @@ export const METRIC_EXPLANATIONS: Record<string, MetricExplanation> = {
   },
   training_readiness: {
     id: "training_readiness",
-    title: "Training Readiness",
-    text: "Garmins dagsformscore basert på blant annet søvn, HRV og form. Dette er en leverandørscore, ikke den interne coaching-heuristikken.",
-    source: "garmin",
+    title: "Appens vurdering av dagsform",
+    text: "Appens egen vurdering, vektet 70 % form/TSB, 15 % søvn og 15 % HRV. Den er ikke Garmin Training Readiness.",
+    source: "computed",
   },
   body_battery: {
     id: "body_battery",

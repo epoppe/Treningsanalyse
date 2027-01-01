@@ -26,7 +26,7 @@ const todayState = {
 };
 
 jest.mock("@/dashboard/todayApi", () => ({
-  todayApi: { retry: jest.fn().mockResolvedValue({}) },
+  todayApi: { retry: jest.fn().mockResolvedValue({}), saveCheck: jest.fn().mockResolvedValue({}) },
 }));
 
 jest.mock("@/hooks/useTodayDashboard", () => ({
@@ -98,6 +98,7 @@ describe("I dag uten coachingblokkering", () => {
     renderPage();
     expect(screen.getByText("Siste aktivitet")).toBeInTheDocument();
     expect(screen.getByText(/Morgenløp/)).toBeInTheDocument();
+    expect(screen.getByText("Dagsjekk")).toBeInTheDocument();
   });
 
   it("viser ukeplan mens coaching venter", () => {

@@ -187,9 +187,13 @@ class WorkoutCandidateRanker:
         recovery_required = bool(ctx.get("recovery_required"))
         flags = ((ctx.get("load_variability") or {}).get("flags")) or []
 
-        if rest_required:
+        if rest_required or ctx.get("trained_today_hard") or ctx.get("illness_today"):
             return (workout == "rest", None if workout == "rest" else "rest_required")
+        if ctx.get("trained_today", {}).get("any") and workout not in {"rest", "recovery_run"}:
+            return False, "already_trained_today"
         if recovery_required and workout in QUALITY:
+            return False, "recovery_required"
+        if recovery_required and workout == "easy_run":
             return False, "recovery_required"
         if workout in QUALITY and hard_blocked:
             return False, "hard_session_guardrail"

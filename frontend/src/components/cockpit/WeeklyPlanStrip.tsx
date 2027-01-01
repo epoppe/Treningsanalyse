@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlannedSession, TodayDashboardPayload } from "@/types/today";
-import { workoutTypeLabel } from "./cockpitUtils";
+import { weekObjectiveLabel, workoutTypeLabel } from "./cockpitUtils";
 import { cn } from "@/lib/utils";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
@@ -59,7 +59,7 @@ export function WeeklyPlanStrip({ data }: { data: WeeklyPlanStripData }) {
             <InfoTooltip metric="weekly_plan" />
           </h2>
           {data.weekly_plan?.week_objective ? (
-            <p className="text-sm text-slate-600">{data.weekly_plan.week_objective}</p>
+            <p className="text-sm text-slate-600">{weekObjectiveLabel(data.weekly_plan.week_objective)}</p>
           ) : null}
         </div>
       </div>

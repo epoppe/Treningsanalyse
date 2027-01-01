@@ -2,8 +2,24 @@
 
 import Link from "next/link";
 import type { HighlightsPayload } from "@/types/analysis";
-import { EvidenceBadge } from "@/components/analysis/ui";
 import { trendLabel } from "./cockpitUtils";
+
+const METRIC_LABELS: Record<string, string> = {
+  ctl: "Langsiktig belastning",
+  "easy run efficiency": "Effektivitet på rolige løp",
+  "hrv rmssd": "Nattlig HRV",
+  consistency: "Jevnhet",
+};
+
+const EVIDENCE_LABELS: Record<string, string> = {
+  strong: "Flere lagrede observasjoner",
+  supported: "Noe lagret støtte",
+  emerging: "Begrenset lagret støtte",
+  moderate: "Noe lagret støtte",
+  weak: "Begrenset lagret støtte",
+  insufficient: "For lite grunnlag",
+  uncertain: "Usikkert grunnlag",
+};
 
 export function InsightFeed({ data }: { data?: HighlightsPayload }) {
   const items = data?.highlights?.slice(0, 4) || [];
@@ -30,20 +46,24 @@ export function InsightFeed({ data }: { data?: HighlightsPayload }) {
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-slate-900">
-                {(item.metric || "Metrikk").replace(/_/g, " ")}
+                {METRIC_LABELS[item.metric || ""] || (item.metric || "Metrikk").replace(/_/g, " ")}
               </span>
               {item.direction ? (
                 <span className="text-xs text-slate-600">{trendLabel(item.direction)}</span>
               ) : null}
-              <EvidenceBadge evidence={item.evidence || "insufficient"} />
+              <span className="text-[10px] font-medium text-slate-500">
+                {EVIDENCE_LABELS[item.evidence || "insufficient"] || "Heuristisk støtte"}
+              </span>
             </div>
-            {item.summary ? <p className="mt-1 text-xs text-slate-600">{item.summary}</p> : null}
+            <p className="mt-1 text-xs text-slate-600">
+              Dette er et observert mønster i lagrede data, ikke en treningsordre.
+            </p>
           </li>
         ))}
       </ul>
-      {data?.disclaimer ? (
-        <p className="mt-2 text-[10px] text-slate-500">{data.disclaimer}</p>
-      ) : null}
+      <p className="mt-2 text-[10px] text-slate-500">
+        Utviklingssignalene er utforskende og styrer ikke dagens anbefaling alene.
+      </p>
     </section>
   );
 }
