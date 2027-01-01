@@ -108,6 +108,7 @@ Thumbs.db
 !frontend/src/utils/activityType.test.ts
 !frontend/src/app/page.test.tsx
 !frontend/src/hooks/useTodayDashboard.test.ts
+!frontend/src/utils/lastSyncFormat.test.ts
 !frontend/src/components/SyncRefreshBridge.test.tsx
 !frontend/src/components/analysis/AnalyseWorkspace.performance.test.tsx
 !frontend/src/components/navigation/AppShell.test.tsx
@@ -293,6 +294,7 @@ test_*.py
 !backend/tests/test_garmin_personal_api.py
 !backend/tests/test_change_explanations.py
 !backend/tests/test_app_backup.py
+!backend/tests/test_last_sync.py
 !docs/GARMIN_PERSONAL_API.md
 !frontend/src/components/garmin/GarminPersonalPanel.test.tsx
 !ANALYTICS_METRICS.md

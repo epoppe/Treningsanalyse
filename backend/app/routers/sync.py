@@ -409,6 +409,14 @@ async def get_garmin_sync_status(
     return build_garmin_sync_status(garmin_client)
 
 
+@router.get("/last")
+def get_last_successful_sync(db: Session = Depends(get_db)):
+    """Sist vellykkede Garmin-synkronisering. Leser bare lokale lagrede tider."""
+    from ..services.last_sync_service import last_sync_payload
+
+    return last_sync_payload(db)
+
+
 @router.get("/status/{job_id}")
 def get_sync_status(job_id: str):
     """Henter status for en spesifikk bakgrunnsjobb."""

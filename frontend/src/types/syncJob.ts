@@ -104,6 +104,22 @@ export interface SyncJobStatusResponse {
   is_active?: boolean;
 }
 
+/** GET /api/sync/last */
+export interface LastSyncResponse {
+  last_successful_at: string | null;
+  has_synced: boolean;
+  timezone: string;
+}
+
+/** GET /api/sync/lock */
+export interface SyncLockResponse {
+  lock_name: string;
+  locked: boolean;
+  owner: string | null;
+  heartbeat?: string | null;
+  expires?: string | null;
+}
+
 /** GET /api/sync/garmin-status */
 export interface GarminSyncStatusResponse {
   ready: boolean;
