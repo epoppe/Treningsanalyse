@@ -6,6 +6,7 @@ import { SyncNowBar } from "./SyncNowBar";
 jest.mock("@/utils/api", () => ({
   api: {
     getLastSync: jest.fn(),
+    getSyncLock: jest.fn(),
     syncNewActivities: jest.fn(),
     getSyncStatus: jest.fn(),
   },
@@ -26,6 +27,11 @@ describe("SyncNowBar", () => {
       last_successful_at: "2027-01-01T17:13:00+00:00",
       has_synced: true,
       timezone: "Europe/Oslo",
+    });
+    jest.mocked(api.getSyncLock).mockResolvedValue({
+      lock_name: "garmin_sync",
+      locked: false,
+      owner: null,
     });
     jest.mocked(api.syncNewActivities).mockReset();
     jest.mocked(api.getSyncStatus).mockReset();
@@ -74,6 +80,29 @@ describe("SyncNowBar", () => {
     expect(await screen.findByText(/Synkroniseringen er fullført/)).toBeInTheDocument();
     expect(api.syncNewActivities).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Sist synkronisert: fredag 1. januar 2027 kl. 19:00")).toBeInTheDocument();
+  });
+
+  it("venter på en synk som allerede kjører før ny henting", async () => {
+    jest.mocked(api.getSyncLock)
+      .mockResolvedValueOnce({ lock_name: "garmin_sync", locked: true, owner: "health-1" })
+      .mockResolvedValue({ lock_name: "garmin_sync", locked: false, owner: null });
+    jest.mocked(api.getSyncStatus)
+      .mockResolvedValueOnce({ job_id: "health-1", status: "completed", is_active: false })
+      .mockResolvedValue({ job_id: "job-3", status: "completed", is_active: false });
+    jest.mocked(api.syncNewActivities).mockResolvedValue({ job_id: "job-3" });
+    renderBar();
+    fireEvent.click(await screen.findByRole("button", { name: "Synkroniser nå" }));
+    expect(await screen.findByText(/Synkroniseringen er fullført/)).toBeInTheDocument();
+    expect(api.syncNewActivities).toHaveBeenCalledTimes(1);
+  });
+
+  it("viser norsk feil når synk ikke kan startes", async () => {
+    jest.mocked(api.syncNewActivities).mockRejectedValue({
+      response: { status: 503, data: { detail: "Kunne ikke starte synkronisering (database/lås-feil). Start appen på nytt og prøv igjen." } },
+    });
+    renderBar();
+    fireEvent.click(await screen.findByRole("button", { name: "Synkroniser nå" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Kunne ikke starte synkronisering");
   });
 
   it("viser feil når Garmin er rate-limited", async () => {

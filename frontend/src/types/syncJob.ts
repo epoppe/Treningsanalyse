@@ -111,6 +111,15 @@ export interface LastSyncResponse {
   timezone: string;
 }
 
+/** GET /api/sync/lock */
+export interface SyncLockResponse {
+  lock_name: string;
+  locked: boolean;
+  owner: string | null;
+  heartbeat?: string | null;
+  expires?: string | null;
+}
+
 /** GET /api/sync/garmin-status */
 export interface GarminSyncStatusResponse {
   ready: boolean;

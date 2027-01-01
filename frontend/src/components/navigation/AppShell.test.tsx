@@ -15,6 +15,7 @@ jest.mock("@/utils/api", () => ({
       has_synced: true,
       timezone: "Europe/Oslo",
     }),
+    getSyncLock: async () => ({ lock_name: "garmin_sync", locked: false, owner: null }),
     syncNewActivities: jest.fn(),
     getSyncStatus: jest.fn(),
   },

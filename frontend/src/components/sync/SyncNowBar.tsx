@@ -12,8 +12,14 @@ import type { SyncJobStatusResponse } from "@/types/syncJob";
 
 const POLL_MS = 2000;
 const MAX_POLL_ERRORS = 15;
+const MAX_WAIT_TICKS = 900;
+const MAX_START_RETRIES = 4;
 
 type SyncPhase = "idle" | "syncing" | "success" | "error";
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function jobErrorMessage(status: SyncJobStatusResponse): string {
   const category = status.result?.error_category || status.result?.sync_status;
@@ -27,6 +33,23 @@ function jobErrorMessage(status: SyncJobStatusResponse): string {
   return "Synkroniseringen feilet. Prøv igjen.";
 }
 
+function startErrorMessage(error: unknown): string {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  const detail = messageFromApiError(error);
+  if (status === 409) return "En synkronisering kjører allerede. Vent til den er ferdig, og prøv igjen.";
+  if (status === 422) return detail;
+  if (status === 429) return "Garmin ber oss vente. Prøv igjen senere.";
+  if (status === 503) {
+    return detail && !detail.startsWith("Request failed")
+      ? detail
+      : "Kunne ikke starte synkronisering akkurat nå. Vent litt og prøv igjen.";
+  }
+  if (detail.startsWith("Request failed with status code")) {
+    return "Kunne ikke starte synkronisering. Prøv igjen om litt.";
+  }
+  return detail;
+}
+
 function isActive(status: SyncJobStatusResponse): boolean {
   return status.is_active === true || status.status === "processing" || status.status === "queued";
 }
@@ -38,45 +61,74 @@ export function SyncNowBar() {
   const [message, setMessage] = useState<string | null>(null);
   const runningRef = useRef(false);
 
-  const finishSuccess = useCallback(async (status: SyncJobStatusResponse) => {
+  const refreshAfterSync = useCallback(async (status: SyncJobStatusResponse) => {
     window.dispatchEvent(new CustomEvent("syncCompleted", { detail: { jobId: status.job_id, status } }));
     invalidateAfterSync(queryClient);
     await queryClient.invalidateQueries({ queryKey: lastSyncKeys.all });
     await queryClient.invalidateQueries({ queryKey: todayKeys.all });
     await queryClient.refetchQueries({ queryKey: lastSyncKeys.all });
-    setPhase("success");
-    setMessage("Synkroniseringen er fullført. Anbefalingen oppdateres med ferske data.");
   }, [queryClient]);
 
-  const pollJob = useCallback(async (jobId: string) => {
+  const waitForJob = useCallback(async (jobId: string): Promise<SyncJobStatusResponse> => {
     let consecutiveErrors = 0;
-    const poll = async (): Promise<void> => {
+    for (let tick = 0; tick < MAX_WAIT_TICKS; tick += 1) {
       try {
         const status = await api.getSyncStatus(jobId);
         consecutiveErrors = 0;
         if (isActive(status)) {
           setMessage(status.message || "Synkroniserer fra Garmin…");
-          await new Promise((resolve) => window.setTimeout(resolve, POLL_MS));
-          return poll();
+          await sleep(POLL_MS);
+          continue;
         }
-        if (status.status === "completed") {
-          await finishSuccess(status);
-          return;
-        }
-        setPhase("error");
-        setMessage(jobErrorMessage(status));
+        return status;
       } catch {
         consecutiveErrors += 1;
-        if (consecutiveErrors < MAX_POLL_ERRORS) {
-          await new Promise((resolve) => window.setTimeout(resolve, POLL_MS));
-          return poll();
+        if (consecutiveErrors >= MAX_POLL_ERRORS) {
+          throw new Error("Kunne ikke hente synkroniseringsstatus. Sjekk at backend kjører.");
         }
-        setPhase("error");
-        setMessage("Kunne ikke hente synkroniseringsstatus. Sjekk at backend kjører.");
+        await sleep(POLL_MS);
       }
-    };
-    await poll();
-  }, [finishSuccess]);
+    }
+    throw new Error("Synkroniseringen tok for lang tid. Prøv igjen senere.");
+  }, []);
+
+  const waitForIdleLock = useCallback(async () => {
+    for (let tick = 0; tick < MAX_WAIT_TICKS; tick += 1) {
+      try {
+        const lock = await api.getSyncLock();
+        if (!lock.locked) return;
+        if (lock.owner) {
+          setMessage("En synkronisering kjører allerede. Venter til den er ferdig…");
+          const status = await waitForJob(lock.owner);
+          if (status.status === "failed") {
+            throw new Error(jobErrorMessage(status));
+          }
+          return;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Synkroniseringen")) throw error;
+        if (error instanceof Error && !("response" in error)) throw error;
+      }
+      await sleep(POLL_MS);
+    }
+    throw new Error("En annen synkronisering tar for lang tid. Prøv igjen senere.");
+  }, [waitForJob]);
+
+  const startNewActivities = useCallback(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < MAX_START_RETRIES; attempt += 1) {
+      try {
+        return await api.syncNewActivities() as { job_id?: string; message?: string };
+      } catch (error) {
+        lastError = error;
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status !== 503 && status !== 409) throw error;
+        setMessage("Venter på at synkroniseringen skal bli ledig…");
+        await waitForIdleLock();
+      }
+    }
+    throw lastError;
+  }, [waitForIdleLock]);
 
   const startSync = useCallback(async () => {
     if (runningRef.current) return;
@@ -84,20 +136,29 @@ export function SyncNowBar() {
     setPhase("syncing");
     setMessage("Starter synkronisering…");
     try {
-      const started = await api.syncNewActivities() as { job_id?: string; message?: string };
+      await waitForIdleLock();
+      const started = await startNewActivities();
       if (!started?.job_id) {
         setPhase("error");
         setMessage(started?.message || "Serveren returnerte ikke jobb-id. Prøv igjen.");
         return;
       }
-      await pollJob(started.job_id);
+      const status = await waitForJob(started.job_id);
+      if (status.status === "completed") {
+        await refreshAfterSync(status);
+        setPhase("success");
+        setMessage("Synkroniseringen er fullført. Anbefalingen oppdateres med ferske data.");
+        return;
+      }
+      setPhase("error");
+      setMessage(jobErrorMessage(status));
     } catch (error) {
       setPhase("error");
-      setMessage(messageFromApiError(error));
+      setMessage(error instanceof Error && !("response" in error) ? error.message : startErrorMessage(error));
     } finally {
       runningRef.current = false;
     }
-  }, [pollJob]);
+  }, [refreshAfterSync, startNewActivities, waitForIdleLock, waitForJob]);
 
   const lastLabel = lastSync.isError
     ? "Kunne ikke hente tidspunkt for siste synkronisering."
