@@ -629,6 +629,10 @@ export const syncApi = {
   syncNewActivities: () =>
     apiCall('post', '/sync/new-activities', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
 
+  /** Fersk søvn, HRV og Body Battery før dagsrådet. */
+  syncRecentHealth: () =>
+    apiCall<{ job_id: string }>('post', '/sync/health/recent', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
   /** Garmin credentials/tokens — pre-flight før synk. */
   getGarminSyncStatus: () =>
     apiCall<GarminSyncStatusResponse>('get', '/sync/garmin-status'),

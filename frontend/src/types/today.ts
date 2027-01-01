@@ -145,6 +145,16 @@ export interface PlannedSession {
   purpose?: string;
 }
 
+export interface MorningHealthBasis {
+  ready?: boolean;
+  needs_sync?: boolean;
+  missing?: string[];
+  labels?: string[];
+  sleep_score?: number | null;
+  hrv_rmssd?: number | null;
+  body_battery?: number | null;
+}
+
 export interface TodayDashboardPayload {
   as_of?: string;
   coaching_status?: "READY" | "STALE" | "REFRESHING" | "MISSING" | "FAILED" | "TIMEOUT" | "QUEUED" | string;
@@ -155,6 +165,7 @@ export interface TodayDashboardPayload {
   result_data_version?: string;
   result_as_of?: string;
   data_quality_overview?: DataQualityOverview;
+  health_basis?: MorningHealthBasis;
   generated_at?: string;
   status?: string;
   persisted?: boolean;

@@ -565,7 +565,27 @@ class TrainingReadinessService:
         try:
             # Samme 60-dagers vindu som før, men lasten gjenbrukes på tvers av dager.
             daily_data = self._form_window(target_date)
-            if not daily_data or daily_data[-1]["form"] is None:
+            if not daily_data:
+                return None, {"method": "fallback_no_metrics"}
+            form_value = daily_data[-1]["form"]
+            carried_from = None
+            # Dagens belastning er ofte ubekreftet før økten. Morgenformen er da
+            # siste bekreftede form, ikke en nøytral reserve og ikke antatt hvile.
+            if (
+                form_value is None
+                and target_date == date.today()
+                and daily_data[-1].get("coverage_status") == "unknown"
+            ):
+                for row in reversed(daily_data[:-1]):
+                    if row.get("form") is None:
+                        continue
+                    source_day = date.fromisoformat(row["date"])
+                    if (target_date - source_day).days > 3:
+                        break
+                    form_value = row["form"]
+                    carried_from = row["date"]
+                    break
+            if form_value is None:
                 return None, {"method": "fallback_no_metrics"}
             history_values = [
                 float(day.get('form', 0))
@@ -585,7 +605,9 @@ class TrainingReadinessService:
                         "high": round(p90, 1),
                         "sample_count": len(history_values),
                     }
-            return daily_data[-1]["form"], form_baseline
+            if carried_from:
+                form_baseline["carried_from"] = carried_from
+            return form_value, form_baseline
         except Exception as e:
             logger.error(f"Feil ved henting av form-score: {e}", exc_info=True)
             return None, {"method": "fallback_error"}

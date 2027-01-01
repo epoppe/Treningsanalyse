@@ -7,6 +7,7 @@ import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { ChartShell } from "@/components/charts/ChartShell";
 import { CHART_COLORS } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { useSegmentSpeedAtHr } from "@/hooks/useAnalysisWorkspace";
 import type {
   SegmentHrQuality,
@@ -224,6 +225,7 @@ export default function SegmentSpeedAtHr() {
   const [unit, setUnit] = useState<"kmh" | "pace">("kmh");
   const [showBand, setShowBand] = useState(true);
   const [adjustmentMode, setAdjustmentMode] = useState<SegmentSpeedAdjustmentMode>("observed");
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const standardizationActive = adjustmentMode !== "observed" && selected.length === 1;
   const query = useSegmentSpeedAtHr(months, standardizationActive ? adjustmentMode : "observed");
   const pace = unit === "pace";
@@ -456,14 +458,14 @@ export default function SegmentSpeedAtHr() {
           Vis spredning mellom aktiviteter (P25–P75)
         </label>
       )}
-      <div className="mt-3">
+      <div className="mt-3" onMouseLeave={clearHover}>
         <ChartShell
           isEmpty={plottedValues.length === 0}
           emptyMessage="Ingen måneder med tilstrekkelig datagrunnlag for valgt puls."
           heightClassName="h-72"
         >
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+            <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} onMouseMove={onMouseMove}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
               <ThemedYAxis
@@ -552,6 +554,28 @@ export default function SegmentSpeedAtHr() {
                   />
                 ))
               )}
+              <ChartHoverGuide
+                hoverKey={hoverKey}
+                plotLeft={pace ? 56 : 48}
+                lines={(() => {
+                  const row = chart.find((item) => item.month === hoverKey);
+                  if (!row) return [];
+                  const formatValue = (value: number) => (pace ? formatPace(value) : `${formatNumber(value, 2)} km/t`);
+                  const lines = [{ text: monthLabel(String(row.month)), color: "#0f172a" }];
+                  if (standardizationActive) {
+                    if (typeof row.eligible === "number") lines.push({ text: `Observert: ${formatValue(row.eligible)}`, color: hrColor(selected[0]) });
+                    if (typeof row.standardized === "number") lines.push({ text: `Justert: ${formatValue(row.standardized)}`, color: hrColor(selected[0]) });
+                    return lines;
+                  }
+                  selected.forEach((hr) => {
+                    const value = row[`speed_${hr}`];
+                    if (typeof value === "number") {
+                      lines.push({ text: `${formatNumber(hr)} bpm: ${formatValue(value)}`, color: hrColor(hr) });
+                    }
+                  });
+                  return lines;
+                })()}
+              />
             </ComposedChart>
           </ResponsiveContainer>
         </ChartShell>

@@ -133,7 +133,13 @@ class DashboardApiTests(unittest.TestCase):
         self.assertEqual(body["data_quality_overview"]["window_days"], 28)
         advice = body["decision_explanation"]["advice"]
         self.assertEqual(advice["supporting"], ["Dagsformen taler for trening."])
-        self.assertEqual(advice["limitations"], ["Terskelmålingen er noe eldre (46 dager)."])
+        self.assertEqual(
+            advice["limitations"],
+            [
+                "Terskelmålingen er noe eldre (46 dager).",
+                "Mangler for valgt dag: søvn, HRV, Body Battery.",
+            ],
+        )
         self.assertTrue(advice["since_yesterday"]["changed"])
         self.assertEqual(advice["since_yesterday"]["changes"], ["Dagsformen taler for trening."])
         self.assertTrue(advice["confidence_reduced"])

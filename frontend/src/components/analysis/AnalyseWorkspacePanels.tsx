@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAnalysisUrlState } from "@/components/analysis/AnalysisShell";
 import { AnalysisPresets } from "@/components/analysis/AnalysisPresets";
@@ -67,7 +67,10 @@ function historyHref(week: string, from?: string, to?: string) {
 export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] } = {}) {
   const { state, setParams } = useAnalysisUrlState();
   const router = useRouter();
-  const activeMetrics = defaultMetrics && !state.metricsExplicit ? defaultMetrics : state.metrics;
+  const activeMetrics = useMemo(
+    () => (defaultMetrics && !state.metricsExplicit ? defaultMetrics : state.metrics),
+    [defaultMetrics, state.metrics, state.metricsExplicit],
+  );
   const catalog = useAnalysisCatalog();
   const brushRange = normalizeRange(state.from, state.to);
   const selectedRange = brushRange
@@ -92,7 +95,7 @@ export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] }
     showBacktrace,
   );
 
-  const toggleMetric = (metric: string) => {
+  const toggleMetric = useCallback((metric: string) => {
     const set = new Set(activeMetrics);
     if (set.has(metric)) {
       if (set.size <= 1) return;
@@ -101,7 +104,16 @@ export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] }
       set.add(metric);
     }
     setParams({ metrics: Array.from(set).join(",") });
-  };
+  }, [activeMetrics, setParams]);
+  const selectDate = useCallback((isoDate: string) => {
+    router.push(historyHref(isoDate.slice(0, 10), state.from, state.to));
+  }, [router, state.from, state.to]);
+  const selectRange = useCallback((from: string, to: string) => {
+    setParams({ from, to });
+  }, [setParams]);
+  const clearRange = useCallback(() => {
+    setParams({ from: null, to: null });
+  }, [setParams]);
 
   const metrics = catalog.data?.metrics || [];
 
@@ -130,9 +142,6 @@ export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] }
               onRetry={() => development.refetch()}
             />
           </div>
-        ) : null}
-        {development.isFetching && !development.isLoading ? (
-          <p className="mt-2 text-xs text-slate-500" role="status">Oppdaterer utviklingen i bakgrunnen…</p>
         ) : null}
         {development.data?.analysis_status === "REFRESHING" || development.data?.analysis_status === "QUEUED" || development.data?.analysis_status === "STALE" ? (
           <p className="mt-2 text-xs text-slate-500" role="status">
@@ -175,13 +184,11 @@ export function UtviklingPanel({ defaultMetrics }: { defaultMetrics?: string[] }
               ? activeMetrics
               : development.data?.available_metrics?.slice(0, 8) || DEFAULT_METRICS
           }
-          onSelectDate={(isoDate) =>
-            router.push(historyHref(isoDate.slice(0, 10), state.from, state.to))
-          }
+          onSelectDate={selectDate}
           rangeFrom={brushRange?.from}
           rangeTo={brushRange?.to}
-          onRangeSelect={(from, to) => setParams({ from, to })}
-          onClearRange={() => setParams({ from: null, to: null })}
+          onRangeSelect={selectRange}
+          onClearRange={clearRange}
         />
       </div>
 

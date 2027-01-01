@@ -20,7 +20,7 @@ from ..database.models.training_load import ActivityLoadEstimate, DailyTrainingL
 from .payload_hash import payload_hash
 
 ALGORITHM_VERSION = "dashboard-snapshot-1"
-MODEL_VERSION = "coaching-standard-1"
+MODEL_VERSION = "coaching-standard-3"
 
 
 def _stamp(value: Any) -> str:

@@ -57,6 +57,28 @@ class DesktopConfigEnvTests(unittest.TestCase):
                 load_env_files(data_root=tmp)
                 self.assertEqual(os.environ.get("GARMIN_EMAIL"), "desktop@test.example")
 
+    def test_load_env_files_reads_local_backend_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                "GARMIN_EMAIL=local@test.example\nFROST_CLIENT_ID=frost-local\n",
+                encoding="utf-8",
+            )
+            missing_backend_env = Path(tmp) / "missing-backend.env"
+            with patch.dict(
+                os.environ,
+                {
+                    "TRAININGSANALYSE_DATA_DIR": tmp,
+                    "TRAININGSANALYSE_ENV_FILE": str(env_file),
+                },
+                clear=False,
+            ), patch("app.config.ENV_FILE", missing_backend_env):
+                os.environ.pop("GARMIN_EMAIL", None)
+                os.environ.pop("FROST_CLIENT_ID", None)
+                load_env_files(data_root=tmp)
+                self.assertEqual(os.environ.get("GARMIN_EMAIL"), "local@test.example")
+                self.assertEqual(os.environ.get("FROST_CLIENT_ID"), "frost-local")
+
 
 class GarminSyncReadinessTests(unittest.TestCase):
     def setUp(self):

@@ -16,6 +16,7 @@ import {
   ThemedXAxis,
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import {
   LegacyChartFrame,
   LegacyChartToggle,
@@ -91,6 +92,7 @@ const CustomAxisTick = ({ x, y, payload }: any) => {
 
 export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (!data || data.length === 0) {
     return (
@@ -173,9 +175,13 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
         </div>
       </LegacyInfoPanel>
 
-      <div className="h-[420px]">
+      <div className="h-[420px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={dataWithRollingAvg} margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}>
+        <ComposedChart
+          data={dataWithRollingAvg}
+          margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
             dataKey="date" 
@@ -214,6 +220,22 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
               connectNulls={false}
             />
           )}
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={78}
+            lines={(() => {
+              const row = dataWithRollingAvg.find((item) => item.date === hoverKey);
+              if (!row) return [];
+              const lines = [{ text: format(parseISO(row.date), 'dd.MM.yyyy'), color: '#0f172a' }];
+              if (row.overall_score != null) {
+                lines.push({ text: `Søvnscore: ${row.overall_score}`, color: LEGACY_SERIES_COLORS.vo2 });
+              }
+              if (showTrend && row.rolling_avg_7d != null) {
+                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)}`, color: LEGACY_SERIES_COLORS.ctl });
+              }
+              return lines;
+            })()}
+          />
         </ComposedChart>
       </ResponsiveContainer>
       </div>

@@ -7,6 +7,7 @@ import { nb } from 'date-fns/locale';
 import Link from 'next/link';
 import { useSleepData } from '@/hooks/useHealthData';
 import { AnalysisBasisPanel } from '@/components/quality/AnalysisBasisPanel';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import SleepScoreChart from '@/components/SleepScoreChart';
 import {
@@ -60,6 +61,8 @@ const PERIODS = [
 const formatDateShort = (iso: string) => format(new Date(iso), 'dd.MM', { locale: nb });
 
 export default function SovnPage() {
+  const durationHover = useChartHover();
+  const stagesHover = useChartHover();
   const { period: activePeriod, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'month',
     defaultPeriod: '3m',
@@ -236,11 +239,12 @@ export default function SovnPage() {
 
           {/* Søvntid vs mål */}
           <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px">
-            <div className="h-[400px]">
+            <div className="h-[400px]" onMouseLeave={durationHover.clearHover}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
                   data={chartData}
                   margin={CHART_MARGIN.default}
+                  onMouseMove={durationHover.onMouseMove}
                   onClick={(state) => {
                     const day = state?.activePayload?.[0]?.payload?.date || state?.activeLabel;
                     if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=natt&date=${day.slice(0, 10)}`);
@@ -253,6 +257,19 @@ export default function SovnPage() {
                   <ThemedLegend />
                   <Line yAxisId="left" type="monotone" dataKey="sleep_hours_merged" name="Søvntid" stroke="#3498db" dot={false} strokeWidth={2} connectNulls />
                   <Line yAxisId="left" type="monotone" dataKey="sleep_goal_hours" name="Mål" stroke="#95a5a6" dot={false} strokeDasharray="5 5" />
+                  <ChartHoverGuide
+                    hoverKey={durationHover.hoverKey}
+                    yAxisId="left"
+                    plotLeft={48}
+                    lines={(() => {
+                      const row = chartData.find((item) => item.date === durationHover.hoverKey);
+                      if (!row) return [];
+                      const lines = [{ text: format(new Date(row.date), 'dd.MM.yyyy'), color: '#0f172a' }];
+                      if (row.sleep_hours_merged != null) lines.push({ text: `Søvntid: ${Number(row.sleep_hours_merged).toFixed(1)} t`, color: '#3498db' });
+                      if (row.sleep_goal_hours != null) lines.push({ text: `Mål: ${Number(row.sleep_goal_hours).toFixed(1)} t`, color: '#95a5a6' });
+                      return lines;
+                    })()}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -260,9 +277,9 @@ export default function SovnPage() {
 
           {/* Søvnfaser */}
           <LegacyChartFrame title="Søvnfaser per dag (timer)" height="400px">
-            <div className="h-[400px]">
+            <div className="h-[400px]" onMouseLeave={stagesHover.clearHover}>
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={CHART_MARGIN.default}>
+                <BarChart data={chartData} margin={CHART_MARGIN.default} onMouseMove={stagesHover.onMouseMove}>
                   <ThemedCartesianGrid />
                   <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
                   <ThemedYAxis label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
@@ -272,6 +289,21 @@ export default function SovnPage() {
                   <Bar stackId="sleep" dataKey="light_hours" name="Lett" fill="#3498db" />
                   <Bar stackId="sleep" dataKey="rem_hours" name="REM" fill="#9b59b6" />
                   <Bar stackId="sleep" dataKey="awake_hours" name="Våken" fill="#e74c3c" />
+                  <ChartHoverGuide
+                    hoverKey={stagesHover.hoverKey}
+                    plotLeft={48}
+                    lines={(() => {
+                      const row = chartData.find((item) => item.date === stagesHover.hoverKey);
+                      if (!row) return [];
+                      return [
+                        { text: format(new Date(row.date), 'dd.MM.yyyy'), color: '#0f172a' },
+                        { text: `Dyp: ${Number(row.deep_hours).toFixed(1)} t`, color: '#2ecc71' },
+                        { text: `Lett: ${Number(row.light_hours).toFixed(1)} t`, color: '#3498db' },
+                        { text: `REM: ${Number(row.rem_hours).toFixed(1)} t`, color: '#9b59b6' },
+                        { text: `Våken: ${Number(row.awake_hours).toFixed(1)} t`, color: '#e74c3c' },
+                      ];
+                    })()}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>

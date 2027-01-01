@@ -47,6 +47,10 @@ class CoachingDecisionMetricsService:
         self._ppap = ppap
         self._long_run_cache: Optional[List[Activity]] = None
         self._long_run_span: Optional[Tuple[date, date]] = None
+        self._training_dates: Optional[set[date]] = None
+        self._training_dates_start: Optional[date] = None
+        self._training_dates_end: Optional[date] = None
+        self._training_dates_window: Optional[int] = None
 
     def prime_long_runs(self, start: date, end: date) -> None:
         """Load long runs once so repeated durability lookups stay in memory."""
@@ -72,9 +76,28 @@ class CoachingDecisionMetricsService:
             training_dates.add(activity.start_time.date())
         return training_dates
 
+    def prime_consistency(self, start: date, end: date, window_days: int = CONSISTENCY_WINDOW_DAYS) -> None:
+        """Last løpsdatoer én gang for hele consistency-tidsserien."""
+        self._training_dates = self.running_training_dates(
+            start - timedelta(days=window_days - 1),
+            end,
+        )
+        self._training_dates_start = start
+        self._training_dates_end = end
+        self._training_dates_window = window_days
+
     def get_consistency_score(self, day: date, window_days: int = CONSISTENCY_WINDOW_DAYS) -> Optional[float]:
         start = day - timedelta(days=window_days - 1)
-        training_days = len(self.running_training_dates(start, day))
+        if (
+            self._training_dates is not None
+            and self._training_dates_start is not None
+            and self._training_dates_end is not None
+            and self._training_dates_window == window_days
+            and self._training_dates_start <= day <= self._training_dates_end
+        ):
+            training_days = sum(1 for training_day in self._training_dates if start <= training_day <= day)
+        else:
+            training_days = len(self.running_training_dates(start, day))
         return round(training_days / window_days * 100.0, 1)
 
     def get_fitness_gain_rate(self, day: date) -> Optional[float]:

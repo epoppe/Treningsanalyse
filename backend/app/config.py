@@ -38,24 +38,43 @@ def user_config_env_path(data_root: str | Path | None = None) -> Optional[Path]:
     return Path(root_raw).expanduser().resolve() / "config" / USER_ENV_FILENAME
 
 
+def local_backend_env_path(data_root: str | Path | None = None) -> Optional[Path]:
+    """Lokal utviklings-.env når dataroten er backend-mappen (backend/.env)."""
+    explicit = os.environ.get("TRAININGSANALYSE_ENV_FILE")
+    if explicit:
+        return Path(explicit).expanduser()
+    root_raw = data_root if data_root is not None else os.environ.get("TRAININGSANALYSE_DATA_DIR")
+    if not root_raw:
+        return None
+    candidate = Path(root_raw).expanduser().resolve() / USER_ENV_FILENAME
+    return candidate
+
+
+def _apply_env_file(env_path: Path | None, pre_existing: set[str]) -> None:
+    if env_path is None or not env_path.is_file():
+        return
+    from dotenv import dotenv_values
+
+    for key, value in dotenv_values(env_path).items():
+        if value is None or key in pre_existing:
+            continue
+        os.environ[key] = value
+
+
 def load_env_files(*, data_root: str | Path | None = None) -> None:
-    """Last backend-.env, deretter AppData config/.env.
+    """Last backend-.env, lokal backend-.env, deretter AppData config/.env.
 
     Prioritet (høyest først):
     1. Miljøvariabler satt av Electron/ prosess før Python startet
     2. AppData config/.env (overstyrer repo/bundle .env)
-    3. backend/.env (default/dev)
+    3. TRAININGSANALYSE_ENV_FILE / datarot `.env` (eksisterende lokal installasjon)
+    4. backend/.env (default/dev)
     """
     pre_existing = set(os.environ.keys())
     load_dotenv(dotenv_path=ENV_FILE, override=False)
+    _apply_env_file(local_backend_env_path(data_root), pre_existing)
     user_env = user_config_env_path(data_root)
-    if user_env is not None and user_env.is_file():
-        from dotenv import dotenv_values
-
-        for key, value in dotenv_values(user_env).items():
-            if value is None or key in pre_existing:
-                continue
-            os.environ[key] = value
+    _apply_env_file(user_env, pre_existing)
 
 
 # Last .env tidlig slik at annen kode som leser os.environ også ser verdiene.

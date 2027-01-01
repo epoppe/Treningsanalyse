@@ -148,7 +148,7 @@ function buildMenu(paths: ReturnType<typeof resolveAppPaths>): void {
         },
         {
           label: "Åpne datamappe",
-          click: () => shell.openPath(paths.userData),
+          click: () => shell.openPath(paths.dataRoot),
         },
       ],
     },
@@ -185,7 +185,7 @@ async function importDatabaseFile(
       {
         env: {
           ...process.env,
-          TRAININGSANALYSE_DATA_DIR: paths.userData,
+          TRAININGSANALYSE_DATA_DIR: paths.dataRoot,
           DATABASE_URL: sqliteUrlForFile(paths.databaseFile),
         },
         encoding: "utf-8",
@@ -217,6 +217,8 @@ app.whenReady().then(async () => {
   const logger = configureLogging(paths);
   logger.info("Treningsanalyse desktop starting version=%s", app.getVersion());
   logger.info("userData=%s", paths.userData);
+  logger.info("dataSource=%s dataRoot=%s db=%s", paths.dataSource, paths.dataRoot, paths.databaseFile);
+  logger.info("configEnvFile=%s", paths.configEnvFile);
 
   buildMenu(paths);
   splashWindow = createSplash();

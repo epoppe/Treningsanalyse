@@ -12,7 +12,15 @@ from ..database.models.activity import Activity, AnalyticsSnapshot
 from ..database.models.lactate_threshold_history import LactateThresholdHistory
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
-from .coaching_request_cache import cached_activity_details, cached_get, cached_set, get_cache, get_or_set
+from .coaching_request_cache import (
+    cached_activity_details,
+    cached_get,
+    cached_set,
+    coaching_request_cache,
+    get_cache,
+    get_or_set,
+    prefetch_activity_details,
+)
 from .load_windows import complete_sum, load_ratio_7_28
 from .training_stress_service import LOAD_VERSION, TrainingStressService
 
@@ -95,6 +103,92 @@ class CoachingAnalysisService:
         elif get_cache() is not None:
             cached_set("coaching_analysis", analysis_key, payload)
         return payload
+
+    def zone_percentage_series(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        window_days: int = 28,
+        include_treadmill: bool = False,
+    ) -> Dict[date, Dict[str, Optional[float]]]:
+        """Daglige soneandeler for et vindu, med aktiviteter og pulssoner lest én gang."""
+        if get_cache() is None:
+            with coaching_request_cache():
+                return self._zone_percentage_series(
+                    start_date,
+                    end_date,
+                    window_days=window_days,
+                    include_treadmill=include_treadmill,
+                )
+        return self._zone_percentage_series(
+            start_date,
+            end_date,
+            window_days=window_days,
+            include_treadmill=include_treadmill,
+        )
+
+    def _zone_percentage_series(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        window_days: int,
+        include_treadmill: bool,
+    ) -> Dict[date, Dict[str, Optional[float]]]:
+        window_days = max(1, int(window_days))
+        first_window_start = start_date - timedelta(days=window_days - 1)
+        warmup_start = first_window_start - timedelta(days=self.FITNESS_TAU_DAYS * 2)
+        activities = self._activities(warmup_start, end_date, include_treadmill=include_treadmill)
+        running_activities = [
+            activity
+            for activity in activities
+            if is_running_activity(activity, include_treadmill=include_treadmill)
+        ]
+        prefetch_activity_details(
+            self.storage,
+            [
+                activity.activity_id
+                for activity in running_activities
+                if activity.start_time and first_window_start <= activity.start_time.date() <= end_date
+            ],
+        )
+
+        bucket_cache: Dict[Tuple[Any, Optional[float], Optional[float]], Dict[str, float]] = {}
+        series: Dict[date, Dict[str, Optional[float]]] = {}
+        day = start_date
+        while day <= end_date:
+            day_window_start = day - timedelta(days=window_days - 1)
+            day_warmup_start = day_window_start - timedelta(days=self.FITNESS_TAU_DAYS * 2)
+            day_running = [
+                activity
+                for activity in running_activities
+                if activity.start_time and day_warmup_start <= activity.start_time.date() <= day
+            ]
+            thresholds = self._threshold_estimates(day_running, day)
+            lt1_hr = thresholds["lt1"].get("heart_rate_bpm")
+            lt2_hr = thresholds["lt2"].get("heart_rate_bpm")
+            buckets = {"low": 0.0, "threshold": 0.0, "high": 0.0}
+            for activity in running_activities:
+                if not activity.start_time:
+                    continue
+                activity_day = activity.start_time.date()
+                if not (day_window_start <= activity_day <= day):
+                    continue
+                cache_key = (activity.activity_id, lt1_hr, lt2_hr)
+                if cache_key not in bucket_cache:
+                    act_buckets, _method = self._activity_intensity_buckets(activity, lt1_hr, lt2_hr)
+                    bucket_cache[cache_key] = act_buckets
+                act_buckets = bucket_cache[cache_key]
+                for key in buckets:
+                    buckets[key] += act_buckets.get(key, 0.0)
+            total_known = buckets["low"] + buckets["threshold"] + buckets["high"]
+            series[day] = {
+                key: round((buckets[key] / total_known) * 100, 1) if total_known > 0 else None
+                for key in ("low", "threshold", "high")
+            }
+            day += timedelta(days=1)
+        return series
 
     def resolve_lt_heart_rates(
         self,

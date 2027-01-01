@@ -72,7 +72,7 @@ class DashboardAdviceTests(unittest.TestCase):
         self.quality["activity"]["unverified_dates"] = ["2026-08-20"]
         self.quality["derived"]["status"] = "incomplete"
         advice = explain_advice(self.brief, self.quality)
-        self.assertEqual(advice["assessment"], "Ingen entydig anbefaling")
+        self.assertEqual(advice["assessment"], "Hvile er tryggest i dag")
         self.assertEqual(advice["cautions"], [])
         self.assertEqual(len(advice["limitations"]), 4)
         self.assertIn("aktivitetsimport", advice["limitations"][0])
@@ -99,3 +99,27 @@ class DashboardAdviceTests(unittest.TestCase):
         self.assertIn("hvile", advice["cautions"][0])
         self.assertIn("ikke ferdig", advice["limitations"][0])
         self.assertNotIn("oppvarming", advice["adjustment"])
+
+    def test_rest_keeps_hrv_caution_in_the_explanation(self):
+        self.brief["recommendation"] = {"workout_type": "rest", "decision_status": "recommend"}
+        self.brief["decision_trace"] = [
+            {"factor": "readiness", "effect": "requires_rest", "value": 10.6},
+            {"factor": "hrv_delta_pct", "effect": "blocks_hard_session", "value": -14.7},
+        ]
+        advice = explain_advice(self.brief, self.quality)
+        self.assertIn("Dagsformen tilsier hvile.", advice["cautions"])
+        self.assertIn("HRV ligger lavere enn vanlig for deg.", advice["cautions"])
+
+    def test_advice_waits_for_fresh_morning_health(self):
+        self.quality["health_basis"] = {
+            "needs_sync": True,
+            "missing": ["sleep", "body_battery"],
+            "labels": ["søvn", "Body Battery"],
+            "sleep_score": None,
+            "body_battery": None,
+        }
+        self.brief["recommendation"]["decision_status"] = "abstain"
+        self.brief["decision_explanation"] = {"inputs": [{"metric": "readiness", "value": None}]}
+        advice = explain_advice(self.brief, self.quality)
+        self.assertEqual(advice["limitations"][0], "Dagsrådet venter på fersk søvn, Body Battery.")
+        self.assertIn("Vent på fersk søvn", advice["adjustment"])

@@ -161,6 +161,10 @@ class McpDerivedMetricsService:
             self._ppap.prime_load_series(dates[0] - timedelta(days=lookback), dates[-1])
         if dates and metric_key in READINESS_COMPONENT_METRICS:
             self._ppap.prime_form_load(dates[0], dates[-1])
+        if dates and (metric_key in COACHING_ZONE_METRICS or metric_key == "coaching.polarization_score"):
+            self._ppap.prime_coaching_zones(dates[0], dates[-1])
+        if dates and metric_key == "consistency.score":
+            self._coaching_decision_service().prime_consistency(dates[0], dates[-1])
 
         points = []
         for day in dates:

@@ -24,6 +24,7 @@ import { axisLabelProps } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
 import { useStressData } from '@/hooks/useHealthData';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import { format, subDays, subMonths, startOfDay } from 'date-fns';
 import { nb } from 'date-fns/locale';
 
@@ -206,6 +207,9 @@ const calculateMovingAverage = (data: StressData[], period: number, field: keyof
 
 export default function StressPage() {
   const [showTrend, setShowTrend] = useState(true);
+  const levelHover = useChartHover();
+  const timeHover = useChartHover();
+  const zoneHover = useChartHover();
   const { period: activeFilter, startDate, endDate, setPeriod, setRange } = useDisplayPeriod({
     vocabulary: 'day',
     defaultPeriod: '30d',
@@ -417,11 +421,12 @@ export default function StressPage() {
               </LegacyChartToggle>
             }
           >
-            <div className="h-[450px]">
+            <div className="h-[450px]" onMouseLeave={levelHover.clearHover}>
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartData}
                 margin={CHART_MARGIN.labeled}
+                onMouseMove={levelHover.onMouseMove}
                 onClick={(state) => {
                   const day = state?.activePayload?.[0]?.payload?.fullDate;
                   if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=dogn&date=${day.slice(0, 10)}`);
@@ -475,6 +480,18 @@ export default function StressPage() {
                     isAnimationActive
                   />
                 )}
+                <ChartHoverGuide
+                  hoverKey={levelHover.hoverKey}
+                  plotLeft={CHART_MARGIN.labeled.left + 48}
+                  lines={(() => {
+                    const row = chartData.find((item) => item.date === levelHover.hoverKey);
+                    if (!row) return [];
+                    const lines = [{ text: row.date, color: '#0f172a' }];
+                    if (row.stress_level != null) lines.push({ text: `Stress: ${Number(row.stress_level).toFixed(0)}`, color: chartColor(1) });
+                    if (showTrend && row.movingAverage7d != null) lines.push({ text: `7-dagers snitt: ${Number(row.movingAverage7d).toFixed(1)}`, color: chartColor(2) });
+                    return lines;
+                  })()}
+                />
               </ComposedChart>
             </ResponsiveContainer>
             </div>
@@ -488,9 +505,9 @@ export default function StressPage() {
               </LegacyChartToggle>
             }
           >
-            <div className="h-[400px]">
+            <div className="h-[400px]" onMouseLeave={timeHover.clearHover}>
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={chartData} margin={CHART_MARGIN.legacy}>
+              <ComposedChart data={chartData} margin={CHART_MARGIN.legacy} onMouseMove={timeHover.onMouseMove}>
                 <ThemedCartesianGrid />
                 <ThemedXAxis
                   dataKey="date"
@@ -524,15 +541,32 @@ export default function StressPage() {
                     name={SERIES_LABELS.rollingAvg7d}
                   />
                 )}
+                <ChartHoverGuide
+                  hoverKey={timeHover.hoverKey}
+                  plotLeft={CHART_MARGIN.legacy.left + 48}
+                  lines={(() => {
+                    const row = chartData.find((item) => item.date === timeHover.hoverKey);
+                    if (!row) return [];
+                    const lines = [
+                      { text: row.date, color: '#0f172a' },
+                      { text: `Stresstid: ${formatTime(row.stress_time)}`, color: '#ef4444' },
+                      { text: `Hviletid: ${formatTime(row.rest_time)}`, color: '#10b981' },
+                    ];
+                    if (showTrend && row.movingAverage7dTime != null) {
+                      lines.push({ text: `7-dagers snitt: ${formatTime(row.movingAverage7dTime)}`, color: '#3b82f6' });
+                    }
+                    return lines;
+                  })()}
+                />
               </ComposedChart>
             </ResponsiveContainer>
             </div>
           </LegacyChartFrame>
 
           <LegacyChartFrame title="Stress-nivåer per dag (lav/middels/høy)">
-            <div className="h-[400px]">
+            <div className="h-[400px]" onMouseLeave={zoneHover.clearHover}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={CHART_MARGIN.legacy}>
+              <BarChart data={chartData} margin={CHART_MARGIN.legacy} onMouseMove={zoneHover.onMouseMove}>
                 <ThemedCartesianGrid />
                 <ThemedXAxis
                   dataKey="date"
@@ -556,6 +590,20 @@ export default function StressPage() {
                 <Bar dataKey="low_stress_time" stackId="stress" fill="#fbbf24" name="Lav stress" />
                 <Bar dataKey="medium_stress_time" stackId="stress" fill="#f59e0b" name="Middels stress" />
                 <Bar dataKey="high_stress_time" stackId="stress" fill="#dc2626" name="Høy stress" />
+                <ChartHoverGuide
+                  hoverKey={zoneHover.hoverKey}
+                  plotLeft={CHART_MARGIN.legacy.left + 48}
+                  lines={(() => {
+                    const row = chartData.find((item) => item.date === zoneHover.hoverKey);
+                    if (!row) return [];
+                    return [
+                      { text: row.date, color: '#0f172a' },
+                      { text: `Lav: ${formatTime(row.low_stress_time)}`, color: '#fbbf24' },
+                      { text: `Middels: ${formatTime(row.medium_stress_time)}`, color: '#f59e0b' },
+                      { text: `Høy: ${formatTime(row.high_stress_time)}`, color: '#dc2626' },
+                    ];
+                  })()}
+                />
               </BarChart>
             </ResponsiveContainer>
             </div>

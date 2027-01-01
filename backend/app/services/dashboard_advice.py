@@ -135,18 +135,51 @@ def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> 
         limitations.append("Noen beregninger er ikke ferdige.")
     if quality["activity"]["unverified_dates"]:
         limitations.append("Ubekreftede dager kan skjule belastning. De er ikke nødvendigvis hviledager.")
+    basis = quality.get("health_basis") or {}
+    missing_labels = basis.get("labels") or []
+    if missing_labels:
+        names = ", ".join(missing_labels)
+        if basis.get("needs_sync"):
+            limitations.insert(0, f"Dagsrådet venter på fersk {names}.")
+        else:
+            limitations.append(f"Mangler for valgt dag: {names}.")
+    body_battery = basis.get("body_battery")
+    if isinstance(body_battery, (int, float)) and body_battery < 30:
+        caution.append("Body Battery er lav.")
+    sleep_score = basis.get("sleep_score")
+    if isinstance(sleep_score, (int, float)) and sleep_score < 60:
+        caution.append("Søvnscoren er lav.")
     for source in quality.get("sources", []):
-        if source["key"] in {"sleep", "resting_heart_rate"} and source["age_days"] != 0:
+        if source["key"] in {"sleep", "resting_heart_rate", "hrv", "body_battery"} and source["age_days"] != 0:
+            if source["key"] in (basis.get("missing") or []):
+                continue
             age = source["age_days"]
             detail = "mangler i perioden" if age is None else f"sist målt for {age} dag{'er' if age != 1 else ''} siden"
             limitations.append(f"{source['label']}: {detail}.")
 
+    readiness_value = next(
+        (item.get("value") for item in inputs if item.get("metric") == "readiness"),
+        None,
+    )
     if status in {"abstain", "insufficient_data"} or not rec.get("workout_type"):
-        assessment = "Ingen entydig anbefaling"
-        adjustment = "Vurder dagsformen før du velger. Ved uvanlig tretthet eller smerter kan du stå over."
+        if isinstance(readiness_value, (int, float)) and readiness_value < 35:
+            assessment = "Hvile er tryggest i dag"
+            adjustment = (
+                "Dagsformen er lav. Velg hvile, eller en kort og rolig restitusjonsøkt "
+                "hvis du kjenner deg klar."
+            )
+        elif isinstance(readiness_value, (int, float)):
+            assessment = "Rolig økt er det tryggeste valget"
+            adjustment = (
+                "Hold deg til rolig trening. Senk intensiteten hvis kroppen kjennes "
+                "tyngre enn vanlig."
+            )
+        else:
+            assessment = "Ingen entydig anbefaling"
+            adjustment = "Vent på fersk søvn, HRV og Body Battery før du velger økt. Ved smerter kan du stå over."
     elif rec["workout_type"] == "rest":
         assessment = "Hvile er anbefalt"
-        adjustment = "Vurder dagsformen på nytt før neste økt."
+        adjustment = "Kjenn etter på nytt før neste økt. Ved uvanlig tretthet eller smerter kan du stå over."
     else:
         assessment = "Forsiktig forslag" if status == "weak_preference" else "Anbefalt økt"
         adjustment = "Hvis oppvarmingen føles uvanlig tung, senk intensiteten eller avbryt økten."
