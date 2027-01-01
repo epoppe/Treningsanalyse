@@ -103,7 +103,7 @@ class TrainingReadinessService:
         values = [
             float(score)
             for row in sleep_rows
-            for score in [(row.overall_score or row.sleep_score)]
+            for score in [row.overall_score if row.overall_score is not None else row.sleep_score]
             if score is not None
         ]
         if len(values) < 7:
@@ -332,54 +332,68 @@ class TrainingReadinessService:
         sleep_data: List[Dict[str, Any]],
         target_date: date,
     ) -> Tuple[float, Dict[str, Any]]:
-        """
-        Beregn søvnscore (0-100) basert på siste 3 netter.
-        
-        Normalisering: Garmin sleep score svinger mellom 65-100
-        - 65 eller lavere → 0
-        - 100 → 100
-        - Lineær skalering mellom
+        """Beregn søvnscore (0-100) fra rå Garmin-score de siste nettene.
+
+        Personlig sammenligning skjer på samme rå skala som referansen.
+        Uten brukbar personlig referanse normaliseres gjennomsnittet én gang
+        fra 65–100 til 0–100. Score 0 er en måling. Manglende score hoppes over.
         """
         if not sleep_data:
-            return 50.0, {"method": "fallback_no_data"}  # Middels score hvis ingen data
-        
-        # Fokuser på de siste 3 nettene (mest relevant for dagens readiness)
-        recent_sleep = sorted(sleep_data, key=lambda x: x['date'], reverse=True)[:3]
-        
-        scores = []
-        for sleep in recent_sleep:
-            # Bruk overall_score eller sleep_score fra Garmin
-            garmin_score = sleep.get('overall_score') or sleep.get('sleep_score')
-            if garmin_score:
-                # Normaliser fra 65-100 til 0-100
-                # Formel: (garmin_score - 65) / (100 - 65) * 100
-                normalized = max(0, min(100, (garmin_score - 65) / 35 * 100))
-                scores.append(normalized)
-        
-        if scores:
-            recent_avg = sum(scores) / len(scores)
-            baseline = self._get_sleep_baseline(target_date)
-            if baseline:
-                personalized = self._score_against_baseline(
-                    recent_avg,
-                    baseline["low"],
-                    baseline["mid"],
-                    baseline["high"],
-                )
-                if personalized is not None:
-                    logger.info(
-                        "Sleep score: recent_avg=%.1f, baseline=%s, normalized=%.1f",
-                        recent_avg,
-                        baseline,
-                        personalized,
-                    )
-                    return round(personalized, 1), baseline
+            return 50.0, {"method": "fallback_no_data"}
 
-            normalized = max(0, min(100, (recent_avg - 65) / 35 * 100))
-            logger.info(f"Sleep score: Garmin scores={[sleep.get('overall_score') or sleep.get('sleep_score') for sleep in recent_sleep]}, Normalized={normalized:.1f}")
-            return round(normalized, 1), {"method": "fallback_fixed_range", "low": 65.0, "mid": 82.5, "high": 100.0}
-        
-        return 50.0, {"method": "fallback_no_scores"}
+        recent_sleep = sorted(sleep_data, key=lambda x: x["date"], reverse=True)[:3]
+        raw_scores = []
+        for sleep in recent_sleep:
+            garmin_score = sleep.get("overall_score")
+            if garmin_score is None:
+                garmin_score = sleep.get("sleep_score")
+            if garmin_score is None:
+                continue
+            raw_scores.append(float(garmin_score))
+
+        if not raw_scores:
+            return 50.0, {"method": "fallback_no_scores"}
+
+        recent_avg = sum(raw_scores) / len(raw_scores)
+        baseline = self._get_sleep_baseline(target_date)
+        if baseline:
+            personalized = self._score_against_baseline(
+                recent_avg,
+                baseline["low"],
+                baseline["mid"],
+                baseline["high"],
+            )
+            if personalized is not None:
+                details = {
+                    **baseline,
+                    "raw_avg": round(recent_avg, 1),
+                    "nights": len(raw_scores),
+                    "scale": "garmin_raw",
+                }
+                logger.info(
+                    "Sleep score: raw_avg=%.1f, baseline=%s, personalized=%.1f",
+                    recent_avg,
+                    baseline,
+                    personalized,
+                )
+                return round(personalized, 1), details
+
+        normalized = max(0.0, min(100.0, (recent_avg - 65.0) / 35.0 * 100.0))
+        logger.info(
+            "Sleep score fallback: raw_avg=%.1f, normalized=%.1f, nights=%s",
+            recent_avg,
+            normalized,
+            len(raw_scores),
+        )
+        return round(normalized, 1), {
+            "method": "fallback_fixed_range",
+            "low": 65.0,
+            "mid": 82.5,
+            "high": 100.0,
+            "raw_avg": round(recent_avg, 1),
+            "nights": len(raw_scores),
+            "scale": "garmin_raw",
+        }
     
     def _calculate_hrv_score(
         self,
@@ -654,7 +668,13 @@ class TrainingReadinessService:
             form_score * 0.70
         )
         
-        logger.info(f"Training Readiness: Sleep={sleep_score:.1f} (15%), HRV={hrv_score:.1f} (15%), Form={form_score:.1f} (70%) => Total={total_score:.1f}")
+        logger.info(
+            "Appens vurdering av dagsform: Sleep=%.1f (15%%), HRV=%.1f (15%%), Form=%.1f (70%%) => Total=%.1f",
+            sleep_score,
+            hrv_score,
+            form_score,
+            total_score,
+        )
         
         return round(total_score, 1)
         # Endring for å trigge reload

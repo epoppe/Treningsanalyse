@@ -35,7 +35,12 @@ function DimensionRow({
         <InfoTooltip metric={metricFor(label, metricKey)} />
       </p>
       <p className="mt-1 text-sm font-semibold text-slate-900">{trendLabel(trend)}</p>
-      {value != null ? <p className="text-xs text-slate-500 tabular-nums">Verdi {value}</p> : null}
+      {value != null ? (
+        <p className="text-xs text-slate-500 tabular-nums">
+          {label}: {value}
+          {metricKey?.includes("recover") || label.toLowerCase().includes("form") ? " av 100" : ""}
+        </p>
+      ) : null}
       {href ? <p className="mt-1 text-[10px] font-medium text-slate-600">Åpne analyse →</p> : null}
     </>
   );
@@ -81,7 +86,7 @@ export function AthleteStateCard({ state }: { state?: AthleteStatePayload }) {
         Utøverstatus
       </p>
       <p className="mt-1 text-lg font-semibold text-slate-900">
-        {state.readiness_label || "Status utilgjengelig"}
+        {state.readiness_label || "Appens vurdering av dagsform mangler"}
         <InfoTooltip metric="training_readiness" />
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">

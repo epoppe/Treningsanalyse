@@ -132,6 +132,22 @@ class AthleteFeedback(Base):
     notes = Column(Text, nullable=True)
 
 
+class DailyCheck(Base):
+    """Valgfri dagsjekk. Tomme felt betyr ukjent, ikke et normalt funn."""
+
+    __tablename__ = "daily_checks"
+    __table_args__ = (Index("idx_daily_check_day", "check_date", "recorded_at"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    check_date = Column(Date, nullable=False)
+    recorded_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    surplus = Column(Integer, nullable=True)
+    legs = Column(String(32), nullable=True)
+    pain = Column(Integer, nullable=True)
+    illness = Column(Boolean, nullable=True)
+    available_minutes = Column(Integer, nullable=True)
+
+
 class RecommendationExecution(Base):
     __tablename__ = "recommendation_executions"
     __table_args__ = (

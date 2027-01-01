@@ -1,26 +1,119 @@
 "use client";
 
-import { useState } from "react";
-import type { DecisionExplanation, DecisionReason } from "@/types/today";
-import { EvidenceBadge } from "@/components/analysis/ui";
+import type { DecisionExplanation, DecisionReason, TodayDashboardPayload } from "@/types/today";
 import { useDecisionHistoricalSupport } from "@/hooks/useDashboard";
-import { evidenceBand, reasonTextNb, workoutTypeLabel } from "./cockpitUtils";
+import { reasonTextNb, weekObjectiveLabel, workoutTypeLabel } from "./cockpitUtils";
 
-const METRICS: Record<string, string> = {
-  hrv_baseline: "HRV-grunnlag", lt2: "Terskel", critical_speed: "Kritisk fart",
-  last_rhr: "Hvilepuls", last_sleep: "Søvn", last_activity: "Siste økt", vo2max: "VO₂maks",
-  body_battery: "Body Battery", last_hrv: "HRV",
-};
-const STATUS: Record<string, string> = {
-  fresh: "oppdatert", stale: "foreldet", aging: "eldre", missing: "mangler",
+const ROLE: Record<string, string> = {
+  decisive: "Utslagsgivende",
+  supporting: "Støttende",
+  missing: "Mangler",
 };
 
-function decisionLabel(type?: string, status?: string | null) {
-  if (status === "abstain" || status === "insufficient_data") return "Ingen entydig anbefaling";
-  return `${workoutTypeLabel(type)}${status === "weak_preference" ? " (forsiktig forslag)" : ""}`;
+const INELIGIBLE: Record<string, string> = {
+  rest_required: "hvile er påkrevd",
+  recovery_required: "restitusjon er påkrevd",
+  hard_session_guardrail: "hard økt er sperret",
+  already_trained_today: "trening er allerede gjennomført i dag",
+  high_hard_session_density: "for mange harde økter",
+  recovery_phase: "restitusjonsfase",
+  rest_not_indicated: "hvile er ikke indikert",
+};
+
+export function WhyThisWorkout({
+  explanation,
+  fallbackReasons,
+  workoutType,
+  asOfDate,
+  data,
+}: {
+  explanation?: DecisionExplanation;
+  fallbackReasons?: DecisionReason[];
+  workoutType?: string;
+  asOfDate?: string;
+  data?: TodayDashboardPayload;
+}) {
+  const historical = useDecisionHistoricalSupport(workoutType, asOfDate, Boolean(workoutType));
+  const advice = explanation?.advice;
+  const signals = data?.recommendation?.signals || [];
+  const candidates = (data as TodayDashboardPayload & { candidate_workouts?: Array<{ workout_type?: string; eligible?: boolean; ineligible_reason?: string }> })?.candidate_workouts;
+  const plannedToday = data?.weekly_plan?.sessions?.find((session) => (
+    session.date === asOfDate
+  ))?.type;
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+      <h2 className="text-lg font-semibold text-slate-900">Hele vurderingen</h2>
+      <div className="mt-3 space-y-4 text-sm text-slate-700">
+        {advice ? (
+          <>
+            <SignalList title="Taler for" items={advice.supporting} />
+            <SignalList title="Taler imot" items={advice.cautions} />
+            <SignalList title="Usikkerhet" items={advice.limitations} />
+            <p>Manglende data betyr ikke at du trenger hvile.</p>
+          </>
+        ) : (
+          <SignalList title="Begrunnelse" items={(fallbackReasons || []).map(reasonTextNb)} />
+        )}
+
+        {signals.length ? (
+          <div>
+            <h3 className="font-semibold text-slate-900">Signaler</h3>
+            <ul className="mt-1 space-y-2">
+              {signals.map((signal) => (
+                <li key={signal.factor} className="rounded-lg bg-slate-50 px-3 py-2">
+                  <p className="font-medium text-slate-900">{signal.label}</p>
+                  <p>
+                    {signal.value == null ? "Ukjent" : `${signal.value}${signal.unit ? ` ${signal.unit}` : ""}`}
+                    {signal.source ? ` · ${signal.source}` : ""}
+                    {signal.role ? ` · ${ROLE[signal.role] || signal.role}` : ""}
+                  </p>
+                  {signal.note ? <p className="text-xs text-slate-500">{signal.note}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {data?.weekly_plan?.week_objective ? (
+          <p>Ukeplanen: {weekObjectiveLabel(data.weekly_plan.week_objective)}</p>
+        ) : null}
+        {plannedToday && plannedToday !== workoutType ? (
+          <p>
+            Ukeplanen foreslo {workoutTypeLabel(plannedToday)} i dag.
+            Dagens vurdering valgte {workoutType ? workoutTypeLabel(workoutType) : "et annet råd"} fordi de målte begrensningene gjelder foran planen.
+          </p>
+        ) : plannedToday ? (
+          <p>Dagens råd følger ukeplanens økt: {workoutTypeLabel(plannedToday)}.</p>
+        ) : null}
+        {data?.goal?.target_event ? <p>Mål: {String(data.goal.target_event)}</p> : null}
+
+        {candidates?.length ? (
+          <div>
+            <h3 className="font-semibold text-slate-900">Andre økter</h3>
+            <ul className="mt-1 list-disc pl-4">
+              {candidates.filter((item) => item.workout_type !== workoutType).map((item) => (
+                <li key={item.workout_type}>
+                  {workoutTypeLabel(item.workout_type)}
+                  {item.eligible === false ? ` ble ikke valgt${item.ineligible_reason ? `: ${INELIGIBLE[item.ineligible_reason] || item.ineligible_reason}` : ""}.` : " var mulig, men ikke førstevalget."}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {historical.data?.disclaimer ? (
+          <p className="text-xs text-slate-500">{historical.data.disclaimer}</p>
+        ) : null}
+        <p className="text-xs text-slate-500">
+          Sikkerheten i øktvalget er skilt fra hvor komplett datagrunnlaget er.
+        </p>
+      </div>
+    </section>
+  );
 }
 
-function SignalGroup({ title, items }: { title: string; items: string[] }) {
+function SignalList({ title, items }: { title: string; items: string[] }) {
   if (!items.length) return null;
   return (
     <div>
@@ -29,159 +122,5 @@ function SignalGroup({ title, items }: { title: string; items: string[] }) {
         {items.map((text) => <li key={text}>{text}</li>)}
       </ul>
     </div>
-  );
-}
-
-export function WhyThisWorkout({
-  explanation,
-  fallbackReasons,
-  workoutType,
-  asOfDate,
-}: {
-  explanation?: DecisionExplanation;
-  fallbackReasons?: DecisionReason[];
-  workoutType?: string;
-  asOfDate?: string;
-}) {
-  const [level, setLevel] = useState<1 | 2 | 3>(1);
-  const historical = useDecisionHistoricalSupport(
-    workoutType,
-    asOfDate,
-    level === 3 && Boolean(workoutType),
-  );
-  const advice = explanation?.advice;
-  const comparison = advice?.since_yesterday;
-  const top = (explanation?.top_reasons || fallbackReasons || []).map(reasonTextNb);
-  const limit = level === 1 ? 2 : undefined;
-
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-slate-900">Hvorfor dette rådet?</h2>
-        <div
-          className="flex rounded-lg border border-slate-200 p-0.5 text-[11px]"
-          role="tablist"
-          aria-label="Detaljnivå for begrunnelse"
-        >
-          {[1, 2, 3].map((n) => (
-            <button
-              key={n}
-              type="button"
-              role="tab"
-              aria-selected={level === n}
-              aria-controls={`why-panel-${n}`}
-              id={`why-tab-${n}`}
-              onClick={() => setLevel(n as 1 | 2 | 3)}
-              className={`rounded-md px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
-                level === n ? "bg-slate-900 text-white" : "text-slate-600"
-              }`}
-            >
-              {n === 1 ? "Kort" : n === 2 ? "Mer" : "Evidens"}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {level !== 3 ? (
-        <div
-          id={`why-panel-${level}`}
-          role="tabpanel"
-          aria-labelledby={`why-tab-${level}`}
-          className="mt-3 space-y-3 text-sm text-slate-700"
-        >
-          {advice ? (
-            <>
-              <SignalGroup title="Taler for trening" items={advice.supporting.slice(0, limit)} />
-              <SignalGroup title="Taler for lavere belastning" items={advice.cautions.slice(0, limit)} />
-              {!advice.supporting.length && !advice.cautions.length ? (
-                <p>Ingen tydelige signaler om dagsformen er oppgitt.</p>
-              ) : null}
-              {advice.limitations.length ? (
-                <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <SignalGroup title="Usikkerhet i datagrunnlaget" items={advice.limitations.slice(0, limit)} />
-                  <p className="mt-1">Manglende data betyr ikke at du trenger hvile.</p>
-                </div>
-              ) : null}
-              <div className="border-t border-slate-100 pt-2">
-                <h3 className="font-semibold text-slate-900">Siden i går</h3>
-                {comparison ? (
-                  <>
-                    <p>{comparison.changed
-                      ? `${decisionLabel(comparison.previous_workout, comparison.previous_status)} → ${decisionLabel(workoutType, explanation?.decision_status)}`
-                      : "Samme økttype og anbefalingsnivå."}</p>
-                    {comparison.changes.length ? (
-                      <p className="text-xs">{comparison.changes.join(" ")}</p>
-                    ) : comparison.changed ? (
-                      <p className="text-xs">Ingen sikker forklaring på endringen i de lagrede dataene.</p>
-                    ) : null}
-                  </>
-                ) : <p>Ingen lagret anbefaling fra i går å sammenligne med.</p>}
-              </div>
-            </>
-          ) : top.length ? (
-            <SignalGroup title="Begrunnelse" items={top.slice(0, limit)} />
-          ) : <p>Ingen begrunnelse tilgjengelig.</p>}
-          {level === 2 ? (
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              {Object.entries(explanation?.data_freshness || {}).map(([metric, entry]) => {
-                if (!METRICS[metric] || (entry.age_days ?? 0) < 0) return null;
-                return (
-                  <p key={metric}>
-                    {METRICS[metric]}: {STATUS[entry.status || entry.freshness || ""] || "ukjent"}
-                    {entry.age_days != null ? ` · ${entry.age_days} ${entry.age_days === 1 ? "dag" : "dager"}` : ""}
-                  </p>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {level === 3 ? (
-        <div
-          id="why-panel-3"
-          role="tabpanel"
-          aria-labelledby="why-tab-3"
-          className="mt-3 space-y-3 text-sm"
-        >
-          {explanation?.evidence_strength != null ? (
-            <EvidenceBadge evidence={evidenceBand(explanation?.evidence_strength)} />
-          ) : null}
-          {historical.isLoading ? (
-            <p className="text-xs text-slate-500">Henter historisk støtte…</p>
-          ) : null}
-          {historical.isError ? (
-            <p className="text-xs text-amber-700">Kunne ikke hente historisk støtte.</p>
-          ) : null}
-          {historical.data?.items?.length ? (
-            <ul className="space-y-2">
-              {historical.data.items.map((item, index) => (
-                <li
-                  key={`${item.kind || "item"}-${index}`}
-                  className="rounded-lg border border-slate-100 px-3 py-2"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-slate-800">{item.label}</span>
-                    {item.evidence ? (
-                      <EvidenceBadge evidence={item.evidence} />
-                    ) : null}
-                  </div>
-                  {item.detail ? <p className="mt-1 text-slate-600">{item.detail}</p> : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {historical.data?.disclaimer ? (
-            <p className="text-[11px] text-slate-500">{historical.data.disclaimer}</p>
-          ) : null}
-          <a
-            href="/analyse/sammenhenger"
-            className="inline-block text-xs font-medium text-slate-800 underline"
-          >
-            Se historiske sammenhenger →
-          </a>
-        </div>
-      ) : null}
-    </section>
   );
 }

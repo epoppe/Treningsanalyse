@@ -11,16 +11,22 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database.models.activity import Activity
 from ..database.models.body_battery import BodyBattery
-from ..database.models.coaching_v5 import TrainingPlan
+from ..database.models.coaching_v5 import AthleteFeedback, DailyCheck, TrainingPlan
 from ..database.models.metric_provenance import MetricProvenance
 from ..database.models.session_type_review import SessionTypeReview
 from ..database.models.sleep import HRV, RestingHeartRate, Sleep
 from ..database.models.stress import Stress
 from ..database.models.training_load import ActivityLoadEstimate, DailyTrainingLoad
+from .coaching_clock import local_now
 from .payload_hash import payload_hash
 
+
+def local_assessment_hour() -> str:
+    now = local_now()
+    return f"{now.date().isoformat()}T{now.hour:02d}"
+
 ALGORITHM_VERSION = "dashboard-snapshot-1"
-MODEL_VERSION = "coaching-standard-3"
+MODEL_VERSION = "coaching-standard-4"
 
 
 def _stamp(value: Any) -> str:
@@ -85,6 +91,14 @@ def collect_versions(db: Session) -> Dict[str, str]:
         func.max(BodyBattery.updated_at),
     ).one()
 
+    feedback_count, feedback_max = db.query(
+        func.count(AthleteFeedback.id),
+        func.max(AthleteFeedback.recorded_at),
+    ).one()
+    check_count, check_max = db.query(
+        func.count(DailyCheck.id),
+        func.max(DailyCheck.recorded_at),
+    ).one()
     plan = (
         db.query(TrainingPlan.id, TrainingPlan.current_version_id, TrainingPlan.week_start)
         .filter(TrainingPlan.is_active.is_(True))
@@ -134,6 +148,9 @@ def collect_versions(db: Session) -> Dict[str, str]:
             "health": health_version,
             "plan": plan_version,
             "goal": goal_version,
+            "feedback": [int(feedback_count or 0), _stamp(feedback_max)],
+            "daily_check": [int(check_count or 0), _stamp(check_max)],
+            "assessment_hour": local_assessment_hour(),
             "algorithm": ALGORITHM_VERSION,
             "model": MODEL_VERSION,
         }
