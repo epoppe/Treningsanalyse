@@ -164,6 +164,37 @@ class MetricRetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record["attempts"], 1)
             self.assertEqual(record["algorithm_version"], "isolated-next")
 
+    def test_missing_power_inputs_are_not_retried_on_the_next_sync(self):
+        power_error = {
+            "activity_id": "22",
+            "errors": ["Power feil: 404: Insufficient data points for power calculation"],
+        }
+        with patch.object(self.calc, "_run", return_value=power_error):
+            self.calc.calculate("22")
+        record = self._stored()["retry_by_activity_id"]["22"]
+        self.assertEqual(record["status"], "missing_data")
+        self.assertEqual(record["error_category"], "missing_data")
+        self.assertEqual(isolation.merge_pending_metric_ids(self.db, []), [])
+        self.assertEqual(isolation.merge_pending_metric_ids(self.db, ["22"]), ["22"])
+
+        with self.session() as db:
+            state = db.query(SyncState).filter_by(key=isolation.STATE_KEY).one()
+            meta = dict(state.meta)
+            retries = dict(meta["retry_by_activity_id"])
+            stale = dict(retries["22"])
+            stale.update({
+                "status": "failed",
+                "error_category": "calculation_error",
+                "attempts": 3,
+                "quarantined": True,
+                "last_error": "Power feil: 404: Insufficient data points for power calculation",
+            })
+            retries["22"] = stale
+            meta["retry_by_activity_id"] = retries
+            state.meta = meta
+            db.commit()
+        self.assertEqual(isolation.merge_pending_metric_ids(self.db, []), [])
+
     def test_missing_inputs_do_not_exhaust_retries_or_hide_real_errors(self):
         with patch.object(self.calc, "_run", return_value={"activity_id": "22", "skip_reasons": ["no_power"]}):
             for _ in range(isolation.MAX_METRIC_ATTEMPTS):

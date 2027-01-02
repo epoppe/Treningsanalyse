@@ -7,6 +7,7 @@ Klassifiserer hver aktivitet én gang med lokale terskler.
 from __future__ import annotations
 
 import math
+import os
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional, cast
 
@@ -18,6 +19,7 @@ from ..database.models.session_type_review import SessionTypeReview
 from ..storage import DataStorage
 from ..utils.activity_filters import is_running_activity
 from .activity_time import activity_local_date, local_date_from_utc
+from .analysis_read_cache import cached_analysis, database_cache_token
 from .interval_work_summary import build_interval_work_summary, empty_interval_work_summary
 from .session_classifier_service import SESSION_TYPES, SessionClassifierService
 
@@ -320,7 +322,100 @@ def manual_review_summary(
     }
 
 
+def _classification_fingerprint(
+    db: Session,
+    storage: Optional[DataStorage],
+    activities: list[Activity],
+    use_fit_interval_fallback: bool,
+    use_manual_session_reviews: bool,
+    as_of_date: Optional[date],
+) -> tuple:
+    activity_part = []
+    for activity in sorted(activities, key=lambda item: str(item.activity_id)):
+        laps = tuple(
+            (
+                lap.lap_number,
+                lap.duration,
+                lap.distance,
+                lap.average_heart_rate,
+                lap.average_speed,
+            )
+            for lap in sorted(activity.laps or [], key=lambda lap: (lap.lap_number or 0, lap.id or 0))
+        )
+        activity_part.append((
+            str(activity.activity_id),
+            str(activity.start_time),
+            activity.duration,
+            activity.average_heart_rate,
+            activity.average_speed,
+            laps,
+        ))
+    history = tuple(
+        (row.id, str(row.observed_at), row.lactate_threshold_heart_rate)
+        for row in threshold_history_rows(db)
+    )
+    reviews: tuple = ()
+    if use_manual_session_reviews:
+        review_rows = db.query(
+            SessionTypeReview.activity_id,
+            SessionTypeReview.manual_session_type,
+            SessionTypeReview.review_status,
+            SessionTypeReview.reviewed_at,
+        ).all()
+        reviews = tuple(sorted(
+            (str(activity_id), manual_session_type, review_status, str(reviewed_at))
+            for activity_id, manual_session_type, review_status, reviewed_at in review_rows
+        ))
+    fit_stamp = None
+    if use_fit_interval_fallback and storage is not None:
+        details = getattr(storage, "activity_details_file", None)
+        if details and os.path.exists(details):
+            fit_stamp = (details, os.path.getmtime(details), os.path.getsize(details))
+    return (
+        database_cache_token(db),
+        tuple(activity_part),
+        history,
+        reviews,
+        bool(use_fit_interval_fallback),
+        bool(use_manual_session_reviews),
+        None if as_of_date is None else as_of_date.isoformat(),
+        fit_stamp,
+    )
+
+
 def classify_running_activities(
+    db: Session,
+    storage: Optional[DataStorage],
+    activities: list[Activity],
+    use_fit_interval_fallback: bool = False,
+    use_manual_session_reviews: bool = False,
+    as_of_date: Optional[date] = None,
+) -> dict[str, dict[str, Any]]:
+    key = (
+        "classify",
+        _classification_fingerprint(
+            db,
+            storage,
+            activities,
+            use_fit_interval_fallback,
+            use_manual_session_reviews,
+            as_of_date,
+        ),
+    )
+    return cached_analysis(
+        key,
+        lambda: _classify_running_activities(
+            db,
+            storage,
+            activities,
+            use_fit_interval_fallback,
+            use_manual_session_reviews,
+            as_of_date,
+        ),
+    )
+
+
+def _classify_running_activities(
     db: Session,
     storage: Optional[DataStorage],
     activities: list[Activity],

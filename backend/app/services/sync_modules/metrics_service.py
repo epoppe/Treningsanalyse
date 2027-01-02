@@ -146,8 +146,14 @@ class SyncMetricsService:
                                 power_data.get("average_power_watts"),
                             )
                     except Exception as exc:
-                        logger.warning(f"Feil ved beregning av power for aktivitet {activity_id}: {exc}")
-                        results["errors"].append(f"Power feil: {str(exc)}")
+                        from fastapi import HTTPException
+
+                        # 404 betyr at økten mangler grunnlag for power, ikke at beregningen feilet.
+                        if isinstance(exc, HTTPException) and exc.status_code == 404:
+                            results["skip_reasons"].append(f"power:{exc.detail}")
+                        else:
+                            logger.warning(f"Feil ved beregning av power for aktivitet {activity_id}: {exc}")
+                            results["errors"].append(f"Power feil: {str(exc)}")
 
             if _is_derived_running_activity(activity):
                 if activity.running_economy is None:

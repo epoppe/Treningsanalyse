@@ -233,8 +233,21 @@ export function chartColor(index: number): string {
   return CHART_COLORS[index % CHART_COLORS.length];
 }
 
+/** Year series use distinct hues. Shades of one blue are too close to tell apart. */
+export const YEAR_COMPARISON_COLORS = [
+  SERIES_COLORS.pace,
+  SERIES_COLORS.stress,
+  SERIES_COLORS.hrv,
+  SERIES_COLORS.bodyBattery,
+  SERIES_COLORS.power,
+  SERIES_COLORS.trend,
+] as const;
+
 export function yearComparisonColors(count: number): string[] {
-  return Array.from({ length: count }, (_, index) => seriesShade(SERIES_COLORS.pace, index));
+  return Array.from(
+    { length: count },
+    (_, index) => YEAR_COMPARISON_COLORS[index % YEAR_COMPARISON_COLORS.length],
+  );
 }
 
 export function plotlyTraceColor(yKey: string, index = 0): string {
