@@ -175,9 +175,9 @@ export default function MonthlyComparisonChart({ activities, metric, title, useS
         <div className="h-[320px]">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={finalChartData} margin={CHART_MARGIN.labeled}>
-            <ThemedCartesianGrid />
+            <ThemedCartesianGrid vertical={false} />
             <ThemedXAxis dataKey="month" />
-            <ThemedYAxis label={axisLabelProps(getYAxisLabel())} />
+            <ThemedYAxis domain={[0, "auto"]} label={axisLabelProps(getYAxisLabel())} />
             <ThemedTooltip
               content={({ active, payload, label }) => {
                 if (active && payload && payload.length) {

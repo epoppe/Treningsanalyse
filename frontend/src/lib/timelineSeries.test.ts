@@ -58,7 +58,10 @@ describe("timeline unit panels", () => {
 
   it("zooms the y-axis around the hovered value and keeps a usable span", () => {
     const base = autoTimelineYDomain([10, 12]);
-    expect(base?.[0]).toBe(0);
+    expect(base?.[0]).toBeGreaterThan(0);
+    expect(base?.[0]).toBeLessThan(10);
+    expect(base?.[1]).toBeGreaterThan(12);
+    expect((base?.[1] ?? 0) - (base?.[0] ?? 0)).toBeGreaterThan(2);
     const zoomed = zoomTimelineYDomain(base!, -1, 0.9, base![1] - base![0]);
     expect(zoomed[1] - zoomed[0]).toBeLessThan(base![1] - base![0]);
     expect(zoomed[0]).toBeGreaterThan(base![0]);
@@ -67,5 +70,7 @@ describe("timeline unit panels", () => {
     const kept = zoomTimelineYDomain([0, 12], -1, 0.05, 12, [10, 12]);
     expect(kept[1]).toBeGreaterThanOrEqual(10);
     expect(formatTimelineYTick(10.5)).toBe("10.5");
+    expect(formatTimelineYTick(312, "s/km")).toBe("5:12");
+    expect(formatTimelineYTick(5.2, "min/km")).toBe("5:12");
   });
 });

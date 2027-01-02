@@ -124,7 +124,7 @@ export function AnalysisFiltersBar() {
   };
 
   return (
-    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
           Periode
@@ -138,13 +138,11 @@ export function AnalysisFiltersBar() {
             {p}
           </Chip>
         ))}
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
         <label className="text-[11px] text-slate-600">
           Fra
           <input
             type="date"
-            className="mt-1 block min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
+            className="ml-1 min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
             value={fromDraft}
             onChange={(event) => applyDraftRange(event.target.value, toDraft)}
           />
@@ -153,7 +151,7 @@ export function AnalysisFiltersBar() {
           Til
           <input
             type="date"
-            className="mt-1 block min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
+            className="ml-1 min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800"
             value={toDraft}
             onChange={(event) => applyDraftRange(fromDraft, event.target.value)}
           />
@@ -161,7 +159,7 @@ export function AnalysisFiltersBar() {
         {customRange ? (
           <button
             type="button"
-            className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800"
+            className="min-h-9 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800"
             onClick={() => setParams({ from: null, to: null })}
           >
             Bruk fast periode
@@ -185,13 +183,10 @@ export function AnalysisFiltersBar() {
             {s}
           </Chip>
         ))}
-      </div>
-      <p className="text-[11px] text-slate-500">
-        Filter lagres i URL. Velg datoer fritt, eller dra i tidslinjebørsten for å kryssfiltrere paneler uten reload.{" "}
-        <Link href="/sammenhenger" className="underline">
+        <Link href="/sammenhenger" className="ml-auto text-[11px] underline">
           Avansert scatter
         </Link>
-      </p>
+      </div>
     </div>
   );
 }

@@ -34,9 +34,10 @@ function DimensionRow({
         {label}
         <InfoTooltip metric={metricFor(label, metricKey)} />
       </p>
-      <p className="mt-1 text-sm font-semibold text-slate-900">{trendLabel(trend)}</p>
-      {value != null ? <p className="text-xs text-slate-500 tabular-nums">Verdi {value}</p> : null}
-      {href ? <p className="mt-1 text-[10px] font-medium text-slate-600">Åpne analyse →</p> : null}
+      <p className="text-sm font-semibold text-slate-900">
+        {trendLabel(trend)}
+        {value != null ? <span className="ml-1 text-xs font-normal tabular-nums text-slate-500">{value}</span> : null}
+      </p>
     </>
   );
 
@@ -76,15 +77,17 @@ export function AthleteStateCard({ state }: { state?: AthleteStatePayload }) {
   const dims = state.dimensions || [];
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        Utøverstatus
-      </p>
-      <p className="mt-1 text-lg font-semibold text-slate-900">
-        {state.readiness_label || "Status utilgjengelig"}
-        <InfoTooltip metric="training_readiness" />
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+    <section className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+          Utøverstatus
+        </p>
+        <p className="text-sm font-semibold text-slate-900">
+          {state.readiness_label || "Status utilgjengelig"}
+          <InfoTooltip metric="training_readiness" />
+        </p>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-4">
         {dims.map((dim) => (
           <DimensionRow
             key={dim.key}

@@ -19,6 +19,7 @@ interface PlotlyChartProps {
   highlight?: { start: string; end: string } | null;
   lineKeys?: string[];
   showLegend?: boolean;
+  hideTitle?: boolean;
   traceNames?: Record<string, string>;
   extraTraces?: Record<string, unknown>[];
 }
@@ -35,6 +36,7 @@ const PlotlyChart = ({
   highlight,
   lineKeys,
   showLegend = false,
+  hideTitle = true,
   traceNames,
   extraTraces = [],
 }: PlotlyChartProps) => {
@@ -58,8 +60,13 @@ const PlotlyChart = ({
     traceNames,
   });
 
+  const xIsDate = data.some((row) => {
+    const value = row[xKey];
+    return typeof value === "string" && /\d{4}-\d{2}-\d{2}/.test(value);
+  });
+
   const layout = {
-    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle, showLegend }),
+    ...buildPlotlyLayout({ title, xAxisTitle, yAxisTitle, showLegend, hideTitle, xIsDate }),
     shapes: highlight
       ? [
           {
@@ -78,13 +85,15 @@ const PlotlyChart = ({
   };
 
   return (
-    <Plot
-      data={[...traces, ...extraTraces]}
-      layout={layout}
-      style={{ width: "100%", height: "100%" }}
-      useResizeHandler
-      config={{ displayModeBar: false, responsive: true }}
-    />
+    <div className="h-full w-full min-h-0">
+      <Plot
+        data={[...traces, ...extraTraces]}
+        layout={layout}
+        style={{ width: "100%", height: "100%" }}
+        useResizeHandler
+        config={{ displayModeBar: false, responsive: true, locale: "nb" }}
+      />
+    </div>
   );
 };
 

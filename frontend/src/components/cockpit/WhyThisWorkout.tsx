@@ -54,7 +54,7 @@ export function WhyThisWorkout({
   const limit = level === 1 ? 2 : undefined;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+    <section className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-slate-900">Hvorfor dette rådet?</h2>
         <div

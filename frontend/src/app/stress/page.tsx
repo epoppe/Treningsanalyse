@@ -10,7 +10,7 @@ import {
   Line,
   ResponsiveContainer,
 } from 'recharts';
-import { CHART_MARGIN, chartColor } from '@/components/charts/chartTheme';
+import { CHART_MARGIN, SERIES_COLORS, chartColor } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -437,7 +437,7 @@ export default function StressPage() {
               </LegacyChartToggle>
             }
           >
-            <div className="h-[450px]">
+            <div className="h-[260px] md:h-[360px]">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartData}
@@ -449,7 +449,7 @@ export default function StressPage() {
                     <stop offset="100%" stopColor="#e2e8f0" stopOpacity={0.5} />
                   </linearGradient>
                 </defs>
-                <ThemedCartesianGrid fill="url(#gridGradient)" />
+                <ThemedCartesianGrid vertical={false} />
                 <ThemedXAxis
                   dataKey="date"
                   angle={-45}
@@ -475,8 +475,8 @@ export default function StressPage() {
                   type="monotone"
                   dataKey="stress_level"
                   stroke="none"
-                  fill={chartColor(1)}
-                  dot={{ fill: chartColor(1), r: 4, strokeWidth: 0, fillOpacity: 0.7 }}
+                  fill="#ea580c"
+                  dot={{ fill: "#ea580c", r: 3, strokeWidth: 0, fillOpacity: 0.75 }}
                   name="Daglig stressnivå"
                   isAnimationActive={false}
                 />
@@ -484,7 +484,7 @@ export default function StressPage() {
                   <Line
                     type="monotone"
                     dataKey="movingAverage7d"
-                    stroke={chartColor(2)}
+                    stroke={SERIES_COLORS.movingAverage}
                     strokeWidth={2.5}
                     dot={false}
                     name={SERIES_LABELS.rollingAvg7d}
@@ -504,10 +504,10 @@ export default function StressPage() {
               </LegacyChartToggle>
             }
           >
-            <div className="h-[400px]">
+            <div className="h-[240px] md:h-[320px]">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={chartData} margin={CHART_MARGIN.legacy}>
-                <ThemedCartesianGrid />
+                <ThemedCartesianGrid vertical={false} />
                 <ThemedXAxis
                   dataKey="date"
                   angle={-45}
@@ -515,7 +515,7 @@ export default function StressPage() {
                   height={80}
                   interval="preserveStartEnd"
                 />
-                <ThemedYAxis label={axisLabelProps('Tid (min)')} />
+                <ThemedYAxis domain={[0, "auto"]} label={axisLabelProps('Tid (min)')} />
                 <ThemedTooltip
                   formatter={(value: any, name: any) => {
                     const key = String(name);
@@ -527,15 +527,14 @@ export default function StressPage() {
                   labelFormatter={(label) => `Dato: ${label}`}
                 />
                 <ThemedLegend />
-                <Bar dataKey="stress_time" fill="#ef4444" name="Stresstid" />
-                <Bar dataKey="rest_time" fill="#10b981" name="Hviletid" />
+                <Bar dataKey="stress_time" fill="#ea580c" name="Stresstid" />
+                <Bar dataKey="rest_time" fill="#0d9488" name="Hviletid" />
                 {showTrend && (
                   <Line 
                     type="monotone" 
                     dataKey="movingAverage7dTime" 
-                    stroke="#3b82f6" 
+                    stroke={SERIES_COLORS.movingAverage} 
                     strokeWidth={2}
-                    strokeDasharray="5 5"
                     dot={false}
                     name={SERIES_LABELS.rollingAvg7d}
                   />
@@ -546,10 +545,10 @@ export default function StressPage() {
           </LegacyChartFrame>
 
           <LegacyChartFrame title="Stress-nivåer per dag (lav/middels/høy)">
-            <div className="h-[400px]">
+            <div className="h-[240px] md:h-[320px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={CHART_MARGIN.legacy}>
-                <ThemedCartesianGrid />
+                <ThemedCartesianGrid vertical={false} />
                 <ThemedXAxis
                   dataKey="date"
                   angle={-45}
@@ -557,7 +556,7 @@ export default function StressPage() {
                   height={80}
                   interval="preserveStartEnd"
                 />
-                <ThemedYAxis label={axisLabelProps('Tid (min)')} />
+                <ThemedYAxis domain={[0, "auto"]} label={axisLabelProps('Tid (min)')} />
                 <ThemedTooltip
                   formatter={(value: any, name: any) => {
                     const key = String(name);
@@ -569,9 +568,9 @@ export default function StressPage() {
                   labelFormatter={(label) => `Dato: ${label}`}
                 />
                 <ThemedLegend />
-                <Bar dataKey="low_stress_time" stackId="stress" fill="#fbbf24" name="Lav stress" />
-                <Bar dataKey="medium_stress_time" stackId="stress" fill="#f59e0b" name="Middels stress" />
-                <Bar dataKey="high_stress_time" stackId="stress" fill="#dc2626" name="Høy stress" />
+                <Bar dataKey="low_stress_time" stackId="stress" fill="#fdba74" name="Lav stress" />
+                <Bar dataKey="medium_stress_time" stackId="stress" fill="#fb923c" name="Middels stress" />
+                <Bar dataKey="high_stress_time" stackId="stress" fill="#c2410c" name="Høy stress" />
               </BarChart>
             </ResponsiveContainer>
             </div>

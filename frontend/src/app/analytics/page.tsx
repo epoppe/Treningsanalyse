@@ -832,7 +832,7 @@ export default function AnalyticsPage() {
           <Section>
             <Card>
               <SectionTitle>Speed-duration – sammenligning siste 3 år</SectionTitle>
-              <SmallMeta>Beste registrerte fart per varighet.</SmallMeta>
+              <SmallMeta>Beste registrerte fart per varighet. Tempo vises som min:sek/km. Aksen er snudd: raskere tempo (lavere tall) ligger øverst.</SmallMeta>
               {speedYearChartData.rows.length > 0 && speedYearChartData.yearKeys.length > 0 ? (
                 <>
                   <SmallMeta>
@@ -857,7 +857,7 @@ export default function AnalyticsPage() {
                         data={speedYearChartData.rows}
                         margin={CHART_MARGIN.labeled}
                       >
-                        <ThemedCartesianGrid />
+                        <ThemedCartesianGrid vertical={false} />
                         <ThemedXAxis dataKey="duration_label" />
                         <ThemedYAxis
                           reversed
@@ -883,8 +883,9 @@ export default function AnalyticsPage() {
                             name={String(year)}
                             stroke={yearComparisonColors(speedYearChartData.yearKeys.length)[index]}
                             strokeWidth={2}
+                            strokeDasharray={index === 0 ? undefined : index === 1 ? "6 4" : "2 3"}
                             dot={{ r: 3 }}
-                            connectNulls
+                            connectNulls={false}
                           />
                         ))}
                       </LineChart>
@@ -921,7 +922,7 @@ export default function AnalyticsPage() {
                   <ChartBox>
                     <ResponsiveContainer width="100%" height={320}>
                       <LineChart data={durationChartData} margin={CHART_MARGIN.labeled}>
-                        <ThemedCartesianGrid />
+                        <ThemedCartesianGrid vertical={false} />
                         <ThemedXAxis dataKey="duration_label" />
                         <ThemedYAxis
                           domain={['auto', 'auto']}
@@ -934,7 +935,7 @@ export default function AnalyticsPage() {
                         <Line
                           type="monotone"
                           dataKey="value"
-                          stroke={chartColor(1)}
+                          stroke="#a16207"
                           strokeWidth={2}
                           dot={{ r: 4 }}
                         />

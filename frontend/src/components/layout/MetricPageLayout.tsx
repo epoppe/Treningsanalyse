@@ -8,23 +8,28 @@ export function MetricPageLayout({
   eyebrow = "Drill-down",
   title,
   subtitle,
+  actions,
   children,
   className,
 }: {
   eyebrow?: string;
   title: string;
   subtitle?: string;
+  actions?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-4", className)}>
-      <header className="space-y-1">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          {eyebrow}
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        {subtitle ? <p className="text-sm text-slate-600">{subtitle}</p> : null}
+    <div className={cn("space-y-3", className)}>
+      <header className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+            {eyebrow}
+          </p>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900 md:text-2xl">{title}</h1>
+          {subtitle ? <p className="text-sm text-slate-600">{subtitle}</p> : null}
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </header>
       {children}
     </div>
@@ -41,7 +46,7 @@ export function MetricFilterCard({
   return (
     <section
       className={cn(
-        "rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm",
+        "rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm",
         className,
       )}
     >
@@ -132,7 +137,7 @@ export function MetricPrimaryButton({
 
 export function MetricStatGrid({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{children}</div>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">{children}</div>
   );
 }
 
@@ -146,12 +151,12 @@ export function MetricStatCard({
   accent?: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+    <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 shadow-sm">
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
         {label}
       </p>
       <p
-        className="mt-1 text-xl font-semibold tabular-nums text-slate-900"
+        className="text-lg font-semibold tabular-nums text-slate-900"
         style={accent ? { color: accent } : undefined}
       >
         {value}

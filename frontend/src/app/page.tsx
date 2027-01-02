@@ -41,7 +41,7 @@ function LastActivityCard() {
   }
   if (!activity) return <p className="text-sm text-slate-600">Ingen aktivitet er registrert ennå.</p>;
   return (
-    <section className="rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+    <section className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-900">
           Siste aktivitet
@@ -49,15 +49,17 @@ function LastActivityCard() {
         </h2>
         <Link href={`/activities/${activity.activityId}`} className="text-sm underline">Åpne aktivitet</Link>
       </div>
-      <p className="mt-1 text-sm text-slate-600">
+      <p className="text-sm text-slate-600">
         {formatDateNb(activity.startTimeLocal)} · {activityDisplayName(activity.activityName, activity.activityType?.typeKey)}
       </p>
-      <MetricGrid>
-        <MetricCard label="Distanse" value={formatDistance(activity.distance)} hint={<InfoTooltip metric="activity_distance" />} />
-        <MetricCard label="Varighet" value={formatDuration(activity.duration)} hint={<InfoTooltip metric="activity_duration" />} />
-        <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} hint={<InfoTooltip metric="activity_pace" />} />
-        <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} hint={<InfoTooltip metric="activity_hr" />} />
-      </MetricGrid>
+      <div className="mt-2">
+        <MetricGrid>
+          <MetricCard label="Distanse" value={formatDistance(activity.distance)} hint={<InfoTooltip metric="activity_distance" />} />
+          <MetricCard label="Varighet" value={formatDuration(activity.duration)} hint={<InfoTooltip metric="activity_duration" />} />
+          <MetricCard label="Tempo" value={formatPaceFromElapsed(activity.duration, activity.distance)} hint={<InfoTooltip metric="activity_pace" />} />
+          <MetricCard label="Puls" value={formatHeartRate(activity.averageHR)} hint={<InfoTooltip metric="activity_hr" />} />
+        </MetricGrid>
+      </div>
     </section>
   );
 }
@@ -118,7 +120,7 @@ export default function TodayCockpitPage() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <header className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
@@ -126,7 +128,7 @@ export default function TodayCockpitPage() {
           </p>
           <ConnectionStatus online={!weekQuery.isError || Boolean(weekQuery.data) || !query.isError} asOf={asOf} />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 capitalize">
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900 capitalize md:text-2xl">
           {formatNorwegianDate(asOf)}
         </h1>
         {data?.training_phase?.phase ? (
@@ -137,18 +139,6 @@ export default function TodayCockpitPage() {
           </p>
         ) : null}
       </header>
-
-      <SectionErrorBoundary title="Siste aktivitet kunne ikke vises.">
-        <LastActivityCard />
-      </SectionErrorBoundary>
-
-      <SectionErrorBoundary title="Dagsstatus kunne ikke vises.">
-        {query.isLoading ? <AnalysisSkeleton className="h-28 w-full" /> : null}
-        {data?.athlete_state ? <AthleteStateCard state={data.athlete_state} /> : null}
-        {!query.isLoading && !data?.athlete_state && pendingText ? (
-          <p className="text-sm text-slate-600" role="status">{pendingText}</p>
-        ) : null}
-      </SectionErrorBoundary>
 
       <SectionErrorBoundary title="Anbefalingen kunne ikke vises.">
         {query.isError ? (
@@ -179,7 +169,7 @@ export default function TodayCockpitPage() {
           </button>
         ) : null}
         {recommendationReady && data ? (
-          <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="grid gap-3 lg:grid-cols-[1.15fr_0.85fr]">
             <NextWorkoutCard data={data} />
             <ExpandableSection title="Hvorfor denne økten?">
               <WhyThisWorkout
@@ -191,6 +181,18 @@ export default function TodayCockpitPage() {
             </ExpandableSection>
           </div>
         ) : null}
+      </SectionErrorBoundary>
+
+      <SectionErrorBoundary title="Dagsstatus kunne ikke vises.">
+        {query.isLoading ? <AnalysisSkeleton className="h-20 w-full" /> : null}
+        {data?.athlete_state ? <AthleteStateCard state={data.athlete_state} /> : null}
+        {!query.isLoading && !data?.athlete_state && pendingText ? (
+          <p className="text-sm text-slate-600" role="status">{pendingText}</p>
+        ) : null}
+      </SectionErrorBoundary>
+
+      <SectionErrorBoundary title="Siste aktivitet kunne ikke vises.">
+        <LastActivityCard />
       </SectionErrorBoundary>
 
       {data?.warnings && data.warnings.length > 0 ? (

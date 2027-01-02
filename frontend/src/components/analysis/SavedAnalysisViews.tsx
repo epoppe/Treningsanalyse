@@ -59,8 +59,8 @@ export function SavedAnalysisViews() {
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h2 className="text-sm font-semibold text-slate-900">Lagrede analyser</h2>
+    <details className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-900">Lagrede analyser</summary>
       <p className="mt-0.5 text-[11px] text-slate-500">
         Bokmerker lagres lokalt i nettleseren — delbar via URL.
       </p>
@@ -102,6 +102,6 @@ export function SavedAnalysisViews() {
       ) : (
         <p className="mt-2 text-xs text-slate-500">Ingen lagrede visninger ennå.</p>
       )}
-    </section>
+    </details>
   );
 }

@@ -194,6 +194,7 @@ function ActivityComparisonChartView({
     },
     xaxis: {
       title: axisMode === "time" ? "Forløpt tid" : "Distanse (km)",
+      showgrid: false,
       gridcolor: CHART_GRID.stroke,
       linecolor: CHART_AXIS.stroke,
       tickfont: { size: 10, color: CHART_AXIS.tick.fill },
@@ -206,9 +207,11 @@ function ActivityComparisonChartView({
     },
     yaxis: {
       title: yAxisTitle,
+      showgrid: true,
       gridcolor: CHART_GRID.stroke,
       linecolor: CHART_AXIS.stroke,
-      tickfont: { size: 10, color: CHART_AXIS.tick.fill },
+      tickfont: { size: 11, color: CHART_AXIS.tick.fill },
+      nticks: 5,
     },
   }), [axisMode, hoverMode, revision, tickValues, visibleRange, yAxisTitle]);
 
@@ -227,7 +230,7 @@ function ActivityComparisonChartView({
   }, [highlightRange, markerX, revision, showDeltaBands, visibleRange, yExtent, zeroLine]);
 
   return (
-    <div className="h-72 w-full min-w-0 touch-pan-y" data-testid={`comparison-chart-${title}`}>
+    <div className="h-[260px] w-full min-w-0 touch-pan-y md:h-[360px]" data-testid={`comparison-chart-${title}`}>
       <Plot
         data={traces}
         layout={layout}

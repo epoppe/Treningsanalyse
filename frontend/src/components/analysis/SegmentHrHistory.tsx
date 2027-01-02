@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip } from "recharts";
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { ChartShell } from "@/components/charts/ChartShell";
-import { CHART_COLORS } from "@/components/charts/chartTheme";
+import { SERIES_COLORS, seriesDash, seriesShade } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
 import { useSegmentHrHistory } from "@/hooks/useAnalysisWorkspace";
 import type { SegmentHrHistoryPoint, SegmentHrHistorySeries, SegmentHrQuality } from "@/types/analysis";
@@ -86,7 +86,7 @@ function plottedHr(point?: SegmentHrHistoryPoint) {
 
 function speedColor(speed: number) {
   const index = Math.max(0, Math.round(speed) - 9);
-  return CHART_COLORS[index % CHART_COLORS.length];
+  return seriesShade(SERIES_COLORS.heartRate, index);
 }
 
 function yDomain(values: number[]) {
@@ -476,7 +476,7 @@ export default function SegmentHrHistory() {
         >
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
               <ThemedYAxis domain={yDomain(plottedValues.filter((value) => typeof value === "number"))} unit=" bpm" />
               <Tooltip
@@ -535,6 +535,7 @@ export default function SegmentHrHistory() {
                   dataKey={`hr_${speed}`}
                   name={adjustmentActive || combinedActive ? "Observert puls" : `${formatNumber(speed)} km/t`}
                   stroke={speedColor(speed)}
+                  strokeDasharray={seriesDash(Math.max(0, Math.round(speed) - 9)) || undefined}
                   strokeWidth={1.75}
                   connectNulls={false}
                   dot={(props) => {

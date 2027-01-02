@@ -259,36 +259,36 @@ export default function SovnPage() {
           </p>
 
           {/* Søvntid vs mål */}
-          <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="400px">
-            <div className="h-[400px]">
+          <LegacyChartFrame title="Søvntid (timer) og søvnmål" height="360px">
+            <div className="h-[240px] md:h-[320px]">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={CHART_MARGIN.default}>
-                  <ThemedCartesianGrid />
-                  <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
+                  <ThemedCartesianGrid vertical={false} />
+                  <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} minTickGap={28} interval="preserveStartEnd" />
                   <ThemedYAxis yAxisId="left" label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
                   <ThemedTooltip formatter={(v: any, n: any) => [n?.toLowerCase().includes('score') ? v : `${v?.toFixed ? v.toFixed(1) : v} t`, n]} labelFormatter={(l) => format(new Date(l), 'EEEE, dd. MMMM yyyy', { locale: nb })} />
                   <ThemedLegend />
-                  <Line yAxisId="left" type="monotone" dataKey="sleep_hours_merged" name="Søvntid" stroke="#3498db" dot={false} strokeWidth={2} connectNulls />
-                  <Line yAxisId="left" type="monotone" dataKey="sleep_goal_hours" name="Mål" stroke="#95a5a6" dot={false} strokeDasharray="5 5" />
+                  <Line yAxisId="left" type="monotone" dataKey="sleep_hours_merged" name="Søvntid" stroke="#4338ca" dot={false} strokeWidth={2} connectNulls={false} />
+                  <Line yAxisId="left" type="monotone" dataKey="sleep_goal_hours" name="Mål" stroke="#64748b" dot={false} strokeDasharray="5 5" connectNulls={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
           </LegacyChartFrame>
 
           {/* Søvnfaser */}
-          <LegacyChartFrame title="Søvnfaser per dag (timer)" height="400px">
-            <div className="h-[400px]">
+          <LegacyChartFrame title="Søvnfaser per dag (timer)" height="360px">
+            <div className="h-[240px] md:h-[320px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} margin={CHART_MARGIN.default}>
-                  <ThemedCartesianGrid />
-                  <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} />
-                  <ThemedYAxis label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
+                  <ThemedCartesianGrid vertical={false} />
+                  <ThemedXAxis dataKey="date" tickFormatter={formatDateShort} minTickGap={28} interval="preserveStartEnd" />
+                  <ThemedYAxis domain={[0, "auto"]} label={{ value: 'Timer', angle: -90, position: 'insideLeft' }} />
                   <ThemedTooltip formatter={(v: any, n: any) => [`${v?.toFixed ? v.toFixed(1) : v} t`, n]} labelFormatter={(l) => format(new Date(l), 'EEEE, dd. MMMM yyyy', { locale: nb })} />
                   <ThemedLegend />
-                  <Bar stackId="sleep" dataKey="deep_hours" name="Dyp" fill="#2ecc71" />
-                  <Bar stackId="sleep" dataKey="light_hours" name="Lett" fill="#3498db" />
-                  <Bar stackId="sleep" dataKey="rem_hours" name="REM" fill="#9b59b6" />
-                  <Bar stackId="sleep" dataKey="awake_hours" name="Våken" fill="#e74c3c" />
+                  <Bar stackId="sleep" dataKey="deep_hours" name="Dyp" fill="#1e3a8a" />
+                  <Bar stackId="sleep" dataKey="light_hours" name="Lett" fill="#60a5fa" />
+                  <Bar stackId="sleep" dataKey="rem_hours" name="REM" fill="#7c3aed" />
+                  <Bar stackId="sleep" dataKey="awake_hours" name="Våken" fill="#d97706" />
                 </BarChart>
               </ResponsiveContainer>
             </div>

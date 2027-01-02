@@ -31,7 +31,7 @@ export function LagChart({ data }: { data?: RelationshipLagPayload }) {
     <div className="h-40 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={rows} margin={CHART_MARGIN.compact}>
-          <ThemedCartesianGrid />
+          <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis dataKey="lag" />
           <ThemedYAxis
             width={36}

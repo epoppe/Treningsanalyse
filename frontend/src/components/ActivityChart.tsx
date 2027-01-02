@@ -9,7 +9,6 @@ import {
 import {
   CHART_BAR,
   CHART_MARGIN,
-  chartColor,
 } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
@@ -172,7 +171,7 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
     <ChartShell title={`${title} ${groupingTitle}`} heightClassName="h-[280px]">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={chartData} margin={CHART_MARGIN.labeled}>
-          <ThemedCartesianGrid />
+          <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis
             dataKey="groupKey"
             height={50}
@@ -203,7 +202,7 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
           />
           <Bar
             dataKey={metric}
-            fill={chartColor(0)}
+            fill={metric === "distance" ? "#2563eb" : metric === "duration" ? "#0f766e" : "#64748b"}
             name={def.displayName}
             radius={CHART_BAR.radius}
           />

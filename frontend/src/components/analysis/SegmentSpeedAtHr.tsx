@@ -5,7 +5,7 @@ import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip 
 import { AnalysisEmpty, AnalysisError, AnalysisSkeleton } from "@/components/analysis/ui";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { ChartShell } from "@/components/charts/ChartShell";
-import { CHART_COLORS } from "@/components/charts/chartTheme";
+import { SERIES_COLORS, seriesShade } from "@/components/charts/chartTheme";
 import { ThemedXAxis, ThemedYAxis } from "@/components/charts/ThemedRecharts";
 import { useSegmentSpeedAtHr } from "@/hooks/useAnalysisWorkspace";
 import type {
@@ -87,7 +87,7 @@ function plottedSpeed(point?: SegmentSpeedAtHrPoint) {
 
 function hrColor(hr: number) {
   const index = Math.max(0, HEART_RATES.indexOf(hr as (typeof HEART_RATES)[number]));
-  return CHART_COLORS[index % CHART_COLORS.length];
+  return seriesShade(SERIES_COLORS.speed, index);
 }
 
 function yDomain(values: number[], pace: boolean) {
@@ -456,6 +456,11 @@ export default function SegmentSpeedAtHr() {
           Vis spredning mellom aktiviteter (P25–P75)
         </label>
       )}
+      {pace ? (
+        <p className="mt-2 text-xs text-slate-500">
+          Tempo vises som min:sek/km. Aksen er snudd: raskere tempo (lavere tall) ligger øverst.
+        </p>
+      ) : null}
       <div className="mt-3">
         <ChartShell
           isEmpty={plottedValues.length === 0}
@@ -464,7 +469,7 @@ export default function SegmentSpeedAtHr() {
         >
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <ThemedXAxis dataKey="month" tickFormatter={shortMonth} />
               <ThemedYAxis
                 domain={yDomain(plottedValues.filter((value) => typeof value === "number"), pace)}

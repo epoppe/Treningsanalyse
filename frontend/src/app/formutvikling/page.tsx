@@ -114,7 +114,7 @@ function FormutviklingInner() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-3 py-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs text-slate-500">
@@ -309,13 +309,13 @@ function PulsePanel({ hr, speed, intensity, loading, error }: { hr?: { result?: 
             Blå punkter: referanseperioden {referencePeriod}. Røde punkter: nåværende periode {currentPeriod}.
           </p>
         ) : null}
-        <div className="h-72">
+        <div className="h-[240px] md:h-[320px]">
           <ResponsiveContainer>
             <ScatterChart>
-              <CartesianGrid />
-              <XAxis dataKey="speedKmh" name="km/t" type="number" />
-              <YAxis dataKey="hr" name="bpm" type="number" />
-              <Tooltip />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis dataKey="speedKmh" name="km/t" type="number" tick={{ fontSize: 11, fill: "#475569" }} />
+              <YAxis dataKey="hr" name="bpm" type="number" domain={["auto", "auto"]} tick={{ fontSize: 11, fill: "#475569" }} />
+              <Tooltip formatter={(value: number, name: string) => [name === "km/t" ? `${value} km/t` : `${Math.round(Number(value))} bpm`, name]} />
               <Legend />
               <Scatter data={intensity?.reference?.points || []} fill="#2563eb" name={referencePeriod ? `Referanse ${referencePeriod}` : "Referanse"} />
               <Scatter data={intensity?.current?.points || []} fill="#dc2626" name={currentPeriod ? `Nå ${currentPeriod}` : "Nå"} />
@@ -332,14 +332,27 @@ function Chart({ title, data, yLabel }: { title: string; data: Array<{ date: str
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-3">
       <h2 className="text-sm font-medium">{title}</h2>
-      <div className="h-64">
+      <div className="h-[240px] md:h-[320px]">
         <ResponsiveContainer>
           <LineChart data={data}>
-            <CartesianGrid />
-            <XAxis dataKey="date" />
-            <YAxis label={{ value: yLabel, angle: -90, position: "insideLeft" }} />
-            <Tooltip />
-            <Line type="monotone" dataKey="value" stroke="#0f172a" dot />
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+            <XAxis
+              dataKey="date"
+              minTickGap={28}
+              tick={{ fontSize: 11, fill: "#475569" }}
+              tickFormatter={(value) => formatChartAxisDate(String(value), "dayMonth")}
+            />
+            <YAxis
+              label={{ value: yLabel, angle: -90, position: "insideLeft" }}
+              tick={{ fontSize: 11, fill: "#475569" }}
+              stroke={yLabel === "bpm" ? "#dc2626" : "#2563eb"}
+              domain={yLabel === "bpm" ? ["auto", "auto"] : [0, "auto"]}
+            />
+            <Tooltip
+              labelFormatter={(value) => formatChartAxisDate(String(value), "dayMonthYear")}
+              formatter={(value: number) => [`${formatNumber(Number(value))} ${yLabel}`, title]}
+            />
+            <Line type="monotone" dataKey="value" stroke={yLabel === "bpm" ? "#dc2626" : "#2563eb"} dot={false} connectNulls={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

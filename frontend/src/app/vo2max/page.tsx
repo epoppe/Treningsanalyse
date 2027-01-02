@@ -369,7 +369,7 @@ export default function VO2MaxPage() {
             <div className="h-[400px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} margin={CHART_MARGIN.legacy}>
-                <ThemedCartesianGrid />
+                <ThemedCartesianGrid vertical={false} />
                 <ThemedXAxis
                   dataKey="date"
                   angle={-45}

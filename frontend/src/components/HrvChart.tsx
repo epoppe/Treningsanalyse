@@ -6,10 +6,7 @@ import {
   ResponsiveContainer,
   ReferenceArea,
 } from 'recharts';
-import {
-  CHART_MARGIN,
-  LEGACY_SERIES_COLORS,
-} from '@/components/charts/chartTheme';
+import { CHART_MARGIN, SERIES_COLORS } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -51,7 +48,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
       <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-md">
         <p className="font-semibold text-slate-900">{format(parseISO(label), 'dd.MM.yyyy')}</p>
         <p className="text-slate-600">HRV (natt gj.snitt): <span className="font-medium text-red-600">{data.last_night_avg} ms</span></p>
-        <p className="text-slate-600">7-dagers snitt: <span className="font-medium text-blue-600">{data.rolling_avg_7d?.toFixed(1)} ms</span></p>
+        <p className="text-slate-600">7-dagers snitt: <span className="font-medium text-violet-700">{data.rolling_avg_7d?.toFixed(1)} ms</span></p>
         <p className="text-slate-600">Baseline (balansert): {data.baseline_balanced_lower} – {data.baseline_balanced_upper} ms</p>
         {data.status && <p className="mt-1 text-slate-700">Status: <span className="font-semibold">{data.status}</span></p>}
       </div>
@@ -185,7 +182,7 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
   const chartData = chartDataWithFilledBaselines;
 
   return (
-    <LegacyChartFrame title={title} height="600px">
+    <LegacyChartFrame title={title} height="380px">
       {subtitle ? (
         <LegacyInfoPanel>{subtitle}</LegacyInfoPanel>
       ) : null}
@@ -209,15 +206,15 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
         </div>
       </LegacyInfoPanel>
 
-      <div className="h-[420px]">
+      <div className="h-[260px] md:h-[360px]">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={chartData} margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}>
+        <ComposedChart data={chartData} margin={{ ...CHART_MARGIN.labeled, bottom: 56 }}>
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
             dataKey="date" 
             tick={<CustomAxisTick />}
             interval={Math.max(1, Math.floor(chartData.length / 15))}
-            height={80}
+            height={56}
           />
           <ThemedYAxis
             label={{ value: 'HRV (ms)', angle: -90, position: 'insideLeft' }}
@@ -233,8 +230,8 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
               y1={avgBaselineLower}
               y2={avgBaselineUpper}
               fill="#a8d5ba"
-              fillOpacity={0.3}
-              label="Normalområde"
+              fillOpacity={0.22}
+              label="Personlig normalområde"
             />
           )}
 
@@ -244,7 +241,7 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
             dataKey="last_night_avg"
             stroke="none"
             strokeWidth={0}
-            dot={{ fill: LEGACY_SERIES_COLORS.vo2, strokeWidth: 1, r: 2.5 }}
+            dot={{ fill: "#dc2626", strokeWidth: 1, r: 2.5 }}
             name="HRV (natt gj.snitt)"
             connectNulls={false}
           />
@@ -254,8 +251,8 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
             <Line
               type="monotone"
               dataKey="rolling_avg_7d"
-              stroke={LEGACY_SERIES_COLORS.ctl}
-              strokeWidth={3}
+              stroke={SERIES_COLORS.movingAverage}
+              strokeWidth={2.5}
               dot={false}
               name="7-dagers snitt"
               connectNulls={false}

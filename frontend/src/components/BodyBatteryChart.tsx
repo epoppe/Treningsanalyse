@@ -133,11 +133,11 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
   }
 
   return (
-    <LegacyChartFrame title={title} height="480px">
-      <div className="h-[400px]">
+    <LegacyChartFrame title={title} height="380px">
+      <div className="h-[260px] md:h-[360px]">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={dataForChart} margin={CHART_MARGIN.legacy}>
-          <ThemedCartesianGrid />
+          <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis
             dataKey="date"
             tick={<CustomAxisTick />}
@@ -167,6 +167,7 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
             dataKey="min_body_battery"
             stroke={LEGACY_SERIES_COLORS.bodyBatteryLow}
             strokeWidth={2}
+            strokeDasharray="6 4"
             dot={hideDots ? false : { fill: LEGACY_SERIES_COLORS.bodyBatteryLow, strokeWidth: 2, r: 4 }}
             activeDot={{ r: 6 }}
             name="Laveste Body Battery"
@@ -189,6 +190,7 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
             dataKey="body_battery_drained_start"
             stroke={LEGACY_SERIES_COLORS.bodyBatteryDrained}
             strokeWidth={2}
+            strokeDasharray="2 3"
             dot={hideDots ? false : { fill: LEGACY_SERIES_COLORS.bodyBatteryDrained, strokeWidth: 2, r: 4 }}
             activeDot={{ r: 6 }}
             name="Start (Utladet)"

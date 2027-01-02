@@ -109,9 +109,9 @@ export function YoYComparisonPanel({
       <div className="mt-3 h-56 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chart.bars} margin={CHART_MARGIN.compact}>
-            <ThemedCartesianGrid />
+            <ThemedCartesianGrid vertical={false} />
             <ThemedXAxis dataKey="label" minTickGap={16} />
-            <ThemedYAxis width={44} label={axisLabelProps(yAxisLabel(metric))} />
+            <ThemedYAxis width={44} domain={[0, "auto"]} label={axisLabelProps(yAxisLabel(metric))} />
             <ThemedTooltip
               formatter={(value: any) => [
                 typeof value === "number" ? value.toFixed(1) : value,

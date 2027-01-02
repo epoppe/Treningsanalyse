@@ -167,7 +167,7 @@ function UtviklingPanel() {
         ) : null}
       </section>
 
-      <div className="grid gap-3 lg:grid-cols-[240px_1fr]">
+      <div className="space-y-2">
         <MetricPicker metrics={metrics} selected={state.metrics} onToggle={toggleMetric} />
         <DevelopmentTimeline
           data={timeseries.data}
@@ -474,36 +474,42 @@ export default function AnalyseWorkspace() {
   const { state } = useAnalysisUrlState();
 
   return (
-    <div className="mx-auto max-w-6xl min-w-0 space-y-4 px-3 py-4 md:px-4">
+    <div className="min-w-0 space-y-3">
       <header className="space-y-1">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-          Analyse
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Analyse</h1>
-        <p className="max-w-2xl text-sm text-slate-600">
-          Se hvordan treningen, restitusjonen og prestasjonene dine utvikler seg over tid.
-        </p>
-        <ul className="grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
-          <li><Link className="underline" href="/analyse?tab=utvikling">Hvordan utvikler formen min seg?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Hvordan tåler jeg treningsbelastningen?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Hvordan restituerer jeg?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=sammenhenger">Hva påvirker prestasjonene mine?</Link></li>
-          <li><Link className="underline" href="/analyse?tab=datakvalitet">Hvor pålitelige er dataene?</Link></li>
-          <li><Link className="underline" href="/analyse/lopsokonomi">Løpsøkonomi</Link></li>
-        </ul>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Analyse
+            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 md:text-2xl">Analyse</h1>
+          </div>
+          <p className="max-w-xl text-sm text-slate-600">
+            Se hvordan treningen, restitusjonen og prestasjonene dine utvikler seg over tid.
+          </p>
+        </div>
+        <details className="text-sm text-slate-600">
+          <summary className="cursor-pointer font-medium text-slate-800">Hva vil du undersøke?</summary>
+          <ul className="mt-1 grid gap-1 sm:grid-cols-2">
+            <li><Link className="underline" href="/analyse?tab=utvikling">Hvordan utvikler formen min seg?</Link></li>
+            <li><Link className="underline" href="/analyse?tab=utvikling&metrics=fitness.ctl,fitness.atl">Hvordan tåler jeg treningsbelastningen?</Link></li>
+            <li><Link className="underline" href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl">Hvordan restituerer jeg?</Link></li>
+            <li><Link className="underline" href="/analyse?tab=sammenhenger">Hva påvirker prestasjonene mine?</Link></li>
+            <li><Link className="underline" href="/analyse?tab=datakvalitet">Hvor pålitelige er dataene?</Link></li>
+            <li><Link className="underline" href="/analyse/lopsokonomi">Løpsøkonomi</Link></li>
+          </ul>
+        </details>
       </header>
 
       {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <AnalysisFiltersBar />}
       {state.tab === "coaching" || state.tab === "personlig" || state.tab === "datakvalitet" ? null : <SavedAnalysisViews />}
       <AnalysisTabs />
       {state.tab === "datakvalitet" ? null : (
-        <p className="text-sm text-slate-600">
-          Begrensninger i datagrunnlaget vises i de analysene som allerede beregner pulsdekning,
-          og samlet under{" "}
+        <p className="text-xs text-slate-500">
+          Databegrensninger vises i analysene og under{" "}
           <Link className="underline" href="/analyse?tab=datakvalitet">
             Datakvalitet
           </Link>
-          . Vanlig navigasjon starter ingen historisk kvalitetsgjennomgang.
+          .
         </p>
       )}
 

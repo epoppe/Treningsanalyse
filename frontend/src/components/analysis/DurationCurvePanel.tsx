@@ -82,7 +82,7 @@ export function IntensityDistributionPanel({
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={CHART_MARGIN.compact}>
-              <ThemedCartesianGrid />
+              <ThemedCartesianGrid vertical={false} />
               <ThemedXAxis
                 dataKey="date"
                 minTickGap={40}

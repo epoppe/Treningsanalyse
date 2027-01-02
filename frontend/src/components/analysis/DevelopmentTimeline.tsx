@@ -9,7 +9,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import type { TimeseriesPayload } from "@/types/analysis";
-import { ANALYSIS_CHART_COLORS, CHART_LINE, CHART_MARGIN } from "@/components/charts/chartTheme";
+import { CHART_HEIGHT, CHART_LINE, CHART_MARGIN, seriesColor, seriesDash } from "@/components/charts/chartTheme";
+import { ChartShell } from "@/components/charts/ChartShell";
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -32,17 +33,16 @@ import {
   type YDomain,
 } from "@/lib/timelineSeries";
 import {
-  axisLabelProps,
   formatChartAxisDate,
   formatChartTooltipDate,
+  formatChartTick,
   formatWithUnit,
 } from "@/lib/chartFormatters";
 import { getAnalysisMetricLabel } from "@/lib/metrics";
 
-const COLORS = [...ANALYSIS_CHART_COLORS];
 const TIMELINE_SYNC_ID = "analyse-utvikling";
-const TIMELINE_Y_AXIS_WIDTH = 72;
-const TIMELINE_MARGIN = { ...CHART_MARGIN.compact, bottom: 8, left: 8 };
+const TIMELINE_Y_AXIS_WIDTH = 64;
+const TIMELINE_MARGIN = { ...CHART_MARGIN.compact, bottom: 8, left: 4 };
 
 function formatHoverValue(
   value: string | number | null | undefined,
@@ -206,30 +206,26 @@ export function DevelopmentTimeline({
   const hasSelection = Boolean(rangeFrom && rangeTo);
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900">Utvikling over tid</h2>
-          <p className="text-[11px] text-slate-500">
-            Inntil 4 metrikker · hold pekeren over en graf for å sammenligne samme dato · rull over y-aksen for å zoome
-          </p>
+    <ChartShell
+      title="Utvikling over tid"
+      subtitle="Inntil 4 metrikker · trykk eller hold over grafen for samme dato · rull over y-aksen for å zoome"
+      heightClassName="h-auto"
+      controls={hasSelection ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
+            {formatRangeLabel(rangeFrom!, rangeTo!)}
+          </span>
+          <button
+            type="button"
+            onClick={onClearRange}
+            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Nullstill utvalg
+          </button>
         </div>
-        {hasSelection ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
-              {formatRangeLabel(rangeFrom!, rangeTo!)}
-            </span>
-            <button
-              type="button"
-              onClick={onClearRange}
-              className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Nullstill utvalg
-            </button>
-          </div>
-        ) : null}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1">
+      ) : null}
+    >
+      <div className="mb-2 flex flex-wrap gap-1">
         {available.map((m) => {
           const on = selected.includes(m);
           const label = getAnalysisMetricLabel(m, data?.series[m]);
@@ -249,7 +245,7 @@ export function DevelopmentTimeline({
           );
         })}
       </div>
-      <div className="mt-3 space-y-3" onMouseLeave={() => setHoverDate(null)}>
+      <div className="space-y-2" onMouseLeave={() => setHoverDate(null)}>
         {!hasAnyPoints ? (
           <p className="flex h-64 items-center justify-center text-xs text-slate-500">
             Ingen tidsseriedata for valgt periode.
@@ -275,7 +271,7 @@ export function DevelopmentTimeline({
                   {unitGroups.length > 1 ? " · eget panel" : ""}
                   {hasMeasuredGap ? " · hull er manglende målinger" : ""}
                 </p>
-                <div className="relative h-52 w-full">
+                <div className={`relative w-full ${groupIndex === 0 ? CHART_HEIGHT.primary : CHART_HEIGHT.secondary}`}>
                 {groupRows.length === 0 ? (
                   <p className="flex h-full items-center justify-center text-xs text-slate-500">
                     Ingen målinger i {unit || "denne enheten"} for valgt periode.
@@ -296,7 +292,7 @@ export function DevelopmentTimeline({
                       if (label && onSelectDate) onSelectDate(String(label));
                     }}
                   >
-                    <ThemedCartesianGrid />
+                    <ThemedCartesianGrid vertical={false} />
                     <ThemedXAxis
                       dataKey="date"
                       minTickGap={32}
@@ -304,10 +300,10 @@ export function DevelopmentTimeline({
                     />
                     <ThemedYAxis
                       width={TIMELINE_Y_AXIS_WIDTH}
-                      unit={unit ? ` ${unit}` : undefined}
-                      domain={yDomain}
+                      unit={undefined}
+                      domain={yDomain ?? autoDomain ?? ["auto", "auto"]}
                       allowDataOverflow={Boolean(yDomain)}
-                      tickFormatter={(value) => formatTimelineYTick(Number(value))}
+                      tickFormatter={(value) => formatTimelineYTick(Number(value), unit)}
                     />
                     <ThemedTooltip
                       cursor={{ stroke: "#0f172a", strokeWidth: 1 }}
@@ -319,7 +315,7 @@ export function DevelopmentTimeline({
                             ? "mangler"
                             : meta?.unit
                               ? formatWithUnit(Number(value), meta.unit, 1)
-                              : String(value);
+                              : formatChartTick(Number(value));
                         return [formatted, meta?.label || String(name)];
                       }}
                     />
@@ -332,7 +328,8 @@ export function DevelopmentTimeline({
                         type="monotone"
                         dataKey={key}
                         name={seriesMeta[key]?.label || key}
-                        stroke={COLORS[keys.indexOf(key) % COLORS.length]}
+                        stroke={seriesColor(key, group.indexOf(key))}
+                        strokeDasharray={seriesDash(group.indexOf(key)) || undefined}
                         dot={CHART_LINE.dot}
                         strokeWidth={CHART_LINE.strokeWidth}
                         connectNulls={!seriesMeta[key]?.showGaps}
@@ -352,7 +349,7 @@ export function DevelopmentTimeline({
                                 hoverRow[key],
                                 seriesMeta[key]?.unit || "",
                               )}`,
-                              color: COLORS[keys.indexOf(key) % COLORS.length],
+                              color: seriesColor(key, group.indexOf(key)),
                             }))}
                           />
                         }
@@ -431,6 +428,6 @@ export function DevelopmentTimeline({
         )}
       </div>
       {data?.note ? <p className="mt-2 text-[11px] text-slate-500">{data.note}</p> : null}
-    </section>
+    </ChartShell>
   );
 }

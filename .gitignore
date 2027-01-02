@@ -84,6 +84,8 @@ Thumbs.db
 *.test.js
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
+!frontend/src/components/charts/chartTheme.test.ts
+!frontend/src/components/charts/plotlyTheme.test.ts
 !frontend/src/utils/activityComparison.test.ts
 !frontend/src/utils/activityComparisonDistance.test.ts
 !frontend/src/utils/activityComparisonSelection.test.ts

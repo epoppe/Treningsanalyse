@@ -5,10 +5,7 @@ import {
   Line,
   ResponsiveContainer,
 } from 'recharts';
-import {
-  CHART_MARGIN,
-  LEGACY_SERIES_COLORS,
-} from '@/components/charts/chartTheme';
+import { CHART_MARGIN, SERIES_COLORS } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -153,7 +150,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
   const latestTrend = dataWithRollingAvg[dataWithRollingAvg.length - 1]?.rolling_avg_7d;
 
   return (
-    <LegacyChartFrame title={title} height="600px">
+    <LegacyChartFrame title={title} height="380px">
       <LegacyInfoPanel>
         <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -173,15 +170,15 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
         </div>
       </LegacyInfoPanel>
 
-      <div className="h-[420px]">
+      <div className="h-[260px] md:h-[360px]">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={dataWithRollingAvg} margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}>
+        <ComposedChart data={dataWithRollingAvg} margin={{ ...CHART_MARGIN.labeled, bottom: 56 }}>
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
             dataKey="date" 
             tick={<CustomAxisTick />}
             interval={Math.max(1, Math.floor(dataWithRollingAvg.length / 15))}
-            height={80}
+            height={56}
           />
           <ThemedYAxis
             label={axisLabelProps(sleepScoreDef.axisLabel)}
@@ -197,7 +194,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
             dataKey="overall_score"
             stroke="none"
             strokeWidth={0}
-            dot={{ fill: LEGACY_SERIES_COLORS.vo2, strokeWidth: 1, r: 2.5 }}
+            dot={{ fill: "#dc2626", strokeWidth: 1, r: 2.5 }}
             name="Søvnscore"
             connectNulls={false}
           />
@@ -207,7 +204,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
             <Line
               type="monotone"
               dataKey="rolling_avg_7d"
-              stroke={LEGACY_SERIES_COLORS.ctl}
+              stroke={SERIES_COLORS.movingAverage}
               strokeWidth={3}
               dot={false}
               name="7-dagers snitt"

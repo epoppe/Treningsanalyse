@@ -182,10 +182,10 @@ function ActivityDetailInner() {
 
       {(tab === "grafer" || visited.grafer) ? (
         <section className={tab === "grafer" ? "space-y-2" : "hidden"} hidden={tab !== "grafer"}>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Grafer
+          <p className="text-xs text-slate-500">
+            Tidsserier fra FIT-filen
             <InfoTooltip metric="fit_data" />
-          </h2>
+          </p>
           {details.isError ? (
             <ErrorState title="Kunne ikke hente aktivitetsdetaljene akkurat nå." onRetry={() => details.refetch()} />
           ) : (

@@ -91,7 +91,7 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="border-b border-slate-100 bg-slate-900 px-4 py-3 text-white">
+      <div className="border-b border-slate-100 bg-slate-900 px-3 py-2 text-white">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-300">
           Neste økt{!isAbstain && advice ? ` · ${advice.assessment}` : ""}
         </p>
@@ -117,7 +117,7 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
         )}
       </div>
 
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-2 px-3 py-3">
         {advice?.limitations.length || (!advice && derivedMetricsIncomplete(data)) ? (
           <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
             {advice?.limitations[0] || "Avledede beregninger mangler. Rådet er mer usikkert."}

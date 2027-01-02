@@ -52,69 +52,71 @@ export function MetricPicker({
   const selectedMeta = metrics.filter((m) => selected.includes(m.key));
 
   return (
-    <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">
+    <details className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+      <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-900">
+        <span>
           Metrikker
           <InfoTooltip metric="sample_count" />
-        </h3>
-        <p className="text-[11px] text-slate-500">
+        </span>
+        <span className="text-[11px] font-normal text-slate-500">
           {selected.length}/{max} valgt
-        </p>
+        </span>
+      </summary>
+      <div className="mt-2 space-y-2">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Søk metrikker…"
+          className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-xs"
+          aria-label="Søk metrikker"
+        />
+        <div className="flex flex-wrap gap-1">
+          {groups.map((g) => (
+            <button
+              key={g}
+              type="button"
+              onClick={() => setGroup(g)}
+              className={cn(
+                "rounded-md px-2 py-0.5 text-[10px] font-medium",
+                group === g ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"
+              )}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+        <ul className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((m) => {
+            const on = selected.includes(m.key);
+            return (
+              <li key={m.key}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!on && selected.length >= max) return;
+                    onToggle(m.key);
+                  }}
+                  className={cn(
+                    "flex w-full flex-col rounded-md px-2 py-1.5 text-left text-xs",
+                    on ? "bg-slate-900 text-white" : "hover:bg-slate-50 text-slate-800"
+                  )}
+                >
+                  <span className="font-medium">{m.label || m.key}</span>
+                  <span className={cn("text-[10px]", on ? "text-slate-300" : "text-slate-500")}>
+                    {m.key}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {selectedMeta[0]?.explanation ? (
+          <p className="border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+            <span className="font-medium">{selectedMeta[0].label}: </span>
+            {selectedMeta[0].explanation}
+          </p>
+        ) : null}
       </div>
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Søk metrikker…"
-        className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-xs"
-        aria-label="Søk metrikker"
-      />
-      <div className="flex flex-wrap gap-1">
-        {groups.map((g) => (
-          <button
-            key={g}
-            type="button"
-            onClick={() => setGroup(g)}
-            className={cn(
-              "rounded-md px-2 py-0.5 text-[10px] font-medium",
-              group === g ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"
-            )}
-          >
-            {g}
-          </button>
-        ))}
-      </div>
-      <ul className="max-h-40 space-y-1 overflow-y-auto">
-        {filtered.map((m) => {
-          const on = selected.includes(m.key);
-          return (
-            <li key={m.key}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!on && selected.length >= max) return;
-                  onToggle(m.key);
-                }}
-                className={cn(
-                  "flex w-full flex-col rounded-md px-2 py-1.5 text-left text-xs",
-                  on ? "bg-slate-900 text-white" : "hover:bg-slate-50 text-slate-800"
-                )}
-              >
-                <span className="font-medium">{m.label || m.key}</span>
-                <span className={cn("text-[10px]", on ? "text-slate-300" : "text-slate-500")}>
-                  {m.key}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {selectedMeta[0]?.explanation ? (
-        <p className="border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-          <span className="font-medium">{selectedMeta[0].label}: </span>
-          {selectedMeta[0].explanation}
-        </p>
-      ) : null}
-    </div>
+    </details>
   );
 }

@@ -10,7 +10,7 @@ import {
   LineChart,
   ResponsiveContainer,
 } from "recharts";
-import { ANALYSIS_CHART_COLORS, CHART_LINE, CHART_MARGIN } from "@/components/charts/chartTheme";
+import { CHART_LINE, CHART_MARGIN, seriesColor, seriesDash } from "@/components/charts/chartTheme";
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -97,7 +97,7 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
     <div className="mt-2 h-40 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={rows} margin={CHART_MARGIN.compact}>
-          <ThemedCartesianGrid />
+          <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis
             dataKey="date"
             minTickGap={28}
@@ -122,10 +122,11 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
               type="monotone"
               dataKey={key}
               name={labels[key] || key}
-              stroke={ANALYSIS_CHART_COLORS[i % ANALYSIS_CHART_COLORS.length]}
+              stroke={seriesColor(key, i)}
+              strokeDasharray={seriesDash(i) || undefined}
               strokeWidth={CHART_LINE.strokeWidth}
               dot={false}
-              connectNulls
+              connectNulls={false}
             />
           ))}
         </LineChart>

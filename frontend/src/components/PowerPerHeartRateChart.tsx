@@ -262,7 +262,7 @@ export default function PowerPerHeartRateChart({
           <Line
             type="monotone"
             dataKey="powerPerHR"
-            stroke={LEGACY_SERIES_COLORS.vo2}
+            stroke="#a16207"
             name="Power/Puls"
             connectNulls
           />
@@ -270,7 +270,7 @@ export default function PowerPerHeartRateChart({
             <Line
               type="monotone"
               dataKey="movingAverage"
-              stroke={LEGACY_SERIES_COLORS.form}
+              stroke={LEGACY_SERIES_COLORS.movingAverage}
               name={SERIES_LABELS.trend6m}
               strokeWidth={2}
               dot={false}
