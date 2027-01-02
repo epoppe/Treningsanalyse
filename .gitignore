@@ -298,6 +298,7 @@ test_*.py
 !backend/tests/test_app_backup.py
 !backend/tests/test_last_sync.py
 !backend/tests/test_analysis_read_cache.py
+!backend/tests/test_progress_at_hr.py
 !docs/GARMIN_PERSONAL_API.md
 !frontend/src/components/garmin/GarminPersonalPanel.test.tsx
 !ANALYTICS_METRICS.md
