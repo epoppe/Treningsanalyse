@@ -87,6 +87,8 @@ Thumbs.db
 *.test.js
 *.test.ts
 !frontend/src/lib/timelineSeries.test.ts
+!frontend/src/components/charts/chartTheme.test.ts
+!frontend/src/components/charts/plotlyTheme.test.ts
 !frontend/src/lib/nightDay.test.ts
 !frontend/src/views/NightDayView.test.tsx
 !frontend/src/components/quality/AnalysisBasisPanel.test.tsx

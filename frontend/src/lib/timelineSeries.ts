@@ -91,18 +91,31 @@ export function timelineNumericValues(
   return values;
 }
 
-/** Samme utgangspunkt som standardaksen: 0 nederst når alle verdier er positive. */
+/** Tilpasset linjeskala med padding, uten å overdrive små endringer. */
 export function autoTimelineYDomain(values: number[]): YDomain | null {
   if (values.length === 0) return null;
   const dataMin = Math.min(...values);
   const dataMax = Math.max(...values);
-  if (dataMin === dataMax) {
-    const pad = Math.abs(dataMin) * 0.05 || 1;
+  const span = dataMax - dataMin;
+  if (span === 0) {
+    const pad = Math.abs(dataMin) * 0.08 || 1;
     return [dataMin - pad, dataMax + pad];
   }
-  const span = dataMax - dataMin;
-  const min = dataMin >= 0 ? 0 : dataMin - span * 0.08;
-  const max = dataMax + span * 0.08;
+  const pad = Math.max(span * 0.14, Math.abs((dataMin + dataMax) / 2) * 0.04);
+  let min = dataMin - pad;
+  let max = dataMax + pad;
+  const minSpan = Math.max(span * 1.45, Math.abs((dataMin + dataMax) / 2) * 0.18, 1);
+  if (max - min < minSpan) {
+    const mid = (dataMin + dataMax) / 2;
+    min = mid - minSpan / 2;
+    max = mid + minSpan / 2;
+  }
+  if (dataMin < 0 && dataMax > 0) {
+    min = Math.min(min, 0);
+    max = Math.max(max, 0);
+  } else if (dataMin >= 0 && min < 0) {
+    min = 0;
+  }
   return [min, max];
 }
 
@@ -136,8 +149,16 @@ export function zoomTimelineYDomain(
   return [nextMin, nextMax];
 }
 
-export function formatTimelineYTick(value: number): string {
+export function formatTimelineYTick(value: number, unit?: string): string {
   if (!Number.isFinite(value)) return "";
+  const normalized = (unit || "").toLowerCase();
+  if (normalized.includes("min/km") || normalized.includes("s/km") || normalized.includes("sek/km") || normalized.endsWith("/km")) {
+    const seconds = normalized.includes("min") && value < 20 ? value * 60 : value;
+    const rounded = Math.round(seconds);
+    const minutes = Math.floor(rounded / 60);
+    const rest = rounded % 60;
+    return `${minutes}:${String(rest).padStart(2, "0")}`;
+  }
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
   return value

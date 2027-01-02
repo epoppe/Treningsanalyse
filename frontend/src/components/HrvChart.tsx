@@ -52,7 +52,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
       <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-md">
         <p className="font-semibold text-slate-900">{format(parseISO(label), 'dd.MM.yyyy')}</p>
         <p className="text-slate-600">HRV (natt gj.snitt): <span className="font-medium text-red-600">{data.last_night_avg} ms</span></p>
-        <p className="text-slate-600">7-dagers snitt: <span className="font-medium text-blue-600">{data.rolling_avg_7d?.toFixed(1)} ms</span></p>
+        <p className="text-slate-600">7-dagers snitt: <span className="font-medium" style={{ color: LEGACY_SERIES_COLORS.movingAverage }}>{data.rolling_avg_7d?.toFixed(1)} ms</span></p>
         <p className="text-slate-600">Baseline (balansert): {data.baseline_balanced_lower} – {data.baseline_balanced_upper} ms</p>
         {data.status && <p className="mt-1 text-slate-700">Status: <span className="font-semibold">{data.status}</span></p>}
       </div>
@@ -254,7 +254,7 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
             dataKey="last_night_avg"
             stroke="none"
             strokeWidth={0}
-            dot={{ fill: LEGACY_SERIES_COLORS.vo2, strokeWidth: 1, r: 2.5 }}
+            dot={{ fill: "#dc2626", strokeWidth: 1, r: 2.5 }}
             name="HRV (natt gj.snitt)"
             connectNulls={false}
           />
@@ -264,8 +264,8 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
             <Line
               type="monotone"
               dataKey="rolling_avg_7d"
-              stroke={LEGACY_SERIES_COLORS.ctl}
-              strokeWidth={3}
+              stroke={LEGACY_SERIES_COLORS.movingAverage}
+              strokeWidth={2.5}
               dot={false}
               name="7-dagers snitt"
               connectNulls={false}
@@ -305,10 +305,10 @@ export default function HrvChart({ data, title, subtitle }: HrvChartProps) {
               if (!row) return [];
               const lines = [{ text: format(parseISO(row.date), 'dd.MM.yyyy'), color: '#0f172a' }];
               if (row.last_night_avg != null) {
-                lines.push({ text: `HRV: ${row.last_night_avg} ms`, color: LEGACY_SERIES_COLORS.vo2 });
+                lines.push({ text: `HRV: ${row.last_night_avg} ms`, color: "#dc2626" });
               }
               if (showTrend && row.rolling_avg_7d != null) {
-                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)} ms`, color: LEGACY_SERIES_COLORS.ctl });
+                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)} ms`, color: LEGACY_SERIES_COLORS.movingAverage });
               }
               return lines;
             })()}

@@ -229,7 +229,9 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
           />
           <ThemedLegend
             formatter={(value) =>
-              value === 'movingAverage' ? SERIES_LABELS.movingAverage : cadenceDef.displayName
+              value === 'movingAverage' || value === SERIES_LABELS.movingAverage
+                ? SERIES_LABELS.movingAverage
+                : cadenceDef.displayName
             }
           />
           <Line
@@ -245,7 +247,8 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
             <Line
               type="monotone"
               dataKey="movingAverage"
-              stroke={LEGACY_SERIES_COLORS.vo2}
+              stroke={LEGACY_SERIES_COLORS.movingAverage}
+              strokeWidth={2}
               name={SERIES_LABELS.movingAverage}
               dot={false}
               activeDot={{ r: 4 }}
@@ -274,7 +277,7 @@ export default function CadenceChart({ activities, title, timeFilter }: CadenceC
                     ...(showTrend
                       ? [{
                         text: `${SERIES_LABELS.movingAverage}: ${formatCadence(hoverRow.movingAverage)}`,
-                        color: LEGACY_SERIES_COLORS.vo2,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
                       }]
                       : []),
                   ]}

@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip } from "recharts";
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip } from "recharts";
 import {
   CHART_GRID,
   CHART_LEGEND,
@@ -54,7 +54,7 @@ function DayTooltip({ day, metrics }: { day?: TrainingStressDailyPoint; metrics:
   );
 }
 
-function DailyChart({ data, metrics }: ChartProps & { metrics: Metric[] }) {
+function DailyChart({ data, metrics, showZeroLine = false }: ChartProps & { metrics: Metric[]; showZeroLine?: boolean }) {
   const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const hoverDay = hoverKey ? data.find((day) => day.date === hoverKey) : undefined;
   // Enkeltstående dager mellom to hull er usynlige med bare linjer.
@@ -72,23 +72,43 @@ function DailyChart({ data, metrics }: ChartProps & { metrics: Metric[] }) {
           tickFormatter={(date) => formatChartAxisDate(date, data.length > 365 ? "monthYear" : "dayMonth")}
         />
         <ThemedYAxis width={36} />
+        {showZeroLine ? <ReferenceLine y={0} stroke="#334155" strokeDasharray="4 3" /> : null}
         <Tooltip
           filterNull={false}
           content={({ payload }) => <DayTooltip day={payload?.[0]?.payload} metrics={metrics} />}
         />
         <Legend {...CHART_LEGEND} />
-        {metrics.map((metric) => (
-          <Line
-            key={metric}
-            dataKey={metric}
-            name={labels[metric]}
-            stroke={LEGACY_SERIES_COLORS[metric]}
-            strokeWidth={metric === "tss" ? 1 : 2}
-            dot={dot}
-            connectNulls={false}
-            isAnimationActive={false}
-          />
-        ))}
+        {metrics.map((metric) => {
+          if (metric === "tss") {
+            const tssColor = LEGACY_SERIES_COLORS.tss;
+            return (
+              <Line
+                key={metric}
+                dataKey={metric}
+                name={labels[metric]}
+                stroke="none"
+                strokeWidth={0}
+                dot={{ r: data.length > 365 ? 2 : 2.5, fill: tssColor, strokeWidth: 0 }}
+                activeDot={{ r: 4, fill: tssColor }}
+                legendType="circle"
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            );
+          }
+          return (
+            <Line
+              key={metric}
+              dataKey={metric}
+              name={labels[metric]}
+              stroke={LEGACY_SERIES_COLORS[metric]}
+              strokeWidth={2}
+              dot={dot}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          );
+        })}
         <ChartHoverGuide
           hoverKey={hoverKey}
           plotLeft={CHART_MARGIN.compact.left + 36}
@@ -129,7 +149,7 @@ export const TrainingFormChart = memo(function TrainingFormChart({ data }: Chart
       subtitle="Når balansen er negativ, er den kortsiktige belastningen høyere enn den langsiktige."
       heightClassName="h-[320px]"
     >
-      <DailyChart data={data} metrics={["form"]} />
+      <DailyChart data={data} metrics={["form"]} showZeroLine />
     </ChartShell>
   );
 });

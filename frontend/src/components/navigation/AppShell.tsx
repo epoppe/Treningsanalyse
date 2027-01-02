@@ -192,7 +192,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-2 md:px-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-2 md:px-4">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
               Treningscockpit
@@ -243,7 +243,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <SyncNowBar />
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-4 md:px-4 md:pb-8">{children}</main>
+      <main className="mx-auto max-w-7xl px-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-3 md:px-4 md:pb-6">{children}</main>
 
       <nav
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"

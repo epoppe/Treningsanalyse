@@ -11,7 +11,7 @@ import {
   Line,
   ResponsiveContainer,
 } from 'recharts';
-import { CHART_MARGIN, chartColor } from '@/components/charts/chartTheme';
+import { CHART_MARGIN, SERIES_COLORS, chartColor } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -473,7 +473,7 @@ export default function StressPage() {
                   <Line
                     type="monotone"
                     dataKey="movingAverage7d"
-                    stroke={chartColor(2)}
+                    stroke={SERIES_COLORS.movingAverage}
                     strokeWidth={2.5}
                     dot={false}
                     name={SERIES_LABELS.rollingAvg7d}
@@ -488,7 +488,7 @@ export default function StressPage() {
                     if (!row) return [];
                     const lines = [{ text: row.date, color: '#0f172a' }];
                     if (row.stress_level != null) lines.push({ text: `Stress: ${Number(row.stress_level).toFixed(0)}`, color: chartColor(1) });
-                    if (showTrend && row.movingAverage7d != null) lines.push({ text: `7-dagers snitt: ${Number(row.movingAverage7d).toFixed(1)}`, color: chartColor(2) });
+                    if (showTrend && row.movingAverage7d != null) lines.push({ text: `7-dagers snitt: ${Number(row.movingAverage7d).toFixed(1)}`, color: SERIES_COLORS.movingAverage });
                     return lines;
                   })()}
                 />
@@ -534,9 +534,8 @@ export default function StressPage() {
                   <Line 
                     type="monotone" 
                     dataKey="movingAverage7dTime" 
-                    stroke="#3b82f6" 
-                    strokeWidth={2}
-                    strokeDasharray="5 5"
+                    stroke={SERIES_COLORS.movingAverage} 
+                    strokeWidth={2.5}
                     dot={false}
                     name={SERIES_LABELS.rollingAvg7d}
                   />
@@ -553,7 +552,7 @@ export default function StressPage() {
                       { text: `Hviletid: ${formatTime(row.rest_time)}`, color: '#10b981' },
                     ];
                     if (showTrend && row.movingAverage7dTime != null) {
-                      lines.push({ text: `7-dagers snitt: ${formatTime(row.movingAverage7dTime)}`, color: '#3b82f6' });
+                      lines.push({ text: `7-dagers snitt: ${formatTime(row.movingAverage7dTime)}`, color: SERIES_COLORS.movingAverage });
                     }
                     return lines;
                   })()}

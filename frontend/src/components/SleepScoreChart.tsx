@@ -7,7 +7,7 @@ import {
 } from 'recharts';
 import {
   CHART_MARGIN,
-  LEGACY_SERIES_COLORS,
+  SERIES_COLORS,
 } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
@@ -203,7 +203,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
             dataKey="overall_score"
             stroke="none"
             strokeWidth={0}
-            dot={{ fill: LEGACY_SERIES_COLORS.vo2, strokeWidth: 1, r: 2.5 }}
+            dot={{ fill: "#dc2626", strokeWidth: 1, r: 2.5 }}
             name="Søvnscore"
             connectNulls={false}
           />
@@ -213,7 +213,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
             <Line
               type="monotone"
               dataKey="rolling_avg_7d"
-              stroke={LEGACY_SERIES_COLORS.ctl}
+              stroke={SERIES_COLORS.movingAverage}
               strokeWidth={3}
               dot={false}
               name="7-dagers snitt"
@@ -228,10 +228,10 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
               if (!row) return [];
               const lines = [{ text: format(parseISO(row.date), 'dd.MM.yyyy'), color: '#0f172a' }];
               if (row.overall_score != null) {
-                lines.push({ text: `Søvnscore: ${row.overall_score}`, color: LEGACY_SERIES_COLORS.vo2 });
+                lines.push({ text: `Søvnscore: ${row.overall_score}`, color: "#dc2626" });
               }
               if (showTrend && row.rolling_avg_7d != null) {
-                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)}`, color: LEGACY_SERIES_COLORS.ctl });
+                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)}`, color: SERIES_COLORS.movingAverage });
               }
               return lines;
             })()}

@@ -33,7 +33,12 @@ it('viser ekte nullverdier, men bryter alle fire kurver ved ukjente og ufullsten
   );
   const lines = container.querySelectorAll('.recharts-line');
   expect(lines).toHaveLength(4);
-  lines.forEach((line) => {
+  const tssLine = [...lines].find((line) => line.querySelector('path.recharts-line-curve')?.getAttribute('stroke') === 'none'
+    || line.querySelector('circle.recharts-line-dot')?.getAttribute('fill') === '#16a34a');
+  expect(tssLine).toBeTruthy();
+  expect(tssLine?.querySelectorAll('circle.recharts-line-dot')).toHaveLength(5);
+  expect(tssLine?.querySelector('circle.recharts-line-dot')?.getAttribute('fill')).toBe('#16a34a');
+  [...lines].filter((line) => line !== tssLine).forEach((line) => {
     const path = line.querySelector('path.recharts-line-curve')?.getAttribute('d');
     expect(path?.match(/M/g)).toHaveLength(3);
     expect(line.querySelectorAll('circle.recharts-line-dot')).toHaveLength(5);

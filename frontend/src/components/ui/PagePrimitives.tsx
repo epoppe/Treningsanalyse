@@ -14,15 +14,15 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 space-y-1">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0">
         {eyebrow ? (
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">{eyebrow}</p>
         ) : null}
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900 md:text-2xl">{title}</h1>
         {description ? <p className="text-sm text-slate-600">{description}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }
@@ -38,18 +38,38 @@ export function SectionHeader({ title, description }: { title: string; descripti
 
 export function MetricCard({ label, value, hint }: { label: string; value: React.ReactNode; hint?: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm">
+    <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 shadow-sm">
       <p className="text-xs text-slate-500">
         {label}
         {hint}
       </p>
-      <p className="mt-1 text-lg font-semibold tabular-nums text-slate-900">{value}</p>
+      <p className="text-base font-semibold tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }
 
 export function MetricGrid({ children }: { children: React.ReactNode }) {
-  return <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{children}</div>;
+  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{children}</div>;
+}
+
+export function CompactSummary({
+  summary,
+  detailsLabel = "Vis detaljer",
+  children,
+}: {
+  summary: React.ReactNode;
+  detailsLabel?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+      <summary className="cursor-pointer text-sm text-slate-700">
+        <span>{summary}</span>
+        <span className="ml-2 font-medium text-slate-900 underline">{detailsLabel}</span>
+      </summary>
+      <div className="mt-2 text-sm text-slate-700">{children}</div>
+    </details>
+  );
 }
 
 export function StatusBadge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "warn" | "ok" }) {
@@ -97,7 +117,7 @@ export function LoadingState({ label = "Laster…" }: { label?: string }) {
 }
 
 export function FilterBar({ children }: { children: React.ReactNode }) {
-  return <div className="flex max-w-full flex-wrap gap-2">{children}</div>;
+  return <div className="flex max-w-full flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">{children}</div>;
 }
 
 export function TabNavigation({

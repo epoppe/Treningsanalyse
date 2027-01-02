@@ -9,7 +9,7 @@ import {
 import {
   CHART_BAR,
   CHART_MARGIN,
-  chartColor,
+  SERIES_COLORS,
 } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
@@ -62,6 +62,7 @@ function normalizeMetricValue(metric: ActivityChartProps['metric'], raw: number)
 
 function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: ActivityChartProps) {
   const def = getMetricDefinition(METRIC_KEYS[metric]);
+  const seriesFill = metric === "distance" ? SERIES_COLORS.pace : metric === "duration" ? SERIES_COLORS.cadence : SERIES_COLORS.baseline;
   const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (activities.length === 0) {
@@ -206,7 +207,7 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
           />
           <Bar
             dataKey={metric}
-            fill={chartColor(0)}
+            fill={seriesFill}
             name={def.displayName}
             radius={CHART_BAR.radius}
           />
@@ -218,7 +219,7 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
               if (!row || row[metric] == null) return [];
               return [
                 { text: String(row.date), color: '#0f172a' },
-                { text: `${def.displayName}: ${formatWithUnit(Number(row[metric]), def.unit, def.decimals ?? 1)}`, color: chartColor(0) },
+                { text: `${def.displayName}: ${formatWithUnit(Number(row[metric]), def.unit, def.decimals ?? 1)}`, color: seriesFill },
               ];
             })()}
           />

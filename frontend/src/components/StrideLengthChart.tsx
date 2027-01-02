@@ -225,7 +225,7 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
             type="monotone" 
             dataKey="movingAverage" 
             name={SERIES_LABELS.trend4p} 
-            stroke={LEGACY_SERIES_COLORS.form} 
+            stroke={LEGACY_SERIES_COLORS.movingAverage} 
             strokeWidth={2}
             dot={false}
             connectNulls
@@ -254,7 +254,7 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
                     ...(showTrend
                       ? [{
                         text: `${SERIES_LABELS.trend4p}: ${formatStride(hoverRow.movingAverage)}`,
-                        color: LEGACY_SERIES_COLORS.form,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
                       }]
                       : []),
                   ]}

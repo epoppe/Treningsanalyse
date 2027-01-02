@@ -348,7 +348,7 @@ export default function RunningEconomyChart({
             <Line
               type="monotone"
               dataKey="movingAverage"
-              stroke={LEGACY_SERIES_COLORS.form}
+              stroke={LEGACY_SERIES_COLORS.movingAverage}
               name={SERIES_LABELS.trend6m}
               strokeWidth={2}
               dot={false}
@@ -379,7 +379,7 @@ export default function RunningEconomyChart({
                     ...(showTrend
                       ? [{
                         text: `${SERIES_LABELS.trend6m}: ${formatEconomyValue(hoverRow.movingAverage)}`,
-                        color: LEGACY_SERIES_COLORS.form,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
                       }]
                       : []),
                   ]}

@@ -276,7 +276,7 @@ export default function PowerPerHeartRateChart({
           <Line
             type="monotone"
             dataKey="powerPerHR"
-            stroke={LEGACY_SERIES_COLORS.vo2}
+            stroke="#a16207"
             name="Power/Puls"
             connectNulls
             activeDot={{ r: 4 }}
@@ -285,7 +285,7 @@ export default function PowerPerHeartRateChart({
             <Line
               type="monotone"
               dataKey="movingAverage"
-              stroke={LEGACY_SERIES_COLORS.form}
+              stroke={LEGACY_SERIES_COLORS.movingAverage}
               name={SERIES_LABELS.trend6m}
               strokeWidth={2}
               dot={false}
@@ -311,12 +311,12 @@ export default function PowerPerHeartRateChart({
                     },
                     {
                       text: `${powerDef.displayName}: ${formatPower(hoverRow.powerPerHR)}`,
-                      color: LEGACY_SERIES_COLORS.vo2,
+                      color: "#a16207",
                     },
                     ...(showTrend
                       ? [{
                         text: `${SERIES_LABELS.trend6m}: ${formatPower(hoverRow.movingAverage)}`,
-                        color: LEGACY_SERIES_COLORS.form,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
                       }]
                       : []),
                   ]}

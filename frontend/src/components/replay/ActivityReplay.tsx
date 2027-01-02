@@ -808,7 +808,7 @@ const ReplayChart = memo(function ReplayChart({
               if (Number.isFinite(time)) onSeek(time);
             }}
           >
-            <CartesianGrid />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="time" tickFormatter={(value) => formatClock(Number(value))} minTickGap={24} />
             <YAxis width={48} />
             <Tooltip labelFormatter={(value) => formatClock(Number(value))} />

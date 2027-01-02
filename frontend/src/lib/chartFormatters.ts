@@ -37,10 +37,34 @@ export function formatChartNumber(value: number, decimals = 1): string {
   }).format(value);
 }
 
+/** Tempo as m:ss/km. Values above 20 are treated as seconds per km. */
+export function formatPaceTick(value: number, unit = ""): string {
+  if (!Number.isFinite(value) || value <= 0) return "—";
+  const seconds = /min/i.test(unit) && value < 20 ? value * 60 : value;
+  const rounded = Math.round(seconds);
+  const minutes = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+export function isPaceUnit(unit?: string): boolean {
+  const value = (unit || "").toLowerCase();
+  return value.includes("min/km") || value.includes("s/km") || value.includes("sek/km") || value.includes("/km");
+}
+
 export function formatWithUnit(value: number, unit: string, decimals = 1): string {
+  if (isPaceUnit(unit)) {
+    return `${formatPaceTick(value, unit)}/km`;
+  }
   const formatted = formatChartNumber(value, decimals);
   if (!unit) return formatted;
   return `${formatted} ${unit}`;
+}
+
+export function formatChartTick(value: number, unit?: string, decimals = 1): string {
+  if (!Number.isFinite(value)) return "";
+  if (isPaceUnit(unit)) return formatPaceTick(value, unit);
+  return formatChartNumber(value, decimals);
 }
 
 /** Recharts Y-axis label props helper — needs ~52px left margin to stay visible. */
