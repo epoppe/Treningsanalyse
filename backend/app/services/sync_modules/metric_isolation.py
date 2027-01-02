@@ -32,6 +32,16 @@ MAX_METRIC_ATTEMPTS = 3
 METRIC_RETRY_DELAY = timedelta(hours=1)
 METRIC_CONFIDENCE_WINDOW = timedelta(days=7)
 ALGORITHM_VERSION = "isolated-v2"
+_MISSING_POWER_MARKERS = (
+    "Insufficient data points for power calculation",
+    "No FIT data available for this activity",
+    "Missing required data columns for power calculation",
+)
+
+
+def _missing_power_input(error: object) -> bool:
+    text = str(error or "")
+    return any(marker in text for marker in _MISSING_POWER_MARKERS)
 
 _RESULT_FLAGS = (
     "tss_calculated",
@@ -323,6 +333,19 @@ def _state_meta(state) -> dict:
         if str(key) not in retries:
             category = "timeout" if key in timeouts else "calculation_error"
             retries[str(key)] = _retry_record({}, legacy_time, category, None)
+    # Manglende power-grunnlag ble tidligere lagret som beregningsfeil og
+    # ble derfor prøvd på nytt ved hver synk, selv etter karantene ved versjonsbytte.
+    for key, record in list(retries.items()):
+        if not isinstance(record, dict) or not _missing_power_input(record.get("last_error")):
+            continue
+        if record.get("error_category") == "missing_data" and record.get("status") == "missing_data":
+            continue
+        migrated = dict(record)
+        migrated["status"] = "missing_data"
+        migrated["error_category"] = "missing_data"
+        migrated["quarantined"] = False
+        migrated["next_retry_at"] = None
+        retries[key] = migrated
     meta["retry_by_activity_id"] = retries
     if meta.get("snapshot_timed_out") or meta.get("snapshot_failed"):
         meta["snapshot_failed"] = True
@@ -727,7 +750,14 @@ class IsolatedMetricCalculator:
             result = dict(payload)
             result["activity_id"] = activity_id
             result.setdefault("timed_out", False)
-            errors = result.get("errors") or []
+            errors = list(result.get("errors") or [])
+            missing_power = [error for error in errors if _missing_power_input(error)]
+            if missing_power and len(missing_power) == len(errors):
+                reasons = list(result.get("skip_reasons") or [])
+                reasons.extend(missing_power)
+                result["skip_reasons"] = reasons
+                result["errors"] = []
+                errors = []
             category = result.get("error_category")
             if result["timed_out"]:
                 category = "timeout"

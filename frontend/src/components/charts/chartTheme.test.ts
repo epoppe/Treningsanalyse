@@ -1,4 +1,4 @@
-import { SERIES_COLORS, seriesColor, seriesDash, seriesKind, seriesShade } from "./chartTheme";
+import { SERIES_COLORS, seriesColor, seriesDash, seriesKind, seriesShade, yearComparisonColors } from "./chartTheme";
 
 describe("semantic chart colors", () => {
   it("keeps heart rate red regardless of series order", () => {
@@ -29,5 +29,12 @@ describe("semantic chart colors", () => {
     expect(seriesShade(SERIES_COLORS.heartRate, 1)).not.toBe(SERIES_COLORS.heartRate);
     expect(seriesDash(0)).toBe("");
     expect(seriesDash(1)).toBeTruthy();
+  });
+
+  it("gives year comparisons distinct hues and keeps pulse red reserved", () => {
+    const twoYears = yearComparisonColors(2);
+    expect(twoYears[0]).not.toBe(twoYears[1]);
+    expect(new Set(yearComparisonColors(6)).size).toBe(6);
+    expect(yearComparisonColors(6)).not.toContain(SERIES_COLORS.heartRate);
   });
 });

@@ -29,6 +29,8 @@ const nextConfig = {
   },
   experimental: {
     optimizePackageImports: ['@tremor/react', 'recharts'],
+    // Treningsrespons kan bruke mer enn 30 s når flere analyser starter samtidig.
+    proxyTimeout: 120000,
   },
   webpack: (config) => {
     config.resolve.fallback = {

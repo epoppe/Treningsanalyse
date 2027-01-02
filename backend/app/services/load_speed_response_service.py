@@ -10,8 +10,11 @@ from datetime import date, timedelta
 from statistics import median
 from typing import Any, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..database.models.activity import Activity
+from .analysis_read_cache import cached_analysis, database_cache_token
 from .individual_load_range_service import analyze_individual_load_ranges
 from .load_dose_response_service import analyze_load_dose_response
 from .segment_hr_history_service import ALLOWED_HISTORY_MONTHS
@@ -320,6 +323,36 @@ def load_speed_response(
     if target not in TARGET_HEART_RATES_BPM:
         raise ValueError("target_hr_bpm må være 120, 130, 140, 150, 160 eller 170")
 
+    if history is None:
+        stamp = db.query(
+            func.count(Activity.activity_id),
+            func.max(Activity.start_time),
+            func.sum(Activity.duration),
+            func.sum(Activity.average_heart_rate),
+            func.sum(Activity.training_stress_score),
+        ).one()
+        key = (
+            "load-speed",
+            database_cache_token(db),
+            as_of.isoformat(),
+            months,
+            target,
+            tuple(stamp),
+        )
+        return cached_analysis(
+            key,
+            lambda: _load_speed_response(db, as_of, months, target, history),
+        )
+    return _load_speed_response(db, as_of, months, target, history)
+
+
+def _load_speed_response(
+    db: Session,
+    as_of: date,
+    months: int,
+    target: float,
+    history: Optional[list],
+) -> dict[str, Any]:
     window = history_window(as_of, months)
     blocks = analysis_blocks(window["start"], window["end"])
     observations = load_speed_observations(db, as_of, window["start"], window["end"])["observations"]
