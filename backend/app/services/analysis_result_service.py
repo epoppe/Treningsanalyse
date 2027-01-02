@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..database.models.analysis_result_snapshot import AnalysisResultSnapshot
@@ -20,6 +21,7 @@ from .analysis_compute import (
 )
 from .coaching_job_runner import RUNNER
 from .dashboard_data_version import MODEL_VERSION, collect_versions
+from .result_publish import ResultPublishError, StaleResultError, publish_missing_error
 
 MAX_STORED_PER_KIND = 40
 
@@ -74,15 +76,8 @@ class AnalysisResultService:
         wait: bool = False,
         retry: bool = False,
     ) -> Dict[str, Any]:
-        try:
-            versions = collect_versions(self.db)
-            ready = self.matching(kind, cache_key, versions["data_version"])
-        except Exception:
-            if wait:
-                return self.compute_and_store(
-                    {**spec, "cache_key": cache_key, "result_kind": kind, "versions": {"data_version": "unversioned"}}
-                )
-            raise
+        versions = collect_versions(self.db)
+        ready = self.matching(kind, cache_key, versions["data_version"])
         if ready and isinstance(ready.payload, dict):
             payload = dict(ready.payload)
             payload["analysis_status"] = "READY"
@@ -91,9 +86,6 @@ class AnalysisResultService:
             payload["last_successful_at"] = _iso(ready.calculated_at)
             payload["job_id"] = ready.job_id
             return payload
-
-        if wait:
-            return self.compute_and_store({**spec, "versions": versions, "cache_key": cache_key, "result_kind": kind})
 
         previous = self.latest(kind, cache_key)
         job_key = f"{kind}|{cache_key}|{versions['data_version']}"
@@ -121,6 +113,19 @@ class AnalysisResultService:
                 family=family,
             )
 
+        if wait and job.status in {"PENDING", "RUNNING", "RETRYING"}:
+            RUNNER.wait(job)
+            job = RUNNER.get(job_key) or job
+            ready = self.matching(kind, cache_key, versions["data_version"])
+            if ready and isinstance(ready.payload, dict):
+                payload = dict(ready.payload)
+                payload["analysis_status"] = "READY"
+                payload["cache_status"] = "computed"
+                payload["data_version"] = versions["data_version"]
+                payload["last_successful_at"] = _iso(ready.calculated_at)
+                payload["job_id"] = ready.job_id or job.job_id
+                return payload
+
         if job.status == "COMPLETE":
             ready = self.matching(kind, cache_key, versions["data_version"])
             if ready and ready.payload:
@@ -130,6 +135,7 @@ class AnalysisResultService:
                 payload["last_successful_at"] = _iso(ready.calculated_at)
                 payload["job_id"] = job.job_id
                 return payload
+            job.error_type = job.error_type or "ResultNotPublished"
 
         status = {
             "PENDING": "QUEUED",
@@ -138,6 +144,7 @@ class AnalysisResultService:
             "FAILED": "FAILED",
             "TIMEOUT": "TIMEOUT",
             "CANCELLED": "MISSING",
+            "COMPLETE": "FAILED",
         }.get(job.status, "REFRESHING")
         if previous and previous.payload and status in {"QUEUED", "REFRESHING", "FAILED", "TIMEOUT"}:
             stale = dict(previous.payload)
@@ -149,6 +156,7 @@ class AnalysisResultService:
                     "last_successful_at": _iso(previous.calculated_at),
                     "data_version": versions["data_version"],
                     "error": self._error_payload(job) if status in {"FAILED", "TIMEOUT"} else None,
+                    "result_data_version": previous.data_version,
                 }
             )
             return stale
@@ -179,6 +187,25 @@ class AnalysisResultService:
             }
         job = RUNNER.get(f"{kind}|{cache_key}|{versions['data_version']}")
         previous = self.latest(kind, cache_key)
+        if job is not None and job.status == "COMPLETE":
+            ready = self.matching(kind, cache_key, versions["data_version"])
+            if ready and ready.payload:
+                return {
+                    "analysis_status": "READY",
+                    "cache_status": "hit",
+                    "job_id": ready.job_id,
+                    "last_successful_at": _iso(ready.calculated_at),
+                    "data_version": versions["data_version"],
+                }
+            return {
+                "analysis_status": "FAILED",
+                "cache_status": "stale" if previous else "miss",
+                "job_id": job.job_id,
+                "last_successful_at": _iso(previous.calculated_at) if previous else None,
+                "data_version": versions["data_version"],
+                "error_type": "ResultNotPublished",
+                "error": publish_missing_error(),
+            }
         if job is None:
             return {
                 "analysis_status": "MISSING" if previous is None else "STALE",
@@ -201,10 +228,7 @@ class AnalysisResultService:
         versions = spec.get("versions") or collect_versions(self.db)
         kind = spec.get("result_kind") or spec.get("analysis_kind")
         cache_key = spec["cache_key"]
-        try:
-            existing = self.matching(kind, cache_key, versions["data_version"])
-        except Exception:
-            existing = None
+        existing = self.matching(kind, cache_key, versions["data_version"])
         if existing and isinstance(getattr(existing, "payload", None), dict):
             return dict(existing.payload)
         if kind == "development":
@@ -225,22 +249,11 @@ class AnalysisResultService:
             )
         else:
             raise ValueError(f"ukjent analyse: {kind}")
-        try:
-            current = collect_versions(self.db)
-        except Exception:
-            stored = dict(payload)
-            stored["analysis_status"] = "READY"
-            stored["cache_status"] = "computed"
-            return stored
+        current = collect_versions(self.db)
         if current["data_version"] != versions["data_version"]:
-            return dict(payload)
-        try:
-            latest = self.latest(kind, cache_key)
-        except Exception:
-            stored = dict(payload)
-            stored["analysis_status"] = "READY"
-            stored["cache_status"] = "computed"
-            return stored
+            raise StaleResultError("datagrunnlaget endret seg før publisering")
+        latest = self.latest(kind, cache_key)
+        previous_snapshot = latest
         generation = 1 if latest is None else int(getattr(latest, "generation", 0) or 0) + 1
         if latest is not None and getattr(latest, "status", None) == "READY":
             latest.status = "STALE"
@@ -271,17 +284,66 @@ class AnalysisResultService:
         try:
             self.db.add(row)
             self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            stored_row = self.matching(kind, cache_key, versions["data_version"])
+            if stored_row and isinstance(stored_row.payload, dict):
+                stored = dict(stored_row.payload)
+                stored["analysis_status"] = "READY"
+                stored["cache_status"] = "hit"
+                stored["last_successful_at"] = _iso(stored_row.calculated_at)
+                return stored
+            raise ResultPublishError("kunne ikke lagre analyseresultatet")
+        except SQLAlchemyError as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre analyseresultatet") from exc
+        except Exception as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre analyseresultatet") from exc
+        try:
             self._trim(kind)
         except Exception:
             self.db.rollback()
-            stored = dict(payload)
-            stored["analysis_status"] = "READY"
-            stored["cache_status"] = "computed"
-            return stored
+        if kind == "development" and previous_snapshot is not None and isinstance(previous_snapshot.payload, dict):
+            try:
+                from .change_explanation_service import development_headline, publish_change
+
+                before = development_headline(previous_snapshot.payload)
+                after = development_headline(payload)
+                publish_change(
+                    self.db,
+                    result_type="form_development",
+                    result_id=cache_key,
+                    idempotency_key=f"development:{cache_key}:{previous_snapshot.snapshot_id}:{row.snapshot_id}",
+                    previous_version=previous_snapshot.data_version,
+                    new_version=row.data_version,
+                    previous_value=before.get("value"),
+                    new_value=after.get("value"),
+                    previous_text=before.get("label"),
+                    new_text=after.get("label"),
+                    unit=after.get("unit") or before.get("unit"),
+                    period=spec.get("period"),
+                    previous_period=previous_snapshot.period,
+                    analysis_start=start,
+                    analysis_end=end,
+                    as_of=end,
+                    calculated_at=row.calculated_at,
+                    previous_calculated_at=previous_snapshot.calculated_at,
+                    previous_algorithm=previous_snapshot.algorithm_version,
+                    new_algorithm=row.algorithm_version,
+                    previous_model=previous_snapshot.model_version,
+                    new_model=row.model_version,
+                    generation=generation,
+                    latest_generation=int(getattr(self.latest(kind, cache_key), "generation", generation) or generation),
+                    commit=True,
+                )
+            except Exception:
+                self.db.rollback()
         stored = dict(payload)
         stored["analysis_status"] = "READY"
         stored["cache_status"] = "computed"
         stored["last_successful_at"] = _iso(row.calculated_at)
+        stored["job_id"] = row.job_id
         return stored
 
     def _trim(self, kind: str) -> None:
@@ -298,6 +360,8 @@ class AnalysisResultService:
 
     @staticmethod
     def _error_payload(job) -> Dict[str, Any]:
+        if job.error_type == "ResultNotPublished" or job.status == "COMPLETE":
+            return publish_missing_error()
         timeout = job.status == "TIMEOUT" or job.error_type == "JobTimeout"
         return {
             "code": "ANALYSIS_TIMEOUT" if timeout else "ANALYSIS_CALCULATION_FAILED",

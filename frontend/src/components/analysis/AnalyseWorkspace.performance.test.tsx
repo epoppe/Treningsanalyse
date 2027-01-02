@@ -1,27 +1,29 @@
 import { render, screen } from "@testing-library/react";
-import AnalyseWorkspace from "@/app/analyse/AnalyseWorkspace";
+import { AnalyseHub } from "@/components/analysis/AnalyseHub";
+import { AnalysisAreaPage } from "@/components/analysis/AnalysisAreaPage";
 
 const development = jest.fn((..._args: unknown[]) => ({ data: { domains: [] }, isLoading: false, isError: false, isFetching: false, refetch: jest.fn() }));
 const comparison = jest.fn((..._args: unknown[]) => ({ data: null, isLoading: false }));
 const intensity = jest.fn((..._args: unknown[]) => ({ data: null }));
 const duration = jest.fn((..._args: unknown[]) => ({ data: null }));
 const backtrace = jest.fn((..._args: unknown[]) => ({ data: null }));
+let search = "";
 
 jest.mock("next/dynamic", () => () => {
   const Dummy = () => <div>Dynamisk panel</div>;
   return Dummy;
 });
 
-jest.mock("next/link", () => ({
-  __esModule: true,
-  default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
+jest.mock("next/navigation", () => ({
+  usePathname: () => "/analyse/form",
+  useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 jest.mock("@/components/analysis/AnalysisShell", () => ({
   AnalysisFiltersBar: () => <div>Filter</div>,
-  AnalysisTabs: () => <div>Faner</div>,
   useAnalysisUrlState: () => ({
-    state: { tab: "utvikling", period: "90d", metrics: ["fitness.ctl"], from: null, to: null, backtrace: "fitness.ctl", week: null, outcome: "fitness.ctl" },
+    state: { tab: "utvikling", period: "90d", metrics: ["fitness.ctl"], metricsExplicit: true, from: null, to: null, backtrace: "fitness.ctl", week: null, outcome: "fitness.ctl" },
     setParams: jest.fn(),
   }),
 }));
@@ -45,14 +47,25 @@ jest.mock("@/hooks/useAnalysisWorkspace", () => ({
 }));
 
 describe("Analyse ytelse", () => {
+  beforeEach(() => {
+    search = "";
+    development.mockClear();
+    comparison.mockClear();
+    intensity.mockClear();
+    duration.mockClear();
+    backtrace.mockClear();
+  });
+
   it("viser forståelig ingress uten MCP-katalogtekst", () => {
-    render(<AnalyseWorkspace />);
-    expect(screen.getByText(/Se hvordan treningen, restitusjonen og prestasjonene dine utvikler seg over tid/)).toBeInTheDocument();
+    render(<AnalyseHub />);
+    expect(screen.getByText(/Velg spørsmålet du vil undersøke/)).toBeInTheDocument();
     expect(screen.queryByText(/MCP-katalogen/)).not.toBeInTheDocument();
+    expect(screen.getByText("Blir jeg bedre?")).toBeInTheDocument();
   });
 
   it("starter ikke avanserte kall før panelene åpnes", () => {
-    render(<AnalyseWorkspace />);
+    search = "visning=utvikling";
+    render(<AnalysisAreaPage areaId="form" />);
     expect(comparison).toHaveBeenCalledWith(expect.anything(), false, undefined);
     expect(intensity).toHaveBeenCalledWith(expect.anything(), false, undefined);
     expect(duration).toHaveBeenCalledWith(expect.anything(), false, undefined);

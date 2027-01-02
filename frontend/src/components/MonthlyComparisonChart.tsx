@@ -18,6 +18,7 @@ import {
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
 import { axisLabelProps, formatWithUnit } from '@/lib/chartFormatters';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import { Activity } from '../types';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -37,6 +38,7 @@ const monthNames = [
 export default function MonthlyComparisonChart({ activities, metric, title, useServerSummaries = true, activityTypes = [] }: MonthlyComparisonChartProps) {
   const [serverData, setServerData] = useState<any[] | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const years = useMemo(() => {
     const currentYear = new Date().getFullYear();
     return Array.from({ length: currentYear - 2022 + 1 }, (_, index) => 2022 + index);
@@ -172,12 +174,12 @@ export default function MonthlyComparisonChart({ activities, metric, title, useS
       {showNoData ? (
         <p className="text-sm text-slate-500">Ingen data å vise for denne perioden.</p>
       ) : (
-        <div className="h-[320px]">
+        <div className="h-[320px]" onMouseLeave={clearHover}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={finalChartData} margin={CHART_MARGIN.labeled}>
-            <ThemedCartesianGrid vertical={false} />
+          <BarChart data={finalChartData} margin={CHART_MARGIN.labeled} onMouseMove={onMouseMove}>
+            <ThemedCartesianGrid />
             <ThemedXAxis dataKey="month" />
-            <ThemedYAxis domain={[0, "auto"]} label={axisLabelProps(getYAxisLabel())} />
+            <ThemedYAxis label={axisLabelProps(getYAxisLabel())} />
             <ThemedTooltip
               content={({ active, payload, label }) => {
                 if (active && payload && payload.length) {
@@ -208,6 +210,26 @@ export default function MonthlyComparisonChart({ activities, metric, title, useS
                 name={year.toString()}
               />
             ))}
+            <ChartHoverGuide
+              hoverKey={hoverKey}
+              plotLeft={CHART_MARGIN.labeled.left + 48}
+              lines={(() => {
+                const row = finalChartData.find((item) => item.month === hoverKey);
+                if (!row) return [];
+                const decimals = metric === 'tss' ? 0 : 1;
+                return [
+                  { text: String(row.month), color: '#0f172a' },
+                  ...years.flatMap((year, index) => {
+                    const value = row[year.toString()];
+                    if (typeof value !== 'number') return [];
+                    return [{
+                      text: `${year}: ${formatWithUnit(value, getUnit(), decimals)}`,
+                      color: yearColors[index],
+                    }];
+                  }),
+                ];
+              })()}
+            />
           </BarChart>
         </ResponsiveContainer>
         </div>

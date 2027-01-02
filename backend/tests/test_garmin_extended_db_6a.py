@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -436,6 +436,75 @@ class HistoryBackfillControlTests(unittest.IsolatedAsyncioTestCase):
         garmin.get_activity_summary_metrics.assert_not_called()
         self.assertTrue(result["training_effect_garmin"]["skipped"])
         self.assertEqual(result["garmin_calls"], 0)
+
+    async def test_activity_backfill_survives_commit_during_sqlite_iteration(self):
+        from app.services.garmin_health_sync import GarminHealthSyncService
+        from app.services.sync_modules.performance_sync_service import PerformanceSyncService
+
+        activity_type = ActivityType(type_key="running", type_name="Running")
+        self.db.add(activity_type)
+        self.db.flush()
+        for index in range(51):
+            self.db.add(
+                Activity(
+                    activity_id=str(900000 + index),
+                    start_time=datetime(2024, 1, 1, 8, 0, 0) + timedelta(days=index),
+                    activity_type_id=activity_type.id,
+                    total_training_effect=None,
+                    garmin_training_load=None,
+                )
+            )
+        self.db.commit()
+
+        garmin = MagicMock()
+        garmin.is_authenticated = MagicMock(return_value=True)
+        garmin.get_activity_summary_metrics = AsyncMock(
+            return_value={"aerobic_training_effect": 2.4, "training_load": 40}
+        )
+        sync = SimpleNamespace(db=self.db, garmin_client=garmin, storage=None, analysis_service=None)
+        sync._apply_activity_summary_metrics = (
+            lambda activity, metrics: PerformanceSyncService(sync)._apply_activity_summary_metrics(activity, metrics)
+        )
+        service = GarminHealthSyncService(sync)
+        result = await service._backfill_activity_metrics(
+            selected={"aerobic_te", "garmin_training_load"},
+            start=date(2024, 1, 1),
+            end=date(2024, 3, 1),
+            missing_only=True,
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["activities_examined"], 51)
+        self.assertEqual(result["aerobic_te_updated"], 51)
+        self.assertEqual(
+            self.db.query(Activity).filter(Activity.total_training_effect.is_(None)).count(),
+            0,
+        )
+
+    async def test_mixed_backfill_skips_health_days_before_2021(self):
+        from app.services.garmin_health_sync import GarminHealthSyncService
+
+        garmin = MagicMock()
+        sync = SimpleNamespace(db=self.db, garmin_client=garmin)
+        service = GarminHealthSyncService(sync)
+        seen = []
+
+        async def fake_sync_day(day, metric_types, complete_existing=False):
+            seen.append(day)
+            return {metric: "NO_DATA" for metric in metric_types}
+
+        service._ensure_garmin_session = AsyncMock()
+        service.sync_day = fake_sync_day
+        service._backfill_activity_metrics = AsyncMock(return_value={"garmin_calls": 0, "updated": 0})
+        result = await service.backfill(
+            metric_types=["stress_detail", "aerobic_te"],
+            start_date=date(2008, 1, 1),
+            end_date=date(2021, 1, 2),
+            missing_only=True,
+        )
+        self.assertEqual(seen, [date(2021, 1, 1), date(2021, 1, 2)])
+        activity_start = service._backfill_activity_metrics.await_args.kwargs["start"]
+        self.assertEqual(activity_start, date(2008, 1, 1))
+        self.assertEqual(result["start_date"], "2008-01-01")
 
     async def test_rate_limit_stops_health_backfill(self):
         from app.services.garmin_auth import GarminRateLimitError

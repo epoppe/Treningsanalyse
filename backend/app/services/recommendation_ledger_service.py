@@ -28,6 +28,15 @@ from .payload_hash import decision_payload_hash
 IDEMPOTENCY_WINDOW = timedelta(hours=6)
 
 
+def _parse_stamp(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
 def _json_safe(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _json_safe(v) for k, v in value.items()}
@@ -96,6 +105,7 @@ class RecommendationLedgerService:
                 "decision_payload_hash": d_hash,
                 "note": "preview_or_backtest_not_recorded",
             }
+        previous_active = None if is_shadow else self.get_latest_active_recommendation(as_of_date=as_of_date)
 
         if not is_shadow:
             existing = self._find_idempotent(
@@ -184,7 +194,46 @@ class RecommendationLedgerService:
             self.db.refresh(row)
         else:
             self.db.flush()
-        return self._to_dict(row)
+        created = self._to_dict(row)
+        if persist and not is_shadow:
+            try:
+                from .change_explanation_service import publish_change
+                from .change_hooks import record_settings
+
+                previous = previous_active
+                if previous and previous.get("id") != created.get("id") and (
+                    previous.get("recommended_workout_type") != created.get("recommended_workout_type")
+                    or previous.get("decision_status") != created.get("decision_status")
+                    or previous.get("config_hash") != created.get("config_hash")
+                    or previous.get("model_version") != created.get("model_version")
+                ):
+                    settings_changed = previous.get("config_hash") != created.get("config_hash")
+                    if settings_changed:
+                        record_settings(
+                            self.db,
+                            source_ref=f"{previous.get('config_hash')}->{created.get('config_hash')}",
+                        )
+                    publish_change(
+                        self.db,
+                        result_type="recommendation",
+                        result_id=str(as_of_date),
+                        idempotency_key=f"recommendation:{previous.get('id')}:{created.get('id')}",
+                        previous_version=str(previous.get("id")),
+                        new_version=str(created.get("id")),
+                        previous_text=previous.get("recommended_workout_type"),
+                        new_text=created.get("recommended_workout_type"),
+                        period=str(as_of_date),
+                        as_of=as_of_date,
+                        previous_calculated_at=_parse_stamp(previous.get("generated_at")),
+                        calculated_at=_parse_stamp(created.get("generated_at")),
+                        previous_algorithm=previous.get("model_version"),
+                        new_algorithm=created.get("model_version"),
+                        force_category="settings_change" if settings_changed else None,
+                        commit=commit,
+                    )
+            except Exception:
+                pass
+        return created
 
     def get_recommendation(self, record_id: int) -> Optional[Dict[str, Any]]:
         row = self.db.query(RecommendationRecord).filter(RecommendationRecord.id == record_id).first()

@@ -30,7 +30,29 @@ class DashboardApiTests(unittest.TestCase):
     def test_today_composes_cockpit_payload(self):
         from app.main import app
 
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from app.database.models import Base
+        from app.dependencies import get_db
+        from app.services.coaching_job_runner import CoachingJob
+        from app.services.dashboard_snapshot_service import DashboardSnapshotService
+
         self._override(app)
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        self.addCleanup(engine.dispose)
+        self.addCleanup(db.close)
+        app.dependency_overrides[get_db] = lambda: db
+
+        def _run_job(key, spec, **_kwargs):
+            DashboardSnapshotService(db, MagicMock()).compute_and_store(
+                date.fromisoformat(spec["day"]), persist=spec["persist"], versions=spec["versions"],
+            )
+            return CoachingJob(job_id="job-1", key=key, status="COMPLETE")
+
         brief = {
             "status": "ok",
             "date": "2026-08-22",
@@ -86,7 +108,10 @@ class DashboardApiTests(unittest.TestCase):
             patch("app.services.dashboard_snapshot_service.dashboard_data_quality", return_value={
                 "window_days": 28, "derived": {"status": "fresh"}, "activity": {"unverified_dates": []},
             }),
+            patch("app.services.dashboard_snapshot_service.RUNNER") as runner,
         ):
+            runner.get.return_value = None
+            runner.submit.side_effect = _run_job
             orch.return_value.training_decision_brief.return_value = brief
             ledger.return_value.get_latest_active_recommendation.return_value = {
                 "recommended_workout_type": "easy_run",
@@ -95,6 +120,7 @@ class DashboardApiTests(unittest.TestCase):
             }
             client = TestClient(app)
             res = client.get("/api/dashboard/today?target_date=2026-08-22")
+        self.assertEqual(runner.submit.call_args.kwargs["spec"]["day"], "2026-08-22")
         ledger.return_value.get_latest_active_recommendation.assert_called_once_with(as_of_date=date(2026, 8, 21))
         self.assertEqual(res.status_code, 200)
         body = res.json()
@@ -106,10 +132,19 @@ class DashboardApiTests(unittest.TestCase):
         self.assertIn("decision_explanation", body)
         self.assertEqual(body["data_quality_overview"]["window_days"], 28)
         advice = body["decision_explanation"]["advice"]
-        self.assertEqual(advice["supporting"], ["Dagsformen taler for trening."])
-        self.assertEqual(advice["limitations"], ["Terskelmålingen er noe eldre (46 dager)."])
+        self.assertEqual(advice["supporting"], ["Appens vurdering av dagsform ligger høyt nok til vanlig trening."])
+        self.assertEqual(
+            advice["limitations"],
+            [
+                "Terskelmålingen er noe eldre (46 dager).",
+                "Mangler for valgt dag: søvn, HRV, Body Battery.",
+            ],
+        )
         self.assertTrue(advice["since_yesterday"]["changed"])
-        self.assertEqual(advice["since_yesterday"]["changes"], ["Dagsformen taler for trening."])
+        self.assertEqual(
+            advice["since_yesterday"]["changes"],
+            ["Appens vurdering av dagsform ligger høyt nok til vanlig trening."],
+        )
         self.assertTrue(advice["confidence_reduced"])
         self.assertEqual(body["recommendation"]["confidence"], 0.74)
 

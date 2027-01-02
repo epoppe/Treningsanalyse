@@ -18,6 +18,10 @@ export const analysisKeys = {
     [...analysisKeys.all, 'strideLength', activityId] as const,
   bodyBatteryByActivity: (activityId: number) => 
     [...analysisKeys.all, 'bodyBatteryByActivity', activityId] as const,
+  trainingStress: (startDate: string, endDate: string) =>
+    [...analysisKeys.all, 'training-stress', startDate, endDate] as const,
+  vo2maxHistory: (startDate: string, endDate: string) =>
+    [...analysisKeys.all, 'vo2max-history', startDate, endDate] as const,
 };
 
 /**

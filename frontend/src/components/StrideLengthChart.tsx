@@ -3,6 +3,7 @@
 import {
   LineChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
 import {
@@ -23,6 +24,8 @@ import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, di
 import { useState } from 'react';
 import { axisLabelProps } from '@/lib/chartFormatters';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
+import { ChartHoverLabel, useChartHover } from '@/components/charts/ChartHoverLabel';
+import { formatWithUnit } from '@/lib/chartFormatters';
 
 const strideDef = getMetricDefinition('strideLength');
 
@@ -68,6 +71,7 @@ const calculateMovingAverage = (data: any[], period: number) => {
 
 export default function StrideLengthChart({ activities, title, timeFilter }: StrideLengthChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (activities.length === 0) {
     return (
@@ -107,9 +111,11 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
   if (showPerActivity) {
     chartData = activitiesWithStrideLength
       .map(activity => ({
+        hoverKey: String(activity.activityId),
         date: format(parseISO(activity.startTimeLocal), 'dd.MM.yy'),
         strideLength: activity.avgStrideLength,
-        activityId: activity.activityId
+        activityId: activity.activityId,
+        name: activity.activityName,
       }));
   } else {
     // Alltid ukeverdier
@@ -140,6 +146,7 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
 
       if (weeklyDataMap[weekKey] && weeklyDataMap[weekKey].values.length > 0) {
         return {
+          hoverKey: weekKey,
           date: format(weekStart, 'dd.MM.yy'),
           groupKey: weekKey,
           year: year,
@@ -147,6 +154,7 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
         };
       }
       return {
+        hoverKey: weekKey,
         date: format(weekStart, 'dd.MM.yy'),
         groupKey: weekKey,
         year: year,
@@ -156,6 +164,11 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
   }
 
   const dataWithMovingAverage = calculateMovingAverage(chartData, 4);
+  const hoverRow = hoverKey
+    ? dataWithMovingAverage.find((row) => row.hoverKey === hoverKey)
+    : undefined;
+  const formatStride = (value: number | null | undefined) =>
+    value == null || !isFinite(value) ? 'mangler' : formatWithUnit(value, strideDef.unit, 2);
 
   const yAxisDomain = () => {
     const allValues = dataWithMovingAverage.map(d => d.strideLength).filter(v => v !== null) as number[];
@@ -176,22 +189,27 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
         </LegacyChartToggle>
       }
     >
-      <div className="h-[300px]">
+      <div className="h-[300px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataWithMovingAverage} margin={{ ...CHART_MARGIN.labeled, left: -10, bottom: 40 }}>
+        <LineChart
+          data={dataWithMovingAverage}
+          margin={{ ...CHART_MARGIN.labeled, left: 8, bottom: 40 }}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
-            dataKey="date" 
+            dataKey="hoverKey" 
             tick={<CustomAxisTick data={dataWithMovingAverage} />}
             interval={0}
             />
           <ThemedYAxis 
-            yAxisId="left" 
+            yAxisId="left"
+            width={56}
             domain={yAxisDomain()}
             label={axisLabelProps(strideDef.axisLabel)}
             tickFormatter={(value) => value.toFixed(2)}
             />
-          <ThemedTooltip content={<CustomTooltip />} />
+          <ThemedTooltip content={<CustomTooltip />} cursor={{ stroke: '#0f172a', strokeWidth: 1 }} />
           <ThemedLegend />
           <Line 
             yAxisId="left" 
@@ -212,6 +230,38 @@ export default function StrideLengthChart({ activities, title, timeFilter }: Str
             dot={false}
             connectNulls
             />}
+          {hoverKey && hoverRow ? (
+            <ReferenceLine
+              yAxisId="left"
+              x={hoverKey}
+              stroke="#0f172a"
+              strokeWidth={1}
+              ifOverflow="extendDomain"
+              label={
+                <ChartHoverLabel
+                  plotLeft={64}
+                  lines={[
+                    {
+                      text: timeFilter === '3m' && hoverRow.name
+                        ? `${hoverRow.date}: ${hoverRow.name}`
+                        : String(hoverRow.date),
+                      color: '#0f172a',
+                    },
+                    {
+                      text: `${strideDef.displayName}: ${formatStride(hoverRow.strideLength)}`,
+                      color: chartColor(0),
+                    },
+                    ...(showTrend
+                      ? [{
+                        text: `${SERIES_LABELS.trend4p}: ${formatStride(hoverRow.movingAverage)}`,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
+                      }]
+                      : []),
+                  ]}
+                />
+              }
+            />
+          ) : null}
         </LineChart>
       </ResponsiveContainer>
       </div>
@@ -224,7 +274,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
     const data = payload[0].payload;
     return (
       <div className="custom-tooltip" style={{ backgroundColor: 'white', padding: '10px', border: '1px solid #ccc' }}>
-        <p><strong>Dato:</strong> {label}</p>
+        <p><strong>Dato:</strong> {data.date || label}</p>
         <p><strong>Skrittlengde:</strong> {data.strideLength ? `${data.strideLength.toFixed(2)} m` : 'N/A'}</p>
         {data.movingAverage && <p><strong>Trend:</strong> {data.movingAverage.toFixed(2)} m</p>}
       </div>

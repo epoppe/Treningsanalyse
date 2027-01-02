@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -348,7 +350,7 @@ class RemainingRepairScenarioTests(unittest.IsolatedAsyncioTestCase):
         )
         by_id = {row["metric_id"]: row for row in report["metrics"]}
         self.assertEqual(by_id["health.heart_rate_day"]["available"], 1)
-        self.assertEqual(by_id["health.sleep"]["available"], 1)
+        self.assertEqual(by_id["health.sleep"]["missing"], 1)
         self.assertEqual(by_id["health.hrv_night"]["missing"], 1)
 
     async def test_missing_garmin_value_is_fetched_when_allowed(self):
@@ -422,6 +424,44 @@ class RemainingRepairScenarioTests(unittest.IsolatedAsyncioTestCase):
         result = await service.execute_job(second["job_id"])
         self.assertEqual(result["garmin_calls"], 0)
         self.assertEqual(result["progress"]["locally_recovered"], 0)
+
+    async def test_new_repair_runs_after_previous_cancel_stop(self):
+        GarminHealthSyncService(SimpleNamespace(db=self.db, garmin_client=None)).request_stop()
+        service = DataRepairService(self.db)
+        started = service.start({
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-01",
+            "local_only": True,
+            "recalculate": False,
+            "metric_ids": ["activity.aerobic_te"],
+        })
+        result = await service.execute_job(started["job_id"])
+        self.assertNotEqual(result.get("outcome"), "CANCELLED")
+        self.assertFalse(GarminHealthSyncService(SimpleNamespace(db=self.db, garmin_client=None)).stop_requested())
+
+    async def test_local_repair_scan_does_not_block_event_loop(self):
+        service = DataRepairService(self.db)
+        started = service.start({
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-01",
+            "local_only": True,
+            "recalculate": False,
+            "metric_ids": ["activity.aerobic_te"],
+        })
+        original_scan = scan
+
+        def slow_scan(db, params=None):
+            time.sleep(0.4)
+            return original_scan(db, params)
+
+        with patch("app.services.data_repair.repair_executor.scan", side_effect=slow_scan):
+            job = asyncio.create_task(service.execute_job(started["job_id"]))
+            started_wait = time.perf_counter()
+            await asyncio.sleep(0.05)
+            waited = time.perf_counter() - started_wait
+            result = await job
+        self.assertLess(waited, 0.25)
+        self.assertEqual(result["garmin_calls"], 0)
 
     async def test_ordinary_sync_lock_blocks_garmin_repair(self):
         from app.services.sync_lock_service import GLOBAL_SYNC_LOCK, try_acquire_lock

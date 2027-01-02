@@ -102,9 +102,7 @@ const formatLactateThreshold = (lactateSpeed?: number) => {
     return 'N/A';
   }
   const paceMinPerKm = 60 / (lactateSpeed * 3.6);
-  const minutes = Math.floor(paceMinPerKm);
-  const seconds = Math.round((paceMinPerKm - minutes) * 60);
-  return `${minutes}:${seconds.toString().padStart(2, '0')} m/km`;
+  return formatPaceMinutes(paceMinPerKm);
 };
 
 const calculatePace = (distance?: number, duration?: number) => {
@@ -116,13 +114,16 @@ const calculatePace = (distance?: number, duration?: number) => {
   return durationMin / distanceKm;
 };
 
+const formatPaceMinutes = (paceMinPerKm: number) => {
+  const totalSeconds = Math.round(paceMinPerKm * 60);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')} m/km`;
+};
+
 const formatPace = (pace?: number | null) => {
   if (pace === null || pace === undefined || Number.isNaN(pace)) return 'N/A';
-  
-  const minutes = Math.floor(pace);
-  const seconds = Math.round((pace - minutes) * 60);
-  
-  return `${minutes}:${seconds.toString().padStart(2, '0')} m/km`;
+  return formatPaceMinutes(pace);
 };
 
 const formatNegativeSplit = (negativeSplitPercent?: number) => {

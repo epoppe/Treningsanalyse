@@ -6,7 +6,8 @@ const fs = require("fs");
 const path = require("path");
 
 async function main() {
-  const pngToIco = require("png-to-ico").default;
+  const pngToIcoModule = await import("png-to-ico");
+  const pngToIco = pngToIcoModule.default;
   const assets = path.join(__dirname, "..", "assets");
   const png = path.join(assets, "icon.png");
   if (!fs.existsSync(png)) {

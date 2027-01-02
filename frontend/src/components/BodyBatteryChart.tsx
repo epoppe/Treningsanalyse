@@ -16,6 +16,7 @@ import {
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
 import { LegacyChartFrame } from '@/components/charts/ChartShell';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import { format, parseISO } from 'date-fns';
 import { nb } from 'date-fns/locale';
 import { axisLabelProps, formatChartTooltipDate } from '@/lib/chartFormatters';
@@ -79,6 +80,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, movingAverageDays, showMovingAverageOnly = false, hideDots = false }) => {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   // Filtrer ut dager uten data
   const filteredData = data.filter(item => 
     item.max_body_battery !== null || 
@@ -133,11 +135,19 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
   }
 
   return (
-    <LegacyChartFrame title={title} height="380px">
-      <div className="h-[260px] md:h-[360px]">
+    <LegacyChartFrame title={title} height="480px">
+      <div className="h-[400px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataForChart} margin={CHART_MARGIN.legacy}>
-          <ThemedCartesianGrid vertical={false} />
+        <LineChart
+          data={dataForChart}
+          margin={CHART_MARGIN.legacy}
+          onMouseMove={onMouseMove}
+          onClick={(state) => {
+            const day = state?.activePayload?.[0]?.payload?.date || state?.activeLabel;
+            if (typeof day === "string") window.location.assign(`/analyse/restitusjon?visning=dogn&date=${day.slice(0, 10)}`);
+          }}
+        >
+          <ThemedCartesianGrid />
           <ThemedXAxis
             dataKey="date"
             tick={<CustomAxisTick />}
@@ -167,7 +177,6 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
             dataKey="min_body_battery"
             stroke={LEGACY_SERIES_COLORS.bodyBatteryLow}
             strokeWidth={2}
-            strokeDasharray="6 4"
             dot={hideDots ? false : { fill: LEGACY_SERIES_COLORS.bodyBatteryLow, strokeWidth: 2, r: 4 }}
             activeDot={{ r: 6 }}
             name="Laveste Body Battery"
@@ -190,11 +199,30 @@ const BodyBatteryChart: React.FC<BodyBatteryChartProps> = ({ data, title, moving
             dataKey="body_battery_drained_start"
             stroke={LEGACY_SERIES_COLORS.bodyBatteryDrained}
             strokeWidth={2}
-            strokeDasharray="2 3"
             dot={hideDots ? false : { fill: LEGACY_SERIES_COLORS.bodyBatteryDrained, strokeWidth: 2, r: 4 }}
             activeDot={{ r: 6 }}
             name="Start (Utladet)"
             connectNulls={false}
+          />
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={CHART_MARGIN.legacy.left + 48}
+            lines={(() => {
+              const row = dataForChart.find((item) => item.date === hoverKey);
+              if (!row) return [];
+              const entries: Array<[string, number | null, string]> = [
+                ['Høyeste', row.max_body_battery, LEGACY_SERIES_COLORS.bodyBatteryHigh],
+                ['Laveste', row.min_body_battery, LEGACY_SERIES_COLORS.bodyBatteryLow],
+                ['Oppladet', row.body_battery_charged_start, LEGACY_SERIES_COLORS.bodyBatteryCharged],
+                ['Utladet', row.body_battery_drained_start, LEGACY_SERIES_COLORS.bodyBatteryDrained],
+              ];
+              return [
+                { text: format(parseISO(row.date), 'dd.MM.yyyy'), color: '#0f172a' },
+                ...entries
+                  .filter((entry) => entry[1] != null)
+                  .map(([name, value, color]) => ({ text: `${name}: ${Math.round(Number(value))}`, color })),
+              ];
+            })()}
           />
         </LineChart>
       </ResponsiveContainer>

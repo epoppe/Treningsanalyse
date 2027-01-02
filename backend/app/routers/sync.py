@@ -194,6 +194,8 @@ async def run_health_sync(job_id: str, garmin_client: GarminClient, storage: Dat
         db_session = SessionLocal()
         sync_service = SyncService(garmin_client, storage, db_session)
         await sync_service.sync_health_data(start_date, end_date)
+        from ..services.change_hooks import record_health_sync
+        record_health_sync(db_session, start_date.date(), end_date.date(), source_ref=job_id)
         sync_jobs[job_id].update({"status": "completed", "result": "OK", "end_time": datetime.now(timezone.utc)})
     except Exception as e:
         logger.critical(f"Feil i helsesynk (jobb {job_id}): {e}", exc_info=True)
@@ -210,6 +212,8 @@ async def run_health_sync_with_force(job_id: str, garmin_client: GarminClient, s
         db_session = SessionLocal()
         sync_service = SyncService(garmin_client, storage, db_session)
         await sync_service.sync_health_data(start_date, end_date, force_refresh_recent)
+        from ..services.change_hooks import record_health_sync
+        record_health_sync(db_session, start_date.date(), end_date.date(), source_ref=job_id)
         sync_jobs[job_id].update({"status": "completed", "result": "OK", "end_time": datetime.now(timezone.utc)})
     except Exception as e:
         logger.critical(f"Feil i helsesynk (jobb {job_id}): {e}", exc_info=True)
@@ -381,19 +385,16 @@ async def _schedule_post_sync_repair(activity_ids, start_date, end_date, storage
         if not started.get("reused"):
             job_id = started["job_id"]
 
-            def _run() -> None:
-                worker = SessionLocal()
-                try:
-                    worker_service = DataRepairService(
-                        worker,
-                        garmin_client=None if lock_held else garmin_client,
-                        storage=storage,
-                    )
-                    asyncio.run(worker_service.execute_job(job_id))
-                finally:
-                    worker.close()
-
-            await asyncio.to_thread(_run)
+            worker = SessionLocal()
+            try:
+                worker_service = DataRepairService(
+                    worker,
+                    garmin_client=None if lock_held else garmin_client,
+                    storage=storage,
+                )
+                await worker_service.execute_job(job_id)
+            finally:
+                worker.close()
     except Exception:
         logger.exception("Etterfølgende datareparasjon feilet")
     finally:
@@ -406,6 +407,14 @@ async def get_garmin_sync_status(
 ):
     """Garmin-konfigurasjon og auth-status for synkroniseringssiden."""
     return build_garmin_sync_status(garmin_client)
+
+
+@router.get("/last")
+def get_last_successful_sync(db: Session = Depends(get_db)):
+    """Sist vellykkede Garmin-synkronisering. Leser bare lokale lagrede tider."""
+    from ..services.last_sync_service import last_sync_payload
+
+    return last_sync_payload(db)
 
 
 @router.get("/status/{job_id}")

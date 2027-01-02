@@ -14,8 +14,10 @@ import {
   ThemedYAxis,
 } from "@/components/charts/ThemedRecharts";
 import { axisLabelProps } from "@/lib/chartFormatters";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 
 export function LagChart({ data }: { data?: RelationshipLagPayload }) {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const rows =
     data?.profile.map((p) => ({
       lag: `${p.lag_days}d`,
@@ -28,10 +30,10 @@ export function LagChart({ data }: { data?: RelationshipLagPayload }) {
   }
 
   return (
-    <div className="h-40 w-full">
+    <div className="h-40 w-full" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={rows} margin={CHART_MARGIN.compact}>
-          <ThemedCartesianGrid vertical={false} />
+        <BarChart data={rows} margin={CHART_MARGIN.compact} onMouseMove={onMouseMove}>
+          <ThemedCartesianGrid />
           <ThemedXAxis dataKey="lag" />
           <ThemedYAxis
             width={36}
@@ -43,6 +45,18 @@ export function LagChart({ data }: { data?: RelationshipLagPayload }) {
             labelFormatter={(label) => `Lag: ${label}`}
           />
           <Bar dataKey="effect" fill={CHART_PRIMARY} radius={[4, 4, 0, 0]} />
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={CHART_MARGIN.compact.left + 36}
+            lines={(() => {
+              const row = rows.find((item) => item.lag === hoverKey);
+              if (!row) return [];
+              return [
+                { text: `Lag: ${row.lag}`, color: "#0f172a" },
+                { text: `Effekt: ${row.effect.toFixed(2)}`, color: CHART_PRIMARY },
+              ];
+            })()}
+          />
         </BarChart>
       </ResponsiveContainer>
       {data?.best_lag_days != null ? (

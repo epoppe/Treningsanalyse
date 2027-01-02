@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..database.models.dashboard_snapshot import DashboardSnapshot
@@ -18,7 +19,8 @@ from .dashboard_data_version import collect_versions
 from .phase_timing import measure_phase
 from .recommendation_ledger_service import RecommendationLedgerService
 from .request_observability import mark_cache, mark_job
-from .training_plan_store import TrainingPlanStore
+from .result_publish import ResultPublishError, StaleResultError, publish_missing_error
+from .training_plan_store import TrainingPlanStore, sessions_in_plan_window
 
 
 def _now() -> datetime:
@@ -70,21 +72,23 @@ class DashboardSnapshotService:
 
     def light_week(self, day: date) -> Dict[str, Any]:
         week_start = day - timedelta(days=day.weekday())
-        stored = TrainingPlanStore(self.db).get_active_plan(week_start)
+        stored = TrainingPlanStore(self.db).get_plan_for_date(day)
         if not stored:
             return {
                 "status": "MISSING",
                 "week_start": week_start.isoformat(),
+                "plan_id": None,
                 "week_objective": None,
                 "sessions": [],
             }
+        stored_start = date.fromisoformat(str(stored.get("week_start") or week_start.isoformat()))
         return {
             "status": "READY",
             "plan_id": stored.get("plan_id") or stored.get("id"),
             "version": stored.get("version"),
-            "week_start": week_start.isoformat(),
+            "week_start": stored_start.isoformat(),
             "week_objective": stored.get("week_objective"),
-            "sessions": stored.get("sessions") or [],
+            "sessions": sessions_in_plan_window(stored_start, stored.get("sessions") or []),
         }
 
     def pending_payload(
@@ -131,7 +135,7 @@ class DashboardSnapshotService:
                     "job_id": job_id,
                     "last_successful_at": _iso(previous.calculated_at),
                     "data_quality_overview": quality or stale.get("data_quality_overview"),
-                    "weekly_plan": payload["weekly_plan"] if week.get("sessions") else stale.get("weekly_plan"),
+                    "weekly_plan": payload["weekly_plan"],
                 }
             )
             return stale
@@ -144,7 +148,9 @@ class DashboardSnapshotService:
                     "job_id": job_id,
                     "last_successful_at": _iso(previous.calculated_at),
                     "data_quality_overview": quality or previous.payload.get("data_quality_overview"),
-                    "weekly_plan": payload["weekly_plan"] if week.get("sessions") else previous.payload.get("weekly_plan"),
+                    "weekly_plan": payload["weekly_plan"],
+                    "result_as_of": (previous.payload or {}).get("as_of") or previous.as_of_date.isoformat(),
+                    "result_data_version": previous.data_version,
                     "error": {
                         "code": "COACHING_TIMEOUT" if status == "TIMEOUT" else "COACHING_CALCULATION_FAILED",
                         "message": (
@@ -158,7 +164,11 @@ class DashboardSnapshotService:
                 }
             )
             return kept
-        if error_type:
+        if error_type == "ResultNotPublished":
+            payload["error"] = publish_missing_error()
+            payload["coaching_status"] = status
+            payload["status"] = "error"
+        elif error_type:
             payload["error"] = {
                 "code": "COACHING_TIMEOUT" if status == "TIMEOUT" else "COACHING_CALCULATION_FAILED",
                 "message": (
@@ -197,8 +207,15 @@ class DashboardSnapshotService:
         elif existing and existing.status in {"FAILED", "TIMEOUT"}:
             job = existing
         elif existing and existing.status == "COMPLETE":
+            job = existing
+        else:
+            job = self.schedule(day, persist=persist, versions=versions)
+        mark_job(job.job_id)
+        unpublished = job.status == "COMPLETE"
+        if unpublished:
             ready = self.matching_any_mode(day, versions["data_version"])
             if ready and ready.payload:
+                mark_cache("hit")
                 payload = dict(ready.payload)
                 payload["coaching_status"] = "READY"
                 payload["cache_status"] = "hit"
@@ -206,19 +223,15 @@ class DashboardSnapshotService:
                 payload["last_successful_at"] = _iso(ready.calculated_at)
                 payload["job_id"] = ready.job_id
                 return payload
-            job = existing
-        else:
-            job = self.schedule(day, persist=persist, versions=versions)
-        mark_job(job.job_id)
-        if job.status in {"FAILED", "TIMEOUT"}:
+        if unpublished or job.status in {"FAILED", "TIMEOUT"}:
             mark_cache("failed")
             failed = self.pending_payload(
                 day,
-                status="FAILED" if job.status == "FAILED" else "TIMEOUT",
+                status="FAILED" if unpublished or job.status == "FAILED" else "TIMEOUT",
                 versions=versions,
                 previous=previous,
                 job_id=job.job_id,
-                error_type=job.error_type,
+                error_type="ResultNotPublished" if unpublished else job.error_type,
             )
             failed["next_retry_at"] = _iso(job.next_retry_at)
             failed["attempts"] = job.attempts
@@ -270,13 +283,34 @@ class DashboardSnapshotService:
                 "last_successful_at": _iso(previous.calculated_at) if previous else None,
                 "data_version": versions["data_version"],
             }
+        if job is not None and job.status == "COMPLETE":
+            ready = self.matching_any_mode(day, versions["data_version"])
+            if ready and ready.payload:
+                return {
+                    "as_of": day.isoformat(),
+                    "coaching_status": "READY",
+                    "cache_status": "hit",
+                    "job_id": ready.job_id,
+                    "last_successful_at": _iso(ready.calculated_at),
+                    "data_version": versions["data_version"],
+                }
+            return {
+                "as_of": day.isoformat(),
+                "coaching_status": "FAILED",
+                "cache_status": "stale" if previous and previous.payload else "miss",
+                "job_id": job.job_id,
+                "last_successful_at": _iso(previous.calculated_at) if previous and previous.payload else None,
+                "data_version": versions["data_version"],
+                "error_type": "ResultNotPublished",
+                "error": publish_missing_error(),
+            }
         status_map = {
             "PENDING": "QUEUED",
             "RUNNING": "REFRESHING",
             "RETRYING": "REFRESHING",
             "FAILED": "FAILED",
             "TIMEOUT": "TIMEOUT",
-            "COMPLETE": "READY",
+            "COMPLETE": "FAILED",
             "CANCELLED": "MISSING",
         }
         return {
@@ -316,12 +350,18 @@ class DashboardSnapshotService:
         job = self.schedule(day, persist=persist, versions=versions)
         mark_job(job.job_id)
         finished = RUNNER.wait(job, timeout=MAX_JOB_SECONDS)
-        if finished.status == "COMPLETE" and finished.result:
-            payload = dict(finished.result)
-            payload.setdefault("coaching_status", "READY")
-            payload.setdefault("cache_status", "computed")
-            payload.setdefault("job_id", finished.job_id)
-            return payload
+        if finished.status == "COMPLETE":
+            stored = self.matching(day, "persist" if persist else "preview", versions["data_version"])
+            if stored is None and not persist:
+                stored = self.matching_any_mode(day, versions["data_version"])
+            if stored and stored.payload:
+                payload = dict(stored.payload)
+                payload["coaching_status"] = "READY"
+                payload["cache_status"] = "computed"
+                payload["job_id"] = finished.job_id
+                payload["last_successful_at"] = _iso(stored.calculated_at)
+                return payload
+            raise RuntimeError("ResultNotPublished")
         if finished.status in {"FAILED", "TIMEOUT"}:
             raise RuntimeError(finished.error_type or "CoachingJobFailed")
         return self.read_or_schedule(day, persist=persist)
@@ -361,13 +401,18 @@ class DashboardSnapshotService:
             brief = CoachingOrchestrator(self.db, self.storage).training_decision_brief(
                 day, persist=persist, detail="standard",
             )
-        from ..routers.dashboard import compose_today_payload
+        from .today_payload import compose_today_payload
 
         with measure_phase("compose_today_payload"):
             payload = compose_today_payload(brief)
         with measure_phase("dashboard_data_quality"):
             quality = dashboard_data_quality(self.db, day)
+        from .dashboard_health_basis import morning_health_basis
+
+        basis = morning_health_basis(self.db, day)
+        quality = {**quality, "health_basis": basis}
         payload["data_quality_overview"] = quality
+        payload["health_basis"] = basis
         if brief.get("status") == "ok":
             previous = RecommendationLedgerService(self.db).get_latest_active_recommendation(
                 as_of_date=day - timedelta(days=1),
@@ -394,7 +439,7 @@ class DashboardSnapshotService:
         payload = self.compute_today_payload(day, persist=persist)
         current_versions = collect_versions(self.db)
         if current_versions["data_version"] != versions["data_version"]:
-            return dict(payload)
+            raise StaleResultError("datagrunnlaget endret seg før publisering")
         latest = self.latest(day, mode)
         generation = 1 if latest is None else int(latest.generation or 0) + 1
         newer = (
@@ -431,8 +476,25 @@ class DashboardSnapshotService:
             status="READY",
             generation=generation,
         )
-        self.db.add(row)
-        self.db.commit()
+        try:
+            self.db.add(row)
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            stored = self.matching(day, mode, versions["data_version"])
+            if stored and stored.payload:
+                payload = dict(stored.payload)
+                payload["coaching_status"] = "READY"
+                payload["cache_status"] = "hit"
+                payload["last_successful_at"] = _iso(stored.calculated_at)
+                return payload
+            raise ResultPublishError("kunne ikke lagre dashboardsnapshot")
+        except SQLAlchemyError as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre dashboardsnapshot") from exc
+        except Exception as exc:
+            self.db.rollback()
+            raise ResultPublishError("kunne ikke lagre dashboardsnapshot") from exc
         payload = dict(payload)
         payload["coaching_status"] = "READY"
         payload["cache_status"] = "computed"

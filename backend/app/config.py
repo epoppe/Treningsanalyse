@@ -38,24 +38,43 @@ def user_config_env_path(data_root: str | Path | None = None) -> Optional[Path]:
     return Path(root_raw).expanduser().resolve() / "config" / USER_ENV_FILENAME
 
 
+def local_backend_env_path(data_root: str | Path | None = None) -> Optional[Path]:
+    """Lokal utviklings-.env når dataroten er backend-mappen (backend/.env)."""
+    explicit = os.environ.get("TRAININGSANALYSE_ENV_FILE")
+    if explicit:
+        return Path(explicit).expanduser()
+    root_raw = data_root if data_root is not None else os.environ.get("TRAININGSANALYSE_DATA_DIR")
+    if not root_raw:
+        return None
+    candidate = Path(root_raw).expanduser().resolve() / USER_ENV_FILENAME
+    return candidate
+
+
+def _apply_env_file(env_path: Path | None, pre_existing: set[str]) -> None:
+    if env_path is None or not env_path.is_file():
+        return
+    from dotenv import dotenv_values
+
+    for key, value in dotenv_values(env_path).items():
+        if value is None or key in pre_existing:
+            continue
+        os.environ[key] = value
+
+
 def load_env_files(*, data_root: str | Path | None = None) -> None:
-    """Last backend-.env, deretter AppData config/.env.
+    """Last backend-.env, lokal backend-.env, deretter AppData config/.env.
 
     Prioritet (høyest først):
     1. Miljøvariabler satt av Electron/ prosess før Python startet
     2. AppData config/.env (overstyrer repo/bundle .env)
-    3. backend/.env (default/dev)
+    3. TRAININGSANALYSE_ENV_FILE / datarot `.env` (eksisterende lokal installasjon)
+    4. backend/.env (default/dev)
     """
     pre_existing = set(os.environ.keys())
     load_dotenv(dotenv_path=ENV_FILE, override=False)
+    _apply_env_file(local_backend_env_path(data_root), pre_existing)
     user_env = user_config_env_path(data_root)
-    if user_env is not None and user_env.is_file():
-        from dotenv import dotenv_values
-
-        for key, value in dotenv_values(user_env).items():
-            if value is None or key in pre_existing:
-                continue
-            os.environ[key] = value
+    _apply_env_file(user_env, pre_existing)
 
 
 # Last .env tidlig slik at annen kode som leser os.environ også ser verdiene.
@@ -177,6 +196,16 @@ class Settings(BaseSettings):
     # Tom => <TOKEN_DIR>/garmin_tokens.json
     GARMIN_TOKEN_FILE: Optional[str] = None
     GARMIN_IS_CN: bool = False
+    # Personal API er valgfri og adskilt fra garminconnect-innlogging.
+    # Tom nøkkel betyr at adapteren er avslått. Produksjonssynk bruker fortsatt garminconnect.
+    GARMIN_PERSONAL_API_KEY: str = ""
+    GARMIN_PERSONAL_API_KEY_FILE: Optional[str] = None
+    GARMIN_PERSONAL_TOKEN_FILE: Optional[str] = None
+    GARMIN_SYNC_PROVIDER: str = "garminconnect"
+    # JSON-objekt, f.eks. {"weight":"garmin_personal"}. Påvirker ikke produksjonsskriving
+    # for eksisterende datatyper før kompatibilitet er live-dokumentert.
+    GARMIN_PROVIDER_OVERRIDES: str = ""
+    GARMIN_PERSONAL_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=4)
     ACTIVITY_SYNC_OVERLAP_DAYS: int = Field(default=7, ge=0)
     ACTIVITY_TIMEZONE: str = "Europe/Oslo"
     STRESS_DETAIL_BACKFILL_BATCH_DAYS: int = Field(default=30, ge=1, le=90)
@@ -208,6 +237,10 @@ class Settings(BaseSettings):
 
     # Logging
     LOG_LEVEL: str = "INFO"
+
+    # Bakgrunnsjobber. Én kjørende prosess er standard for lokal Windows-desktop.
+    COACHING_MAX_RUNNING: int = Field(default=1, ge=1, le=4)
+    COACHING_MAX_PENDING: int = Field(default=8, ge=1, le=32)
 
     # Redis (valgfritt — default av for lokal boot uten Redis)
     REDIS_ENABLED: bool = False
@@ -358,6 +391,25 @@ class Settings(BaseSettings):
     def allowed_host_list(self) -> List[str]:
         """Parse ALLOWED_HOSTS. Tom liste = middleware ikke aktiv."""
         return [part.strip() for part in self.ALLOWED_HOSTS.split(",") if part.strip()]
+
+    @field_validator("GARMIN_SYNC_PROVIDER")
+    @classmethod
+    def validate_sync_provider(cls, value: str) -> str:
+        cleaned = (value or "garminconnect").strip().lower()
+        if cleaned not in {"garminconnect", "garmin_personal"}:
+            raise ValueError("GARMIN_SYNC_PROVIDER må være garminconnect eller garmin_personal")
+        return cleaned
+
+    def personal_api_key_configured(self) -> bool:
+        if (self.GARMIN_PERSONAL_API_KEY or "").strip():
+            return True
+        path = (self.GARMIN_PERSONAL_API_KEY_FILE or "").strip()
+        if not path:
+            return False
+        try:
+            return bool(Path(path).expanduser().read_text(encoding="utf-8").strip())
+        except OSError:
+            return False
 
     def masked_garmin_email(self) -> str:
         """Maskert e-post for logger (aldri full adresse)."""

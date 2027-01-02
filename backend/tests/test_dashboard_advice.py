@@ -72,7 +72,7 @@ class DashboardAdviceTests(unittest.TestCase):
         self.quality["activity"]["unverified_dates"] = ["2026-08-20"]
         self.quality["derived"]["status"] = "incomplete"
         advice = explain_advice(self.brief, self.quality)
-        self.assertEqual(advice["assessment"], "Ingen entydig anbefaling")
+        self.assertEqual(advice["assessment"], "Hvile er tryggest i dag")
         self.assertEqual(advice["cautions"], [])
         self.assertEqual(len(advice["limitations"]), 4)
         self.assertIn("aktivitetsimport", advice["limitations"][0])
@@ -99,3 +99,48 @@ class DashboardAdviceTests(unittest.TestCase):
         self.assertIn("hvile", advice["cautions"][0])
         self.assertIn("ikke ferdig", advice["limitations"][0])
         self.assertNotIn("oppvarming", advice["adjustment"])
+
+    def test_rest_keeps_hrv_caution_in_the_explanation(self):
+        self.brief["recommendation"] = {"workout_type": "rest", "decision_status": "recommend"}
+        self.brief["decision_trace"] = [
+            {"factor": "readiness", "effect": "requires_rest", "value": 10.6},
+            {"factor": "hrv_delta_pct", "effect": "blocks_hard_session", "value": -14.7},
+        ]
+        advice = explain_advice(self.brief, self.quality)
+        self.assertIn("Appens vurdering av dagsform er under hvilegrensen.", advice["cautions"])
+        self.assertIn("HRV ligger lavere enn vanlig for deg.", advice["cautions"])
+
+    def test_day_check_is_explained_with_concrete_answers(self):
+        self.brief["recommendation"] = {
+            "workout_type": "rest",
+            "decision_status": "recommend",
+            "day_check": {
+                "recorded_at": "2027-01-01T14:08:02+00:00",
+                "surplus": 2,
+                "legs": "heavy",
+                "pain": None,
+                "illness": None,
+                "available_minutes": 30,
+            },
+        }
+        self.brief["decision_trace"] = [{"factor": "day_check", "effect": "self_report"}]
+        advice = explain_advice(self.brief, self.quality)
+        joined = " ".join(advice["cautions"] + advice["supporting"])
+        self.assertIn("Opplevd overskudd er 2 av 5.", joined)
+        self.assertIn("Beina er registrert som tunge eller støle.", joined)
+        self.assertIn("Tilgjengelig tid er 30 minutter.", joined)
+        self.assertNotIn("ukjent", joined.lower())
+
+    def test_advice_waits_for_fresh_morning_health(self):
+        self.quality["health_basis"] = {
+            "needs_sync": True,
+            "missing": ["sleep", "body_battery"],
+            "labels": ["søvn", "Body Battery"],
+            "sleep_score": None,
+            "body_battery": None,
+        }
+        self.brief["recommendation"]["decision_status"] = "abstain"
+        self.brief["decision_explanation"] = {"inputs": [{"metric": "readiness", "value": None}]}
+        advice = explain_advice(self.brief, self.quality)
+        self.assertEqual(advice["limitations"][0], "Dagsrådet venter på fersk søvn, Body Battery.")
+        self.assertIn("Vent på fersk søvn", advice["adjustment"])

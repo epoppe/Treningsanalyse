@@ -85,15 +85,12 @@ async def run_due_maintenance(garmin_client: Any = None, storage: Any = None) ->
             return {"started": False, "reason": "reused", "job_id": started["job_id"]}
         job_id = started["job_id"]
 
-        def _run() -> dict[str, Any]:
-            worker = SessionLocal()
-            try:
-                worker_service = DataRepairService(worker, garmin_client=garmin_client, storage=storage)
-                return asyncio.run(worker_service.execute_job(job_id))
-            finally:
-                worker.close()
-
-        result = await asyncio.to_thread(_run)
+        worker = SessionLocal()
+        try:
+            worker_service = DataRepairService(worker, garmin_client=garmin_client, storage=storage)
+            result = await worker_service.execute_job(job_id)
+        finally:
+            worker.close()
         _mark(db, f"{STATE_KEY}:{chosen['name']}")
         return {"started": True, "job_id": started["job_id"], "result": result}
     finally:

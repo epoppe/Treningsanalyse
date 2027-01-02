@@ -14,13 +14,20 @@ from ..services.hrv_fetch import (
 )
 from ..dependencies import get_garmin_client, get_db, get_data_storage
 from ..storage import DataStorage
-from ..database.models import HRV, Sleep, BodyBattery, Stress
+from ..database.models import HRV, Stress
 from ..database.models.lactate_threshold_history import LactateThresholdHistory
-from ..database.models.sync_state import SyncState
 from ..database.models.health_data_missing import HealthDataMissing
 from ..services.health_data_missing_helpers import clear_health_data_missing, missing_dates_to_fetch
-from ..services.sleep_data_mapping import apply_sleep_data_to_row
 from ..services.sleep_range_read import read_sleep_range
+from ..services.health_timeline_read import TimelineRequestError, TimelineResponse, read_health_timeline
+from ..services.health_local_read import (
+    read_body_battery_day,
+    read_body_battery_range,
+    read_metrics_summary,
+    read_sleep_day,
+    read_stress_day,
+    stress_row_to_dict,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -66,6 +73,22 @@ async def get_lactate_threshold_history(
         }
         for record in records
     ]
+
+@router.get("/timeline", response_model=TimelineResponse)
+def get_health_timeline(
+    mode: str = Query(..., description="night eller day"),
+    date: date = Query(..., description="Oppvåkningsdato for natt, lokal kalenderdato for døgn"),
+    timezone: Optional[str] = Query(None, description="IANA-tidssone. Standard er konfigurert aktivitetstidssone."),
+    tracks: Optional[str] = Query(None, description="Kommaseparerte spor. Utelates for standardspor."),
+    db: Session = Depends(get_db),
+):
+    """Les én natt eller ett døgn fra lokal lagring. Ingen Garmin-kall og ingen skriving."""
+    selected = [item.strip() for item in tracks.split(",") if item.strip()] if tracks else None
+    try:
+        return read_health_timeline(db, mode=mode, day=date, timezone_name=timezone, tracks=selected)
+    except TimelineRequestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 # Range-endepunkter først (unngå kollisjon med {request_date})
 
@@ -144,19 +167,8 @@ async def get_stress_range_endpoint(
                     Stress.stress_date <= end_date
                 ).order_by(Stress.stress_date).all()
         
-        # 3. Returner formatert data (konverter tilbake til minutter)
-        result = []
-        for stress in all_stress:
-            result.append({
-                "date": stress.stress_date.isoformat(),
-                "stress_level": stress.stress_level,
-                "total_time": (stress.total_time / 60.0) if stress.total_time else None,
-                "stress_time": (stress.stress_time / 60.0) if stress.stress_time else None,
-                "rest_time": (stress.rest_time / 60.0) if stress.rest_time else None,
-                "low_stress_time": (stress.low_stress_time / 60.0) if stress.low_stress_time else None,
-                "medium_stress_time": (stress.medium_stress_time / 60.0) if stress.medium_stress_time else None,
-                "high_stress_time": (stress.high_stress_time / 60.0) if stress.high_stress_time else None
-            })
+        # 3. Returner formatert data. Gyldig 0 blir 0, manglende verdi blir None.
+        result = [stress_row_to_dict(stress) for stress in sorted(all_stress, key=lambda row: row.stress_date)]
         
         logger.info(f"✅ Stress: Returnerer {len(result)} dager med data")
         return result
@@ -302,20 +314,17 @@ async def get_hrv_range_endpoint(
         raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av HRV-data.")
 
 @router.get("/body-battery/range", response_model=List[Dict[str, Any]])
-async def get_body_battery_range_endpoint(
+def get_body_battery_range_endpoint(
     start_date: date = Query(..., description="Startdato (YYYY-MM-DD)"),
     end_date: date = Query(..., description="Sluttdato (YYYY-MM-DD)"),
-    garmin_client: GarminClient = Depends(get_garmin_client)
+    db: Session = Depends(get_db),
 ):
-    """Henter body battery data for en datoperiode."""
-    logger.info(f"Mottok forespørsel om body battery data fra {start_date} til {end_date}")
+    """Les lagret Body Battery. Vanlig GET henter ikke fra Garmin og skriver ikke."""
+    logger.info("Body Battery: lokal lesing fra %s til %s", start_date, end_date)
     try:
-        start_datetime = datetime.combine(start_date, datetime.min.time())
-        end_datetime = datetime.combine(end_date, datetime.min.time())
-        body_battery_data = await garmin_client.get_body_battery_range(start_datetime, end_datetime)
-        return body_battery_data
+        return read_body_battery_range(db, start_date, end_date)
     except Exception as e:
-        logger.error(f"Feil ved henting av body battery data: {e}", exc_info=True)
+        logger.error("Body Battery: lokal lesing feilet: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av body battery data.")
 
 @router.get("/sleep/range", response_model=List[Dict[str, Any]])
@@ -337,24 +346,19 @@ async def get_sleep_range_endpoint(
 # Enkelt-dags endepunkter
 
 @router.get("/stress/{request_date}", response_model=Optional[Dict[str, Any]])
-async def get_stress_data_endpoint(
+def get_stress_data_endpoint(
     request_date: date,
-    garmin_client: GarminClient = Depends(get_garmin_client)
+    db: Session = Depends(get_db),
 ):
-    logger.info(f"Mottok forespørsel om stressdata for {request_date}")
-    try:
-        stress_data = await garmin_client.get_stress_data(request_date)
-        if stress_data is None:
-            raise HTTPException(status_code=404, detail="Stressdata ikke funnet.")
-        return stress_data
-    except Exception as e:
-        logger.error(f"Feil ved henting av stressdata: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av stressdata.")
+    logger.info("Stress: lokal lesing for %s", request_date)
+    stress_data = read_stress_day(db, request_date)
+    if stress_data is None:
+        raise HTTPException(status_code=404, detail="Stressdata ikke funnet.")
+    return stress_data
 
 @router.get("/hrv/{request_date}", response_model=Optional[Dict[str, Any]])
-async def get_hrv_data_endpoint(
+def get_hrv_data_endpoint(
     request_date: date,
-    garmin_client: GarminClient = Depends(get_garmin_client),
     db: Session = Depends(get_db),
     storage: DataStorage = Depends(get_data_storage),
 ):
@@ -363,19 +367,7 @@ async def get_hrv_data_endpoint(
         local = local_hrv_fetch_result(request_date, db=db, storage=storage)
         if local:
             return local.to_reporting_dict(target_date=request_date)
-
-        resolved = await resolve_hrv_for_date(
-            garmin_client,
-            request_date,
-            db=db,
-            storage=storage,
-        )
-        if not resolved.available:
-            raise HTTPException(
-                status_code=404,
-                detail=resolved.message or "HRV-data ikke funnet.",
-            )
-        return resolved.to_reporting_dict(target_date=request_date)
+        raise HTTPException(status_code=404, detail="HRV-data ikke funnet.")
     except HTTPException:
         raise
     except Exception as e:
@@ -383,46 +375,32 @@ async def get_hrv_data_endpoint(
         raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av HRV-data.")
 
 @router.get("/body-battery/{request_date}", response_model=Optional[Dict[str, Any]])
-async def get_body_battery_data_endpoint(
+def get_body_battery_data_endpoint(
     request_date: date,
-    garmin_client: GarminClient = Depends(get_garmin_client)
+    db: Session = Depends(get_db),
 ):
-    logger.info(f"Mottok forespørsel om body battery data for {request_date}")
-    try:
-        request_datetime = datetime.combine(request_date, datetime.min.time())
-        body_battery_data = await garmin_client.get_body_battery_data(request_datetime)
-        if body_battery_data is None:
-            raise HTTPException(status_code=404, detail="Body battery data ikke funnet.")
-        return body_battery_data
-    except Exception as e:
-        logger.error(f"Feil ved henting av body battery data: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av body battery data.")
+    logger.info("Body Battery: lokal lesing for %s", request_date)
+    body_battery_data = read_body_battery_day(db, request_date)
+    if body_battery_data is None:
+        raise HTTPException(status_code=404, detail="Body battery data ikke funnet.")
+    return body_battery_data
 
 @router.get("/sleep/{request_date}", response_model=Optional[Dict[str, Any]])
-async def get_sleep_data_endpoint(
+def get_sleep_data_endpoint(
     request_date: date,
-    garmin_client: GarminClient = Depends(get_garmin_client)
+    db: Session = Depends(get_db),
 ):
-    logger.info(f"Mottok forespørsel om søvndata for {request_date}")
-    try:
-        sleep_data = await garmin_client.get_sleep_data(request_date)
-        if sleep_data is None:
-            raise HTTPException(status_code=404, detail="Søvndata ikke funnet.")
-        return sleep_data
-    except Exception as e:
-        logger.error(f"Feil ved henting av søvndata: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av søvndata.")
+    logger.info("Søvn: lokal lesing for %s", request_date)
+    sleep_data = read_sleep_day(db, request_date)
+    if sleep_data is None:
+        raise HTTPException(status_code=404, detail="Søvndata ikke funnet.")
+    return sleep_data
 
 @router.get("/metrics/summary")
-async def get_metrics_summary_endpoint(
+def get_metrics_summary_endpoint(
     date: date = Query(..., description="Dato for sammendrag (YYYY-MM-DD)"),
-    garmin_client: GarminClient = Depends(get_garmin_client)
+    db: Session = Depends(get_db),
 ):
-    """Henter et sammendrag av alle tilgjengelige metrics for en dato."""
-    logger.info(f"Mottok forespørsel om metrics sammendrag for {date}")
-    try:
-        summary = await garmin_client.get_daily_metrics_summary(date)
-        return summary
-    except Exception as e:
-        logger.error(f"Feil ved henting av metrics sammendrag: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Intern serverfeil ved henting av metrics sammendrag.") 
+    """Les lagret sammendrag for én dato. Vanlig GET kaller ikke Garmin."""
+    logger.info("Metrics: lokal lesing for %s", date)
+    return read_metrics_summary(db, date) 

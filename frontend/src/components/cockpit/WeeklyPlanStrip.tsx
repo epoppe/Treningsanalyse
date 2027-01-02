@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlannedSession, TodayDashboardPayload } from "@/types/today";
-import { workoutTypeLabel } from "./cockpitUtils";
+import { weekObjectiveLabel, workoutTypeLabel } from "./cockpitUtils";
 import { cn } from "@/lib/utils";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
@@ -11,9 +11,25 @@ type WeeklyPlanStripData = {
   as_of?: string;
   weekly_plan?: {
     week_objective?: string;
+    week_start?: string;
     sessions?: PlannedSession[];
   };
 };
+
+function sessionWeekday(session: PlannedSession, weekStart?: string): number | null {
+  if (typeof session.weekday === "number") return session.weekday;
+  if (session.date) {
+    const day = new Date(`${session.date}T12:00:00`).getDay();
+    return day === 0 ? 6 : day - 1;
+  }
+  if (weekStart && typeof session.day_offset === "number") {
+    const start = new Date(`${weekStart}T12:00:00`);
+    start.setDate(start.getDate() + session.day_offset);
+    const day = start.getDay();
+    return day === 0 ? 6 : day - 1;
+  }
+  return typeof session.day_offset === "number" ? session.day_offset : null;
+}
 
 function sessionStatus(session: PlannedSession, dayOffset: number, asOf?: string): "today" | "planned" | "empty" {
   if (!session.type || session.type === "rest") return "empty";
@@ -43,16 +59,16 @@ export function WeeklyPlanStrip({ data }: { data: WeeklyPlanStripData }) {
             <InfoTooltip metric="weekly_plan" />
           </h2>
           {data.weekly_plan?.week_objective ? (
-            <p className="text-sm text-slate-600">{data.weekly_plan.week_objective}</p>
+            <p className="text-sm text-slate-600">{weekObjectiveLabel(data.weekly_plan.week_objective)}</p>
           ) : null}
         </div>
       </div>
 
       <div className="mt-4 grid grid-cols-7 gap-1">
         {WEEKDAY_LABELS.map((label, index) => {
-          const session = sessions.find((s) => (s.day_offset ?? -1) === index);
+          const session = sessions.find((item) => sessionWeekday(item, data.weekly_plan?.week_start) === index);
           const status = session
-            ? sessionStatus(session, session.day_offset ?? index, data.as_of)
+            ? sessionStatus(session, index, data.as_of)
             : "empty";
           return (
             <div

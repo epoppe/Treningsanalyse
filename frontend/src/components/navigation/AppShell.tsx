@@ -19,6 +19,7 @@ import {
   isMoreItemActive,
   resolveNavArea,
 } from "@/content/navigation";
+import { SyncNowBar } from "@/components/sync/SyncNowBar";
 
 const ICONS = {
   today: Home,
@@ -239,6 +240,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </nav>
         </div>
+        <SyncNowBar />
       </header>
 
       <main className="mx-auto max-w-7xl px-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-3 md:px-4 md:pb-6">{children}</main>

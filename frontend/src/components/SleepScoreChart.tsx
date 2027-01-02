@@ -5,7 +5,10 @@ import {
   Line,
   ResponsiveContainer,
 } from 'recharts';
-import { CHART_MARGIN, SERIES_COLORS } from '@/components/charts/chartTheme';
+import {
+  CHART_MARGIN,
+  SERIES_COLORS,
+} from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -13,6 +16,7 @@ import {
   ThemedXAxis,
   ThemedYAxis,
 } from '@/components/charts/ThemedRecharts';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 import {
   LegacyChartFrame,
   LegacyChartToggle,
@@ -88,6 +92,7 @@ const CustomAxisTick = ({ x, y, payload }: any) => {
 
 export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (!data || data.length === 0) {
     return (
@@ -150,7 +155,7 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
   const latestTrend = dataWithRollingAvg[dataWithRollingAvg.length - 1]?.rolling_avg_7d;
 
   return (
-    <LegacyChartFrame title={title} height="380px">
+    <LegacyChartFrame title={title} height="600px">
       <LegacyInfoPanel>
         <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -170,15 +175,19 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
         </div>
       </LegacyInfoPanel>
 
-      <div className="h-[260px] md:h-[360px]">
+      <div className="h-[420px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={dataWithRollingAvg} margin={{ ...CHART_MARGIN.labeled, bottom: 56 }}>
+        <ComposedChart
+          data={dataWithRollingAvg}
+          margin={{ ...CHART_MARGIN.labeled, top: 20, right: 30, left: 30, bottom: 80 }}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
           <ThemedXAxis 
             dataKey="date" 
             tick={<CustomAxisTick />}
             interval={Math.max(1, Math.floor(dataWithRollingAvg.length / 15))}
-            height={56}
+            height={80}
           />
           <ThemedYAxis
             label={axisLabelProps(sleepScoreDef.axisLabel)}
@@ -211,6 +220,22 @@ export default function SleepScoreChart({ data, title }: SleepScoreChartProps) {
               connectNulls={false}
             />
           )}
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={78}
+            lines={(() => {
+              const row = dataWithRollingAvg.find((item) => item.date === hoverKey);
+              if (!row) return [];
+              const lines = [{ text: format(parseISO(row.date), 'dd.MM.yyyy'), color: '#0f172a' }];
+              if (row.overall_score != null) {
+                lines.push({ text: `Søvnscore: ${row.overall_score}`, color: "#dc2626" });
+              }
+              if (showTrend && row.rolling_avg_7d != null) {
+                lines.push({ text: `7-dagers snitt: ${row.rolling_avg_7d.toFixed(1)}`, color: SERIES_COLORS.movingAverage });
+              }
+              return lines;
+            })()}
+          />
         </ComposedChart>
       </ResponsiveContainer>
       </div>

@@ -1,18 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import type { TodayDashboardPayload } from "@/types/today";
-import { EvidenceBadge } from "@/components/analysis/ui";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
-  evidenceBand,
+  evidenceLabel,
   formatHrRange,
   formatPaceRange,
   formatRpeRange,
   mainSetSummary,
   workoutTypeLabel,
 } from "./cockpitUtils";
-import { cn } from "@/lib/utils";
 
 const INTENSITY_LABELS: Record<string, string> = {
   adaptive_lt1: "aerob terskel (LT1)",
@@ -34,38 +31,9 @@ function TargetRow({ label, value, metric }: { label: string; value: string | nu
   );
 }
 
-function derivedMetricsIncomplete(data: TodayDashboardPayload): boolean {
-  const raw = data.freshness?.derived_activity_metrics;
-  if (!raw || typeof raw !== "object") return false;
-  const entry = raw as { status?: string; freshness?: string };
-  return (entry.status || entry.freshness) === "incomplete";
-}
-
-function AlternativeCard({ option, index }: { option: Record<string, unknown>; index: number }) {
-  const type = String(option.workout_type || option.type);
-  const prescription = (option.prescription || option.workout_prescription) as
-    | Record<string, unknown>
-    | undefined;
-  return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        Alternativ {String.fromCharCode(65 + index)}
-      </p>
-      <p className="mt-1 text-sm font-semibold text-slate-900">{workoutTypeLabel(type)}</p>
-      {prescription?.total_duration_min ? (
-        <p className="text-xs text-slate-600">~{String(prescription.total_duration_min)} min</p>
-      ) : null}
-      {option.rationale ? (
-        <p className="mt-1 text-xs text-slate-600">{String(option.rationale)}</p>
-      ) : null}
-    </div>
-  );
-}
-
 export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
   const rec = data.recommendation;
   const advice = data.decision_explanation?.advice;
-  const status = rec?.decision_status;
   const prescription = rec?.prescription;
   const main = prescription?.main_set;
   const workoutType = prescription?.workout_type || rec?.workout_type || rec?.workout?.type;
@@ -74,99 +42,105 @@ export function NextWorkoutCard({ data }: { data: TodayDashboardPayload }) {
   const duration = prescription?.total_duration_min ?? rec?.workout?.duration_min;
   const hr = formatHrRange(main?.target_hr ?? prescription?.target_hr ?? rec?.workout?.target_hr);
   const source = main?.intensity_source || prescription?.intensity?.source || prescription?.intensity_source;
-  const omitPace = main?.pace_omitted_reason || main?.target_pace_sec_km === null ||
-    prescription?.pace_certainty === "low" || prescription?.limitations?.includes("prefer_hr_or_rpe") ||
-    prescription?.intensity?.limitations?.includes("missing_pace_data");
+  const omitPace = Boolean(
+    main?.pace_omitted_reason || main?.target_pace_sec_km === null
+    || prescription?.pace_certainty === "low" || prescription?.limitations?.includes("prefer_hr_or_rpe")
+    || prescription?.intensity?.limitations?.includes("missing_pace_data"),
+  );
   const pace = omitPace ? null : formatPaceRange(
     main?.target_pace_sec_km ?? main?.target_pace ?? prescription?.target_pace ?? rec?.workout?.target_pace,
   );
   const rpe = formatRpeRange(prescription?.target_rpe || main?.target_rpe);
-  const isAbstain = !title || status === "abstain" || status === "insufficient_data";
   const isRest = workoutType === "rest";
-  // Rangerte kandidater kan være utelukket. Bare vis eksplisitte alternativer.
-  const alternatives = (rec?.safe_alternatives || []).filter((option) => {
-    const type = option.workout_type || option.type;
-    return type && option.eligible !== false && (isAbstain || type !== workoutType);
-  }).slice(0, 2);
+  const timing = rec?.advice_timing === "after_training"
+    ? "Rådet gjelder etter trening som allerede er registrert i dag."
+    : "Rådet gjelder før dagens trening.";
+  const orderedReasons = [
+    ...(advice?.cautions || []),
+    ...(advice?.supporting || []),
+  ];
+  const decisive = orderedReasons.find((text) => !/\d/.test(text));
+  const concrete = orderedReasons.filter((text) => /\d/.test(text));
+  const reasons = [
+    ...(decisive ? [decisive] : []),
+    ...concrete,
+    ...orderedReasons.filter((text) => text !== decisive && !concrete.includes(text)),
+  ].slice(0, 3);
+  const alternative = rec?.conditional_alternative;
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="border-b border-slate-100 bg-slate-900 px-3 py-2 text-white">
+      <div className="border-b border-slate-100 bg-slate-900 px-4 py-3 text-white">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-300">
-          Neste økt{!isAbstain && advice ? ` · ${advice.assessment}` : ""}
+          Dagens anbefaling
         </p>
-        {!isAbstain ? (
-          <>
-            <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-            <InfoTooltip metric="next_workout" />
-            {!isRest && mainSummary ? (
-              <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-slate-200">{mainSummary}</pre>
-            ) : null}
-            {!isRest && duration ? (
-              <p className="mt-2 text-sm text-slate-300">
-                Totalt ca. {Array.isArray(duration) ? duration.join("–") : duration} min
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <h2 className="mt-1 text-xl font-semibold tracking-tight">
-              {advice?.assessment || "Ingen entydig anbefaling"}
-            </h2>
-          </>
-        )}
-      </div>
-
-      <div className="space-y-2 px-3 py-3">
-        {advice?.limitations.length || (!advice && derivedMetricsIncomplete(data)) ? (
-          <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-            {advice?.limitations[0] || "Avledede beregninger mangler. Rådet er mer usikkert."}
+        <h2 className="mt-1 text-xl font-semibold tracking-tight">
+          {isRest ? "Hvile" : title || advice?.assessment || "Ingen entydig anbefaling"}
+        </h2>
+        <p className="mt-1 text-sm text-slate-300">{timing}</p>
+        {!isRest && duration ? (
+          <p className="mt-2 text-sm text-slate-200">
+            {Array.isArray(duration) ? duration.join("–") : duration} min
+            {prescription?.stimulus ? ` · ${prescription.stimulus}` : ""}
           </p>
         ) : null}
-        {!isAbstain && !isRest ? (
+      </div>
+
+      <div className="space-y-3 px-4 py-4">
+        {isRest ? (
+          <p className="text-sm text-slate-700">
+            {advice?.adjustment || "Hvile er valgt ut fra dagens begrensninger. Vurder på nytt når nye målinger eller en dagsjekk er registrert."}
+          </p>
+        ) : (
           <>
+            {prescription?.warmup?.duration_min ? (
+              <p className="text-sm text-slate-700">Oppvarming: {prescription.warmup.duration_min} min</p>
+            ) : null}
+            {mainSummary ? <p className="text-sm text-slate-700">Hoveddel: {mainSummary}</p> : null}
+            {prescription?.cooldown_min ? (
+              <p className="text-sm text-slate-700">Avslutning: {prescription.cooldown_min} min</p>
+            ) : null}
             <div className="space-y-1.5">
               <TargetRow label="Puls" value={hr} metric="activity_hr" />
               <TargetRow label="Tempo" value={pace} metric="activity_pace" />
-              <TargetRow label="Anstrengelse" value={rpe} metric="rpe" />
+              <TargetRow label="Anstrengelse" value={rpe || (!hr && !pace ? "Styr etter opplevd anstrengelse" : null)} metric="rpe" />
             </div>
-            {prescription && !pace ? (
-              <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                Usikkert tempomål. Styr etter {hr ? "puls og " : ""}opplevd anstrengelse.
+            {!pace ? (
+              <p className="text-xs text-slate-600">
+                Tempo vises bare når grunnlaget støtter det. Ellers gjelder {hr ? "puls og " : ""}opplevd anstrengelse.
               </p>
             ) : null}
-            {source && INTENSITY_LABELS[source] && (pace || source === "rpe_fallback") ? (
-              <p className="text-xs text-slate-500">
-                Intensitet basert på {INTENSITY_LABELS[source]}.
-              </p>
+            {source && INTENSITY_LABELS[source] ? (
+              <p className="text-xs text-slate-500">Intensitet basert på {INTENSITY_LABELS[source]}.</p>
             ) : null}
           </>
-        ) : null}
-        {rec?.evidence_strength != null || advice?.confidence_reduced ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            {rec?.evidence_strength != null ? <EvidenceBadge evidence={evidenceBand(rec.evidence_strength)} /> : null}
-            <InfoTooltip metric="decision_confidence" />
-            {advice?.confidence_reduced ? "Redusert sikkerhet i rådet" : null}
-          </div>
-        ) : null}
-        {alternatives.length > 0 && (isAbstain || status === "weak_preference") ? (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {alternatives.map((option, index) => (
-              <AlternativeCard key={index} option={option} index={index} />
-            ))}
-          </div>
-        ) : null}
-        {advice?.adjustment ? <p className="text-sm text-slate-700">{advice.adjustment}</p> : null}
+        )}
 
-        <Link
-          href="/plan"
-          className={cn(
-            "inline-flex w-full items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5",
-            "text-sm font-medium text-white transition hover:bg-slate-800",
-          )}
-        >
-          Se ukeplan
-        </Link>
+        {reasons.length ? (
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Derfor passer dette nå</h3>
+            <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-slate-700">
+              {reasons.map((text) => <li key={text}>{text}</li>)}
+            </ul>
+          </div>
+        ) : null}
+
+        {alternative?.workout_type ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <p className="text-sm font-semibold text-slate-900">
+              Alternativ: {workoutTypeLabel(alternative.workout_type)}
+            </p>
+            <p className="mt-1 text-sm text-slate-600">{alternative.condition}</p>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-600">Ingen annen økt er trygg under de samme begrensningene.</p>
+        )}
+
+        <p className="text-xs text-slate-500">
+          {evidenceLabel(rec?.evidence_strength)}
+          {advice?.confidence_reduced ? " · sikkerheten er redusert av datagrunnlaget" : ""}
+          . Dette er ikke en validert sannsynlighet.
+        </p>
       </div>
     </section>
   );

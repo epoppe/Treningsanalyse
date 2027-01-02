@@ -1,18 +1,33 @@
 """Forklar den eksisterende beslutningen uten å beregne en ny anbefaling."""
 
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 from .update_delta_service import UpdateDeltaService
+
+
+def _local_stamp(value: object) -> str:
+    if not value:
+        return "ukjent tidspunkt"
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(ZoneInfo("Europe/Oslo")).strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        return str(value)
 
 # Samme faktor kan trekke i begge retninger. Bruk den registrerte effekten,
 # ikke en antakelse om retningen basert på faktornavnet alene.
 _SUPPORT = {
-    ("readiness", "supports_training"): "Dagsformen taler for trening.",
+    ("readiness", "supports_training"): "Appens vurdering av dagsform ligger høyt nok til vanlig trening.",
     ("tsb", "supports_quality"): "Balansen mellom form og belastning gir rom for en kvalitetsøkt.",
     ("hard_session_spacing", "allows_quality"): "Det er gått nok tid siden siste registrerte harde økt.",
     ("easy_volume_7d", "supports_easy_volume"): "Du har fått mindre rolig trening enn planlagt den siste uken.",
 }
 _CAUTION = {
-    ("readiness", "requires_rest"): "Dagsformen tilsier hvile.",
-    ("readiness", "limits_intensity"): "Dagsformen taler for lavere intensitet.",
+    ("readiness", "requires_rest"): "Appens vurdering av dagsform er under hvilegrensen.",
+    ("readiness", "limits_intensity"): "Appens vurdering av dagsform taler for lavere intensitet.",
     ("tsb", "limits_hard_work"): "Belastningsbalansen ligger utenfor området for hard trening.",
     ("tsb", "requires_recovery"): "Belastningsbalansen tyder på at du trenger restitusjon.",
     ("hard_sessions_last_7d", "blocks_hard_session"): "Det er registrert flere harde treningsdager siste uke.",
@@ -21,6 +36,8 @@ _CAUTION = {
     ("load_variability", "favors_easy_or_recovery"): "Belastningsmønsteret taler for en roligere økt.",
     ("hrv_delta_pct", "blocks_hard_session"): "HRV ligger lavere enn vanlig for deg.",
     ("rhr_delta_bpm", "blocks_hard_session"): "Hvilepulsen ligger høyere enn vanlig for deg.",
+    ("trained_today", "blocks_new_full_session"): "Du har allerede gjennomført trening i dag.",
+    ("musculoskeletal", "requires_recovery"): "Muskel- og skjelettstatusen er lav etter dagens vurdering.",
 }
 _QUALITY = {
     "hrv_baseline": "HRV-grunnlaget",
@@ -122,7 +139,7 @@ def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> 
             if item.get("metric") == "hrv_delta_pct":
                 limitations.append("HRV kan ikke sammenlignes med ditt vanlige nivå.")
             elif item.get("metric") == "readiness":
-                limitations.append("Dagsform er ikke beregnet.")
+                limitations.append("Appens vurdering av dagsform er ikke beregnet.")
 
     sync = quality.get("latest_sync") or {}
     if sync.get("status") == "failed":
@@ -135,18 +152,125 @@ def explain_advice(brief: dict, quality: dict, previous: dict | None = None) -> 
         limitations.append("Noen beregninger er ikke ferdige.")
     if quality["activity"]["unverified_dates"]:
         limitations.append("Ubekreftede dager kan skjule belastning. De er ikke nødvendigvis hviledager.")
+    basis = quality.get("health_basis") or {}
+    missing_labels = basis.get("labels") or []
+    if missing_labels:
+        names = ", ".join(missing_labels)
+        if basis.get("needs_sync"):
+            limitations.insert(0, f"Dagsrådet venter på fersk {names}.")
+        else:
+            limitations.append(f"Mangler for valgt dag: {names}.")
+    sleep_score = basis.get("sleep_score")
+    if isinstance(sleep_score, (int, float)):
+        hours = basis.get("sleep_duration_hours")
+        duration = f", {hours:.1f} timer" if isinstance(hours, (int, float)) else ""
+        text = f"Søvnscore siste natt er {sleep_score:.0f}{duration}."
+        if sleep_score < 60:
+            caution.append(text)
+        else:
+            support.append(text)
+    hrv = basis.get("hrv_rmssd")
+    if isinstance(hrv, (int, float)):
+        low, high = basis.get("hrv_baseline_low"), basis.get("hrv_baseline_high")
+        if isinstance(low, (int, float)) and isinstance(high, (int, float)):
+            text = f"Nattlig HRV er {hrv:.0f} ms mot vanlig område {low:.0f}–{high:.0f} ms."
+            if hrv < low:
+                caution.append(text)
+            else:
+                support.append(text)
+    wake = basis.get("body_battery_wake")
+    latest_bb = basis.get("body_battery_latest")
+    if isinstance(wake, (int, float)):
+        change = basis.get("body_battery_change")
+        extra = ""
+        if isinstance(latest_bb, (int, float)):
+            extra = f" Siste lagrede verdi er {latest_bb:.0f}"
+            if isinstance(change, (int, float)):
+                extra += f" ({change:+.0f} fra oppvåkning)"
+            extra += "."
+        text = f"Body Battery ved oppvåkning er {wake:.0f}.{extra}"
+        if wake < 30:
+            caution.append(text)
+        else:
+            support.append(text)
+    stress = basis.get("stress") or {}
+    if isinstance(stress.get("stress_level"), (int, float)):
+        coverage = stress.get("coverage")
+        cover = f" Måledekning {coverage:.0%} av døgnet." if isinstance(coverage, (int, float)) else " Måledekning er ukjent."
+        support.append(f"Dagsstress er {stress['stress_level']:.0f} på skala 0–100.{cover}")
+    rec_ctx = (brief.get("recommendation") or {})
+    if rec_ctx.get("advice_timing") == "after_training":
+        caution.append("Rådet gjelder etter trening som allerede er registrert i dag.")
+    day_check = rec_ctx.get("day_check")
+    if day_check:
+        recorded = _local_stamp(day_check.get("recorded_at"))
+        parts = [f"Dagsjekk registrert {recorded}."]
+        surplus = day_check.get("surplus")
+        if surplus is not None:
+            parts.append(f"Opplevd overskudd er {int(surplus)} av 5.")
+        legs = day_check.get("legs")
+        if legs == "heavy":
+            parts.append("Beina er registrert som tunge eller støle.")
+        elif legs == "fresh":
+            parts.append("Beina er registrert som friske.")
+        elif legs == "normal":
+            parts.append("Beina er registrert som vanlige.")
+        pain = day_check.get("pain")
+        if pain is not None:
+            parts.append(f"Smerte er registrert som {int(pain)} av 10.")
+        if day_check.get("illness") is True:
+            parts.append("Sykdomsfølelse er meldt i dag.")
+        elif day_check.get("illness") is False:
+            parts.append("Ingen sykdomsfølelse er meldt.")
+        minutes = day_check.get("available_minutes")
+        if minutes is not None:
+            parts.append(f"Tilgjengelig tid er {int(minutes)} minutter.")
+        text = " ".join(parts)
+        if (
+            day_check.get("illness") is True
+            or (isinstance(pain, (int, float)) and pain > 5)
+            or legs == "heavy"
+            or (isinstance(surplus, (int, float)) and surplus <= 2)
+        ):
+            caution.append(text)
+        else:
+            support.append(text)
+    elif any(item.get("factor") == "day_check" and item.get("effect") == "unknown" for item in brief.get("decision_trace") or []):
+        limitations.append("Dagens egenrapportering mangler. Ubesvarte spørsmål telles som ukjent.")
     for source in quality.get("sources", []):
-        if source["key"] in {"sleep", "resting_heart_rate"} and source["age_days"] != 0:
+        if source["key"] in {"sleep", "resting_heart_rate", "hrv", "body_battery"} and source["age_days"] != 0:
+            if source["key"] in (basis.get("missing") or []):
+                continue
             age = source["age_days"]
             detail = "mangler i perioden" if age is None else f"sist målt for {age} dag{'er' if age != 1 else ''} siden"
             limitations.append(f"{source['label']}: {detail}.")
 
+    readiness_value = next(
+        (item.get("value") for item in inputs if item.get("metric") == "readiness"),
+        None,
+    )
     if status in {"abstain", "insufficient_data"} or not rec.get("workout_type"):
-        assessment = "Ingen entydig anbefaling"
-        adjustment = "Vurder dagsformen før du velger. Ved uvanlig tretthet eller smerter kan du stå over."
+        if isinstance(readiness_value, (int, float)) and readiness_value < 35:
+            assessment = "Hvile er tryggest i dag"
+            adjustment = (
+                "Søvn, HRV eller belastning ligger lavt. Velg hvile, og vurder på nytt "
+                "når nye målinger eller en dagsjekk er registrert."
+            )
+        elif isinstance(readiness_value, (int, float)):
+            assessment = "Rolig økt er det tryggeste valget"
+            adjustment = (
+                "Hold deg til rolig trening. Senk intensiteten hvis kroppen kjennes "
+                "tyngre enn vanlig."
+            )
+        else:
+            assessment = "Ingen entydig anbefaling"
+            adjustment = "Vent på fersk søvn, HRV og Body Battery før du velger økt. Ved smerter kan du stå over."
     elif rec["workout_type"] == "rest":
         assessment = "Hvile er anbefalt"
-        adjustment = "Vurder dagsformen på nytt før neste økt."
+        adjustment = (
+            "Hvile er valgt fordi ett eller flere målte forhold utelukker en vanlig økt. "
+            "Vurder på nytt i morgen tidlig, eller tidligere hvis smerte, sykdom eller dagsjekken endrer seg."
+        )
     else:
         assessment = "Forsiktig forslag" if status == "weak_preference" else "Anbefalt økt"
         adjustment = "Hvis oppvarmingen føles uvanlig tung, senk intensiteten eller avbryt økten."

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from .services.garmin_client import GarminClient
 from .storage import DataStorage
 from .config import settings
-from .routers import activities, analysis, analytics, garmin_data, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history, performance_adjustments, records, data_quality
+from .routers import activities, analysis, analytics, garmin_data, garmin_personal, health, readiness_v1, sync, training_readiness, training_stress, power, cache, bulk, factor_relationships, route_analysis, analysis_workspace, dashboard, routes, segments, performance_history, performance_adjustments, records, data_quality, changes, backup
 from .database.session import engine as db_engine, SessionLocal
 from .database.migrations import get_schema_version, run_migrations
 from .dependencies import get_db, get_garmin_client, get_data_storage
@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI):
         raise
 
     repair_task = None
+    backup_task = None
     try:
         import asyncio
         from .services.data_repair.repair_scheduler import maintenance_loop
@@ -99,10 +100,24 @@ async def lifespan(app: FastAPI):
         repair_task = asyncio.create_task(maintenance_loop(app))
     except Exception:
         logger.exception("Kunne ikke starte planlagt datareparasjon")
+    try:
+        import asyncio
+        from .services.backup_scheduler import backup_loop
+
+        backup_task = asyncio.create_task(backup_loop(app))
+    except Exception:
+        logger.exception("Kunne ikke starte planlagt backup")
 
     yield
     if repair_task is not None:
         repair_task.cancel()
+    if backup_task is not None:
+        backup_task.cancel()
+    try:
+        from .services.coaching_job_runner import RUNNER
+        RUNNER.shutdown()
+    except Exception:
+        logger.exception("Kunne ikke stoppe bakgrunnsjobber")
     logger.info("Stopper applikasjonen...")
 
 # Opprett FastAPI app
@@ -129,6 +144,7 @@ if _allowed_hosts:
 # Inkluder alle routere med korrekt prefix
 app.include_router(activities.router, prefix="/api", tags=["Aktiviteter"])
 app.include_router(garmin_data.router, prefix="/api", tags=["Garmin Data"])
+app.include_router(garmin_personal.router, prefix="/api", tags=["Garmin Personal API"])
 app.include_router(sync.router, prefix="/api/sync", tags=["sync"])
 
 app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])
@@ -150,6 +166,8 @@ app.include_router(power.router, prefix="/api", tags=["Power"])
 app.include_router(cache.router, prefix="/api", tags=["Cache"])
 app.include_router(bulk.router, prefix="/api", tags=["Bulk Operations"])
 app.include_router(dashboard.router, tags=["dashboard"])
+app.include_router(changes.router, prefix="/api", tags=["changes"])
+app.include_router(backup.router, prefix="/api", tags=["backup"])
 
 @app.get("/")
 def read_root():

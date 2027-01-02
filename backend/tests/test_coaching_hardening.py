@@ -233,7 +233,8 @@ class CoachingHardeningTests(unittest.TestCase):
         )
         self.assertEqual(status, DecisionStatus.ABSTAIN.value)
         self.assertEqual(workout, "easy_run")
-        self.assertEqual(len(alts), 2)
+        self.assertLessEqual(len(alts), 1)
+        self.assertTrue(all(item["workout_type"] not in {"threshold", "vo2_intervals", "race_pace"} for item in alts))
         self.assertLessEqual(conf, 0.35)
 
     def test_walk_forward_and_baselines(self):

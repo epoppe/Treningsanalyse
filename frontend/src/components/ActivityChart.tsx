@@ -9,6 +9,7 @@ import {
 import {
   CHART_BAR,
   CHART_MARGIN,
+  SERIES_COLORS,
 } from '@/components/charts/chartTheme';
 import {
   ThemedCartesianGrid,
@@ -21,6 +22,7 @@ import { Activity } from '../types';
 import { getISOWeek, startOfISOWeek, format, getYear, getMonth, startOfMonth, differenceInYears, parseISO, eachWeekOfInterval, eachMonthOfInterval } from 'date-fns';
 import { axisLabelProps, formatChartNumber, formatWithUnit } from '@/lib/chartFormatters';
 import { getMetricDefinition } from '@/lib/metrics';
+import { ChartHoverGuide, useChartHover } from '@/components/charts/ChartHoverLabel';
 
 interface ActivityChartProps {
   activities: Activity[];
@@ -60,6 +62,8 @@ function normalizeMetricValue(metric: ActivityChartProps['metric'], raw: number)
 
 function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: ActivityChartProps) {
   const def = getMetricDefinition(METRIC_KEYS[metric]);
+  const seriesFill = metric === "distance" ? SERIES_COLORS.pace : metric === "duration" ? SERIES_COLORS.cadence : SERIES_COLORS.baseline;
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
 
   if (activities.length === 0) {
     return (
@@ -169,9 +173,10 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
 
   return (
     <ChartShell title={`${title} ${groupingTitle}`} heightClassName="h-[280px]">
+      <div className="h-full" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={chartData} margin={CHART_MARGIN.labeled}>
-          <ThemedCartesianGrid vertical={false} />
+        <BarChart data={chartData} margin={CHART_MARGIN.labeled} onMouseMove={onMouseMove}>
+          <ThemedCartesianGrid />
           <ThemedXAxis
             dataKey="groupKey"
             height={50}
@@ -202,12 +207,25 @@ function ActivityChart({ activities, metric, title, useDynamicYAxis = false }: A
           />
           <Bar
             dataKey={metric}
-            fill={metric === "distance" ? "#2563eb" : metric === "duration" ? "#0f766e" : "#64748b"}
+            fill={seriesFill}
             name={def.displayName}
             radius={CHART_BAR.radius}
           />
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={CHART_MARGIN.labeled.left + 48}
+            lines={(() => {
+              const row = chartData.find((item: { groupKey?: string }) => item.groupKey === hoverKey);
+              if (!row || row[metric] == null) return [];
+              return [
+                { text: String(row.date), color: '#0f172a' },
+                { text: `${def.displayName}: ${formatWithUnit(Number(row[metric]), def.unit, def.decimals ?? 1)}`, color: seriesFill },
+              ];
+            })()}
+          />
         </BarChart>
       </ResponsiveContainer>
+      </div>
     </ChartShell>
   );
 }

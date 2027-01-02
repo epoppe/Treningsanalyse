@@ -4,6 +4,7 @@ import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReplayEngine } from "@/utils/replay/replayEngine";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { useReplayEngine } from "@/hooks/useReplayEngine";
 import {
@@ -783,6 +784,7 @@ const ReplayChart = memo(function ReplayChart({
   onSeek: (time: number) => void;
 }) {
   const markerRef = useRef<HTMLDivElement>(null);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   useEffect(() => {
     const paint = () => {
       if (!markerRef.current || !(duration > 0)) return;
@@ -794,11 +796,12 @@ const ReplayChart = memo(function ReplayChart({
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-2">
       <h2 className="text-sm font-medium">{title}</h2>
-      <div className="relative h-40">
+      <div className="relative h-40" onMouseLeave={clearHover}>
         <div ref={markerRef} className="pointer-events-none absolute bottom-6 top-2 z-10 w-px bg-slate-900" />
         <ResponsiveContainer>
           <LineChart
             data={data}
+            onMouseMove={onMouseMove}
             onClick={(state) => {
               const label = state?.activeLabel;
               const time = typeof label === "number" ? label : Number(label);
@@ -810,6 +813,24 @@ const ReplayChart = memo(function ReplayChart({
             <YAxis width={48} />
             <Tooltip labelFormatter={(value) => formatClock(Number(value))} />
             <Line type="monotone" dataKey={dataKey} stroke="#2563eb" dot={false} isAnimationActive={false} connectNulls={false} />
+            <ChartHoverGuide
+              hoverKey={hoverKey != null && Number.isFinite(Number(hoverKey)) ? Number(hoverKey) : hoverKey}
+              plotLeft={48}
+              lines={(() => {
+                const time = hoverKey != null ? Number(hoverKey) : NaN;
+                const row = data.find((item) => item.time === time) || data.reduce<Record<string, number | null> | undefined>((closest, item) => {
+                  if (typeof item.time !== "number") return closest;
+                  if (!closest || typeof closest.time !== "number") return item;
+                  return Math.abs(item.time - time) < Math.abs(closest.time - time) ? item : closest;
+                }, undefined);
+                const value = row?.[dataKey];
+                if (!row || typeof row.time !== "number") return [];
+                return [
+                  { text: formatClock(row.time), color: "#0f172a" },
+                  { text: `${title}: ${typeof value === "number" ? value.toFixed(1) : "—"}`, color: "#2563eb" },
+                ];
+              })()}
+            />
           </LineChart>
         </ResponsiveContainer>
       </div>

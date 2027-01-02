@@ -10,7 +10,7 @@ import {
   LineChart,
   ResponsiveContainer,
 } from "recharts";
-import { CHART_LINE, CHART_MARGIN, seriesColor, seriesDash } from "@/components/charts/chartTheme";
+import { ANALYSIS_CHART_COLORS, CHART_LINE, CHART_MARGIN } from "@/components/charts/chartTheme";
 import {
   ThemedCartesianGrid,
   ThemedLegend,
@@ -23,6 +23,7 @@ import {
   formatChartTooltipDate,
   formatWithUnit,
 } from "@/lib/chartFormatters";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { getAnalysisMetricLabel } from "@/lib/metrics";
 
 function mapOutcomeMetric(outcome: string): string | null {
@@ -68,6 +69,7 @@ function associationLabel(value?: string | null): string {
 
 function AlignedTimeline({ metrics, period }: { metrics: string[]; period: string }) {
   const ts = useTimeseries(period, metrics.slice(0, 2));
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   if (ts.isLoading) return <AnalysisSkeleton className="mt-2 h-36" />;
   if (!ts.data?.series) {
     return <p className="mt-2 text-[11px] text-slate-500">Ingen aligned tidsserie for dette paret.</p>;
@@ -94,10 +96,10 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
   );
 
   return (
-    <div className="mt-2 h-40 w-full">
+    <div className="mt-2 h-40 w-full" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={rows} margin={CHART_MARGIN.compact}>
-          <ThemedCartesianGrid vertical={false} />
+        <LineChart data={rows} margin={CHART_MARGIN.compact} onMouseMove={onMouseMove}>
+          <ThemedCartesianGrid />
           <ThemedXAxis
             dataKey="date"
             minTickGap={28}
@@ -122,13 +124,32 @@ function AlignedTimeline({ metrics, period }: { metrics: string[]; period: strin
               type="monotone"
               dataKey={key}
               name={labels[key] || key}
-              stroke={seriesColor(key, i)}
-              strokeDasharray={seriesDash(i) || undefined}
+              stroke={ANALYSIS_CHART_COLORS[i % ANALYSIS_CHART_COLORS.length]}
               strokeWidth={CHART_LINE.strokeWidth}
               dot={false}
-              connectNulls={false}
+              connectNulls
             />
           ))}
+          <ChartHoverGuide
+            hoverKey={hoverKey}
+            plotLeft={CHART_MARGIN.compact.left + 36}
+            lines={(() => {
+              const row = rows.find((item) => String(item.date) === hoverKey);
+              if (!row) return [];
+              return [
+                { text: formatChartAxisDate(String(row.date), "dayMonthYear"), color: "#0f172a" },
+                ...keys.flatMap((key, index) => {
+                  const value = row[key];
+                  if (typeof value !== "number") return [];
+                  const unit = ts.data?.series[key]?.unit || "";
+                  return [{
+                    text: `${labels[key] || key}: ${unit ? formatWithUnit(value, unit, 1) : formatWithUnit(value, "", 1)}`,
+                    color: ANALYSIS_CHART_COLORS[index % ANALYSIS_CHART_COLORS.length],
+                  }];
+                }),
+              ];
+            })()}
+          />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -212,8 +233,8 @@ export function RelationshipDetailPanel({
 
       <div>
         <p className="text-xs font-semibold text-slate-800">3. Scatter (avansert)</p>
-        <Link href="/sammenhenger" className="mt-1 inline-block text-xs font-medium text-slate-800 underline">
-          Åpne avansert scatter på /sammenhenger
+        <Link href="/analyse/sammenhenger?visning=faktorer" className="mt-1 inline-block text-xs font-medium text-slate-800 underline">
+          Åpne faktorsammenligning
         </Link>
       </div>
     </div>

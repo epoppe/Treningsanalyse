@@ -24,6 +24,7 @@ import { ThresholdTimeSection } from "@/components/cockpit/ThresholdTimeSection"
 import { SessionFeelFeedback } from "@/components/cockpit/SessionFeelFeedback";
 import { ActivityAdjustmentNote } from "@/components/adjustments/EnvironmentAdjustments";
 import { ActivityQualityPanel } from "@/components/quality/ActivityQualityPanel";
+import { ActivityWorkoutPanel } from "@/components/garmin/ActivityWorkoutPanel";
 import {
   formatDateTimeNb,
   formatDistance,
@@ -166,6 +167,9 @@ function ActivityDetailInner() {
           <SectionErrorBoundary title="Prestasjonene kunne ikke vises.">
             <ActivityAchievements activityId={rawId} />
           </SectionErrorBoundary>
+          <SectionErrorBoundary title="Den planlagte økten kunne ikke vises.">
+            <ActivityWorkoutPanel activityId={rawId} />
+          </SectionErrorBoundary>
           {geometry.data?.points?.length ? (
             <section className="rounded-xl border border-slate-200 bg-white p-3">
               <h2 className="text-sm font-semibold text-slate-900">Kart</h2>
@@ -221,7 +225,7 @@ function ActivityDetailInner() {
           <ExpandableSection title="Hvor belastende var økten?">
             <p className="text-sm text-slate-700">
               Restitusjonsbehov vurderes via HRV og belastning.{" "}
-              <Link href="/analyse?tab=utvikling&metrics=cardio.hrv_7d,fitness.atl" className="underline">Åpne restitusjon i analyse</Link>
+              <Link href="/analyse/restitusjon" className="underline">Åpne restitusjon i analyse</Link>
             </p>
           </ExpandableSection>
           <ExpandableSection title="Betydning for treningsplanen">

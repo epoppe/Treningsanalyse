@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { dataQualityKeys, useDataRepairSummary } from "@/hooks/useDataQuality";
-import { todayKeys } from "@/hooks/useTodayDashboard";
-import { activityKeys } from "@/hooks/useActivityQueries";
 import { api } from "@/utils/api";
+import { invalidateAfterRepair } from "@/lib/queryInvalidation";
 
 const PERIODS = [
   { id: "7", label: "Siste 7 dager", days: 7 },
@@ -65,6 +64,14 @@ export function DataRepairPanel() {
   useEffect(() => {
     const stored = window.sessionStorage.getItem(JOB_STORAGE_KEY);
     if (stored) setJobId(stored);
+    const params = new URLSearchParams(window.location.search);
+    const start = params.get("start_date");
+    const end = params.get("end_date");
+    if (start && end) {
+      setPeriod("custom");
+      setCustomStart(start);
+      setCustomEnd(end);
+    }
   }, []);
 
   const statusQuery = useQuery({
@@ -83,17 +90,15 @@ export function DataRepairPanel() {
     enabled: historyOpen,
   });
 
+  const handledJob = useRef<string | null>(null);
   useEffect(() => {
     const status = (statusQuery.data as { status?: string } | undefined)?.status;
-    if (status && !["queued", "processing"].includes(status)) {
-      queryClient.invalidateQueries({ queryKey: dataQualityKeys.repairSummary });
-      queryClient.invalidateQueries({ queryKey: dataQualityKeys.overview });
-      queryClient.invalidateQueries({ queryKey: activityKeys.all });
-      queryClient.invalidateQueries({ queryKey: todayKeys.all });
-      queryClient.invalidateQueries({ queryKey: ["analysis"] });
-      queryClient.invalidateQueries({ queryKey: ["records"] });
-    }
-  }, [queryClient, statusQuery.data]);
+    if (!jobId || !status || status === "queued" || status === "processing") return;
+    const token = `${jobId}:${status}`;
+    if (handledJob.current === token) return;
+    handledJob.current = token;
+    invalidateAfterRepair(queryClient);
+  }, [jobId, queryClient, statusQuery.data]);
 
   const summaryData = summary.data as Record<string, unknown> | undefined;
   const coverage = summaryData?.coverage as Record<string, unknown> | undefined;

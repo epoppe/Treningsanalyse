@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -21,6 +21,7 @@ from app.services.analysis_result_service import AnalysisResultService
 from app.services.coaching_job_runner import CoachingJobRunner
 from app.services.dashboard_data_version import collect_versions
 from app.services.dashboard_snapshot_service import DashboardSnapshotService
+from app.services.result_publish import StaleResultError
 from app.services.next_best_workout_service import NextBestWorkoutService
 from app.services.plan_dashboard_service import PlanDashboardService
 from app.services.sleep_range_read import read_sleep_range
@@ -157,7 +158,7 @@ class JobRunnerTests(unittest.TestCase):
         runner.reset_for_tests()
 
     def test_queue_is_bounded(self):
-        runner = CoachingJobRunner(max_job_seconds=5, max_queue=2)
+        runner = CoachingJobRunner(max_job_seconds=5, max_running=1, max_pending=1)
         runner.submit("q1", spec={"kind": "hang_test", "seconds": 3}, auto_retry=False)
         runner.submit("q2", spec={"kind": "hang_test", "seconds": 3}, auto_retry=False)
         third = runner.submit("q3", spec={"kind": "ok_test"}, auto_retry=False)
@@ -242,6 +243,38 @@ class DataVersionTests(unittest.TestCase):
         self.assertNotEqual(before["activity_version"], after["activity_version"])
         self.assertNotEqual(before["data_version"], after["data_version"])
 
+    def test_activity_version_uses_covering_index_and_detects_heart_rate_change(self):
+        self.db.add(
+            Activity(
+                activity_id="fat",
+                start_time=datetime(2026, 12, 20, 7, 0, 0),
+                duration=1800,
+                distance=5000,
+                average_heart_rate=140,
+                training_effect_label="AEROBIC_BASE",
+                activity_type_id=1,
+                training_stress_score=40,
+                detailed_metrics={"blob": "x" * 20000},
+            )
+        )
+        self.db.commit()
+        plan = self.db.execute(
+            text(
+                "EXPLAIN QUERY PLAN SELECT COUNT(activity_id), MAX(start_time), SUM(duration), "
+                "SUM(distance), SUM(average_heart_rate), MAX(training_effect_label), "
+                "SUM(activity_type_id), SUM(training_stress_score) FROM activities"
+            )
+        ).fetchall()
+        plan_text = " ".join(str(part) for row in plan for part in row)
+        self.assertIn("idx_activities_data_version", plan_text)
+        before = collect_versions(self.db)
+        row = self.db.query(Activity).filter(Activity.activity_id == "fat").one()
+        row.average_heart_rate = 151
+        self.db.commit()
+        after = collect_versions(self.db)
+        self.assertNotEqual(before["activity_version"], after["activity_version"])
+        self.assertNotEqual(before["data_version"], after["data_version"])
+
     def test_sync_job_progress_does_not_change_data_version(self):
         self.db.add(Activity(activity_id="1", start_time=datetime(2026, 12, 1, 8, 0, 0)))
         job = SyncJob(job_id="sync-1", job_type="full", status="running", progress={"pct": 10})
@@ -271,10 +304,12 @@ class DataVersionTests(unittest.TestCase):
         self.db.commit()
         with patch.object(service, "compute_today_payload", return_value={"marker": "old"}), \
              patch("app.services.dashboard_snapshot_service.collect_versions", return_value={**VERSIONS, "data_version": "v2"}):
-            result = service.compute_and_store(date.today(), persist=False, versions={**VERSIONS, "data_version": "v1"})
-        self.assertEqual(result["marker"], "old")
+            with self.assertRaises(StaleResultError):
+                service.compute_and_store(date.today(), persist=False, versions={**VERSIONS, "data_version": "v1"})
         stored = service.matching(date.today(), "preview", "v1")
         self.assertIsNone(stored)
+        kept = service.matching(date.today(), "preview", "v2")
+        self.assertEqual(kept.payload["marker"], "new")
 
 
 class DurableAnalysisTests(unittest.TestCase):

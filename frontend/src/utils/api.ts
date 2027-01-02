@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { Activity } from '../types';
-import type { SyncJobStatusResponse, GarminSyncStatusResponse } from '../types/syncJob';
+import type { SyncJobStatusResponse, GarminSyncStatusResponse, LastSyncResponse, SyncLockResponse } from '../types/syncJob';
 
 // Bruk relativ URL slik at Next.js proxy (rewrite) sender til backend – unngår CORS
 export const BASE_URL = typeof window !== 'undefined' ? '' : (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000');
@@ -213,10 +213,9 @@ export const activitiesApi = {
   },
 
   // Training Readiness API
-  getTrainingReadiness: async (date?: string) => {
-    const timestamp = new Date().getTime();
-    const params = date ? `?target_date=${date}&_t=${timestamp}` : `?_t=${timestamp}`;
-    const response = await apiClient.get<ApiResponse<any>>(`/training-readiness${params}`);
+  getTrainingReadiness: async (date?: string, signal?: AbortSignal) => {
+    const params = date ? `?target_date=${date}` : '';
+    const response = await apiClient.get<ApiResponse<unknown>>(`/training-readiness${params}`, { signal });
     return response.data;
   },
 
@@ -251,18 +250,37 @@ const healthApi = {
   
   // Nye metrics basert på Garmy
   getBodyBattery: (date: string) => apiCall('get', `/health/body-battery/${date}`),
-  getBodyBatteryRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/body-battery/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getBodyBatteryRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/body-battery/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
   
   getSleep: (date: string) => apiCall('get', `/health/sleep/${date}`),
   getSleepRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
     apiCall('get', `/health/sleep/range?start_date=${startDate}&end_date=${endDate}`, { signal }),
   
-  getStressRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/stress/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getStressRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/stress/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
   
-  getHrvRange: (startDate: string, endDate: string) =>
-    apiCall('get', `/health/hrv/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000 }),
+  getHrvRange: (startDate: string, endDate: string, signal?: AbortSignal) =>
+    apiCall('get', `/health/hrv/range?start_date=${startDate}&end_date=${endDate}`, { timeout: 90000, signal }),
+  getHealthTimeline: (mode: string, date: string, timeZone: string, tracks: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ mode, date });
+    if (timeZone) params.set("timezone", timeZone);
+    if (tracks) params.set("tracks", tracks);
+    return apiCall('get', `/health/timeline?${params.toString()}`, { signal });
+  },
+  getGarminPersonalStatus: () => apiCall('get', '/garmin/personal/status'),
+  getGarminPersonalZones: () => apiCall('get', '/garmin/personal/zones'),
+  getGarminPersonalWeight: (startDate: string, endDate: string) =>
+    apiCall('get', `/garmin/personal/weight?start_date=${startDate}&end_date=${endDate}`),
+  getGarminPersonalWorkouts: (activityId: string) => apiCall('get', `/garmin/personal/workouts/${activityId}`),
+  getGarminPersonalSleepExtras: (date: string) => apiCall('get', `/garmin/personal/sleep-extras/${date}`),
+  compareGarminPersonal: (body: {
+    training_date: string;
+    rest_date: string;
+    overnight_date: string;
+    older_date?: string;
+    activity_id?: string;
+  }) => apiCall('post', '/garmin/personal/compare', { ...body, timeout: 60000 }),
 };
 
 export interface BodyBatteryByActivityResponse {
@@ -534,11 +552,11 @@ export const analyticsApi = {
 };
 
 export const analysisApi = {
-  getVo2MaxHistory: (startDate?: string, endDate?: string) => {
+  getVo2MaxHistory: (startDate?: string, endDate?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
-    return apiCall('get', `/analysis/vo2max/history?${params.toString()}`);
+    return apiCall('get', `/analysis/vo2max/history?${params.toString()}`, { signal });
   },
   
   getTrainingOverview: (days: number = 30) => 
@@ -551,15 +569,15 @@ export const analysisApi = {
   getBodyBatteryByActivity: (activityId: number): Promise<BodyBatteryByActivityResponse> => apiCall<BodyBatteryByActivityResponse>('get', `/analysis/body-battery/by-activity/${activityId}`),
   
   // Body Battery fra database
-  getBodyBatteryData: (startDate?: string, endDate?: string) => {
+  getBodyBatteryData: (startDate?: string, endDate?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
     const queryString = params.toString();
     const url = `/analysis/body-battery${queryString ? `?${queryString}` : ''}`;
-    return apiCall('get', url);
+    return apiCall('get', url, { signal });
   },
-  getBodyBatteryStatistics: () => apiCall('get', '/analysis/body-battery/statistics'),
+  getBodyBatteryStatistics: (signal?: AbortSignal) => apiCall('get', '/analysis/body-battery/statistics', { signal }),
   getFactorRelationships: async (params: {
     xMetric: string;
     yMetric: string;
@@ -611,9 +629,21 @@ export const syncApi = {
   syncNewActivities: () =>
     apiCall('post', '/sync/new-activities', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
 
+  /** Fersk søvn, HRV og Body Battery før dagsrådet. */
+  syncRecentHealth: () =>
+    apiCall<{ job_id: string }>('post', '/sync/health/recent', { timeout: SYNC_TRIGGER_TIMEOUT_MS }),
+
   /** Garmin credentials/tokens — pre-flight før synk. */
   getGarminSyncStatus: () =>
     apiCall<GarminSyncStatusResponse>('get', '/sync/garmin-status'),
+
+  /** Sist vellykkede synkronisering. Leser lokale lagrede tider, ingen Garmin-kall. */
+  getLastSync: () =>
+    apiCall<LastSyncResponse>('get', '/sync/last'),
+
+  /** Global synk-lås. Brukes for å vente på en jobb som allerede kjører. */
+  getSyncLock: () =>
+    apiCall<SyncLockResponse>('get', '/sync/lock'),
 
   /**
    * Full synkronisering for periode: aktivitet, FIT, helse, TE, HRV, Body Battery, beregninger (POST /sync/full-sync).
@@ -673,6 +703,9 @@ export const syncApi = {
 
   getDataQualityReadiness: () =>
     apiCall('get', '/data-quality/readiness', { timeout: 60000 }),
+
+  getAnalysisBasis: (params: Record<string, string>, signal?: AbortSignal) =>
+    apiCall('get', '/data-quality/analysis-basis', { params, timeout: 30000, signal }),
 
   getDataQualityDeviations: (params?: Record<string, string | number>) =>
     apiCall('get', '/data-quality/deviations', { params, timeout: 60000 }),
@@ -751,12 +784,24 @@ export const syncApi = {
 };
 
 export const api = {
+  getBackupStatus: () => apiCall<any>('get', '/backup/status'),
+  runBackup: () => apiCall<any>('post', '/backup/run', { timeout: 120000 }),
+  verifyBackup: (backupId: string) => apiCall<any>('post', '/backup/verify', { body: { backup_id: backupId }, timeout: 120000 }),
+  previewRestore: (backupId: string) => apiCall<any>('post', '/backup/restore/preview', { body: { backup_id: backupId } }),
+  getRecentChanges: (params?: { result_type?: string; result_id?: string }) =>
+    apiCall<{ rows: any[] }>('get', '/changes/recent', { params }),
   ...activitiesApi,
   ...healthApi,
   ...analysisApi,
   ...analyticsApi,
   ...syncApi,
-} as typeof activitiesApi & typeof healthApi & typeof analysisApi & typeof analyticsApi & typeof syncApi;
+} as typeof activitiesApi & typeof healthApi & typeof analysisApi & typeof analyticsApi & typeof syncApi & {
+  getBackupStatus: () => Promise<any>;
+  runBackup: () => Promise<any>;
+  verifyBackup: (backupId: string) => Promise<any>;
+  previewRestore: (backupId: string) => Promise<any>;
+  getRecentChanges: (params?: { result_type?: string; result_id?: string }) => Promise<{ rows: any[] }>;
+};
 
 export const errorHandler = (error: any) => {
   if (error.response) {

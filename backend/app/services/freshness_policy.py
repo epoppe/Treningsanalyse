@@ -12,6 +12,10 @@ POLICY = {
     "critical_speed": {"fresh_days": 21, "aging_days": 45, "stale_days": 90, "usable_stale": ["fallback"]},
     "weather": {"fresh_days": 1, "aging_days": 2, "stale_days": 3, "usable_stale": []},
     "hrv_baseline": {"fresh_days": 7, "aging_days": 14, "stale_days": 30, "usable_stale": ["context"]},
+    "last_sleep": {"fresh_days": 0, "aging_days": 2, "stale_days": 7, "usable_stale": ["context"]},
+    "last_hrv": {"fresh_days": 0, "aging_days": 2, "stale_days": 7, "usable_stale": ["context"]},
+    "last_rhr": {"fresh_days": 0, "aging_days": 2, "stale_days": 7, "usable_stale": ["context"]},
+    "body_battery": {"fresh_days": 0, "aging_days": 2, "stale_days": 7, "usable_stale": ["context"]},
     "calibration_snapshot": {"fresh_days": 14, "aging_days": 30, "stale_days": 60, "usable_stale": ["fallback"]},
 }
 

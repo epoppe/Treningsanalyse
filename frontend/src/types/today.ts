@@ -138,9 +138,50 @@ export interface AthleteStatePayload {
 
 export interface PlannedSession {
   day_offset?: number;
+  date?: string;
+  weekday?: number;
   type?: string;
   duration_min?: number | number[];
   purpose?: string;
+}
+
+export interface MorningHealthBasis {
+  ready?: boolean;
+  needs_sync?: boolean;
+  missing?: string[];
+  labels?: string[];
+  sleep_score?: number | null;
+  sleep_duration_hours?: number | null;
+  hrv_rmssd?: number | null;
+  hrv_baseline_low?: number | null;
+  hrv_baseline_high?: number | null;
+  body_battery?: number | null;
+  body_battery_wake?: number | null;
+  body_battery_latest?: number | null;
+  body_battery_change?: number | null;
+  resting_hr?: number | null;
+}
+
+export interface DayCheckPayload {
+  check_date?: string | null;
+  recorded_at?: string | null;
+  surplus?: number | null;
+  legs?: string | null;
+  pain?: number | null;
+  illness?: boolean | null;
+  available_minutes?: number | null;
+  source?: string;
+}
+
+export interface AdviceSignal {
+  factor?: string;
+  label?: string;
+  value?: number | string | null;
+  unit?: string | null;
+  source?: string | null;
+  role?: string | null;
+  note?: string | null;
+  measured_at?: string | null;
 }
 
 export interface TodayDashboardPayload {
@@ -150,7 +191,10 @@ export interface TodayDashboardPayload {
   job_id?: string | null;
   last_successful_at?: string | null;
   data_version?: string;
+  result_data_version?: string;
+  result_as_of?: string;
   data_quality_overview?: DataQualityOverview;
+  health_basis?: MorningHealthBasis;
   generated_at?: string;
   status?: string;
   persisted?: boolean;
@@ -171,6 +215,12 @@ export interface TodayDashboardPayload {
     confidence?: number;
     evidence_strength?: number;
     data_quality?: number;
+    assessment_at?: string | null;
+    advice_timing?: "before_training" | "after_training" | string | null;
+    trained_today?: { any?: boolean; hard?: boolean } | null;
+    day_check?: DayCheckPayload | null;
+    signals?: AdviceSignal[];
+    conditional_alternative?: { workout_type?: string | null; condition?: string | null } | null;
   };
   decision_explanation?: DecisionExplanation;
   why?: DecisionReason[];

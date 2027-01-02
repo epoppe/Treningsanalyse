@@ -45,14 +45,23 @@ from .steady_running_segment import SteadyRunningSegmentRecord, SteadyRunningSeg
 from .lactate_threshold_history import LactateThresholdHistory
 from .session_type_review import SessionTypeReview
 from .garmin_health import GarminDailyWellness, GarminHealthTimeseries, GarminHistoryCheckpoint
+from .garmin_personal import (
+    GarminPersonalActivityWorkoutCheck,
+    GarminPersonalHrZone,
+    GarminPersonalSleepExtra,
+    GarminPersonalWeight,
+    GarminPersonalWorkout,
+)
 from .dashboard_snapshot import DashboardSnapshot
 from .analysis_result_snapshot import AnalysisResultSnapshot
+from .change_explanation import DataChangeCause, ResultChangeEvent
 from .data_repair import DataRepairAttempt, DataRepairCheckpoint, DataRepairJob
 from .coaching_v5 import (
     RecommendationRecord,
     TrainingPlan,
     TrainingPlanVersion,
     AthleteFeedback,
+    DailyCheck,
     RecommendationExecution,
     CalibrationSnapshot,
     TrainingAvailability,
@@ -110,10 +119,16 @@ __all__ = [
     'GarminHealthTimeseries',
     'GarminDailyWellness',
     'GarminHistoryCheckpoint',
+    'GarminPersonalHrZone',
+    'GarminPersonalWeight',
+    'GarminPersonalWorkout',
+    'GarminPersonalActivityWorkoutCheck',
+    'GarminPersonalSleepExtra',
     'RecommendationRecord',
     'TrainingPlan',
     'TrainingPlanVersion',
     'AthleteFeedback',
+    'DailyCheck',
     'RecommendationExecution',
     'CalibrationSnapshot',
     'TrainingAvailability',
@@ -132,6 +147,8 @@ __all__ = [
     'RecordIndexJob',
     'DashboardSnapshot',
     'AnalysisResultSnapshot',
+    'DataChangeCause',
+    'ResultChangeEvent',
     'DataRepairJob',
     'DataRepairCheckpoint',
     'DataRepairAttempt',

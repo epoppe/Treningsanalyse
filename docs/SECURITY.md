@@ -9,6 +9,8 @@ skal ikke være offentlig uten ekstra autentisering.
 |-------------|------|
 | Garmin e-post/passord | `GARMIN_EMAIL` / `GARMIN_PASSWORD` i `.env` |
 | Garmin tokens | `TOKEN_DIR` (gitignore) |
+| Personal API-nøkkel | `GARMIN_PERSONAL_API_KEY` eller `GARMIN_PERSONAL_API_KEY_FILE`, aldri frontend |
+| Personal API-token | `TOKEN_DIR/garmin_personal_token.json` (gitignore, modus 0600) |
 | Redis-passord | `REDIS_PASSWORD` (valgfritt) |
 | Frost / Telegram | `FROST_*` / `TELEGRAM_*` |
 

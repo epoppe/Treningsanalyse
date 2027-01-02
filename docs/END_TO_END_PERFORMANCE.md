@@ -91,7 +91,7 @@ Før batching på dagens dato: `recommend` 92362 ms, 633 SQL, 29 FIT.
 
 Etter aktivitetsbatch og gjenbruk av fersk `duration_curve` for dagens as-of: `recommend` 25735 ms, 637 SQL, 28 FIT. Critical power falt fra omtrent 62,5 s til 111,8 ms når snapshot kunne gjenbrukes. Gjenværende flaskehals den gangen var kalibrering/kontekst, omtrent 20 s.
 
-Historisk `GET /api/dashboard/today?target_date=2026-12-27` beregner fortsatt synkront, som på HEAD. Den kjøringen tok 119381 ms, 5439 SQL og 65 FIT. `NextBestWorkoutService.recommend` tok 85004 ms fordi historisk as-of ikke gjenbruker dagens lagrede varighetskurve. Mens denne synkrone kjøringen pågikk, var activities p95 804 ms over 20 kall. Vanlig I dag-navigasjon bruker ikke historisk `target_date`.
+På tidspunktet for oppgave 1 beregnet historisk `GET /api/dashboard/today?target_date=2026-12-27` fortsatt synkront. Den kjøringen tok 119381 ms, 5439 SQL og 65 FIT. `NextBestWorkoutService.recommend` tok 85004 ms fordi historisk as-of ikke gjenbrukte dagens lagrede varighetskurve. Mens den synkrone kjøringen pågikk, var activities p95 804 ms over 20 kall. Oppfølgingen under flytter historisk GET til samme bakgrunnskø.
 
 ### Migrering
 
@@ -104,13 +104,12 @@ Ny tabell `analysis_result_snapshots` via `c7d1e4a82b90`, revisjon fra `b4e7c19a
 - `npm run lint`: bare den eksisterende advarselen i `DevelopmentTimeline.tsx`.
 - `npm run build`: OK.
 
-Nye testfiler `backend/tests/test_page_read_performance.py` og `frontend/src/hooks/useTodayDashboard.test.ts` treffer lokale `.gitignore`-regler (`test_*.py`, `*.test.ts`). De finnes på disk og ble kjørt, men vises ikke i vanlig `git status`.
+`backend/tests/test_page_read_performance.py` og `frontend/src/hooks/useTodayDashboard.test.ts` er unntatt fra `.gitignore` og inngår i den inncommittede suiten.
 
 ### Kjente begrensninger etter oppgave 1
 
 - Kald coaching og kald utviklingsanalyse er fortsatt godt over 500 ms. Vanlig GET venter ikke på dem når lagret resultat mangler; da returneres ventende status.
-- Historisk `/api/dashboard/today?target_date=` beregner fortsatt i request-tråden.
-- `/api/dashboard/today/week` slår opp aktiv plan på mandagens `week_start`. Lagret plan med `week_start=2026-12-25` vises derfor som tom uke på I dag, mens Plan-siden finner samme plan. Dette oppslaget er uendret fra HEAD.
+- Historisk `/api/dashboard/today?target_date=` og ukeoppslaget er rettet i oppfølgingen under. Teksten over beskriver tilstanden rett etter oppgave 1.
 - Retry av coaching med gyldig snapshot for samme dataversjon starter ikke ny beregning.
 - Analysepolling laster fortsatt hele development-payloaden. Statusendepunktet starter ingen jobb.
 - `queue_wait_ms` logges fortsatt ofte som `null` i HTTP-middleware.
@@ -266,3 +265,83 @@ Målrettede 7B.15-tester og frontend-suiten passerte. Full backend-suite etter S
 - Løpsøkonomi henter fortsatt aktivitetsobjekter for valgt periode, ikke ferdige ukeaggregater.
 - Analysefiltre viser fortsatt interne koder som `running`.
 - CPU, minne og databaseventetid ble ikke samplet som egne p50/p95-serier i denne kjøringen.
+
+## Oppfølging etter oppgave 1 og 2
+
+Utgangspunkt: `bfc17ce8cb331ceac19845e53f5a9620522f7f05`. Rettelsene er committet som `f71af03f152b5077f124394d768a86ef7fa734bf`.
+
+Rettelser:
+
+- `READY` krever lagret resultat. Lagringsfeil blir eksplisitt feil. Oppryddingsfeil etter vellykket commit endrer ikke publiseringen.
+- Coaching-, analyse- og planjobber venter i kø. `COACHING_MAX_RUNNING=1` og `COACHING_MAX_PENDING=8` er separate grenser. Tester teller faktiske prosesser med spawn.
+- I dag og Plan bruker `TrainingPlanStore.get_plan_for_date()`. En plan gjelder fra sin `week_start` til søndag i samme kalenderuke.
+- Gamle analysefaner bygger URL med `URLSearchParams`. Periode i URL styrer søvn, HRV, stress, Body Battery og treningsbelastning.
+- Dataversjonen tar med stress, Body Battery, aktivitetspuls, klassifisering og algoritme-/modellversjon.
+- I dag viser forrige anbefaling ved `FAILED`/`TIMEOUT`, merket som tidligere resultat.
+- Historisk `GET /api/dashboard/today?target_date=` bruker samme bakgrunnskø.
+
+### Faktisk måling på denne VM-en
+
+Linux, `SKIP_GARMIN_INIT=true`, backend med `--reload`. SQLite hadde ingen aktiviteter og ingen søvnrader. Dette er ikke Windows-databasen med 2289 aktiviteter fra oppgave 1.
+
+Etter at today, historisk today, plan, development og highlights var forespurt, n=20:
+
+| Kall | p50 | p95 | Resultat |
+| --- | ---: | ---: | --- |
+| `/api/dashboard/today` | 7,0 ms | 7,5 ms | `READY`, `as_of=2026-12-28` |
+| `/api/dashboard/today?target_date=2026-12-27` | 7,0 ms | 7,3 ms | først `QUEUED`, deretter `READY`, `as_of=2026-12-27` |
+| `/api/dashboard/plan` | 7,1 ms | 7,5 ms | `STALE`, deretter lagret planstatus |
+| `/api/analysis/development?period=90d&multi_horizon=true&wait=false` | 7,3 ms | 7,7 ms | lagret eller ventende analyse |
+| `/api/activities?limit=20` | 3,6 ms | 6,8 ms | tom liste |
+| `/api/health/sleep/range` | 3,3 ms | 4,2 ms | tom liste |
+
+Historisk GET returnerte under 20 ms mens jobben sto i kø. Den ventet ikke 119 sekunder i forespørselen.
+
+### Tester i oppfølgingen
+
+- Backend: `test_followup_publish_queue`, `test_page_read_performance`, `test_dashboard_fast_path`, `test_plan_dashboard_api`, `test_dashboard_snapshot`, `test_analysis_workspace_api`, `test_coaching_singleflight`, `test_coaching_hardening`.
+- Frontend: 83 suiter, 452 tester, OK.
+- `npm run lint`: bare den eksisterende advarselen i `DevelopmentTimeline.tsx`.
+- `npx tsc --noEmit` og `npm run build`: OK.
+- `npm run test:guardrails`: 51 OK, 1 kjent feil i `test_no_asyncio_run_in_domain` som også feiler på utgangspunktet.
+
+## Oppgave 5 — lokal lesing og datatilgang (2026-12-28)
+
+Målt på samme VM og samme tomme SQLite-database, backend med `--reload`, `SKIP_GARMIN_INIT=true`. Tallene er syntetiske i den forstand at databasen ikke har brukerens treningshistorikk. Ingen Garmin-synk ble kjørt.
+
+Før endringen, n=8:
+
+| Kall | Status | p95 |
+| --- | ---: | ---: |
+| `/api/health/sleep/range` | 200 | 5,3 ms |
+| `/api/health/hrv/range` | 200 | 4,6 ms |
+| `/api/health/body-battery/range` | 200 | 1,2 ms |
+| `/api/analysis/body-battery` | 200 | 4,0 ms |
+| `/api/training-status` | 500 | 3,0 ms |
+| `/api/heart-rate` | 500 | 2,8 ms |
+| `/api/all` | 500 | 5,9 ms |
+| `/api/health/sleep/{dato}` | 500 | 1,3 ms |
+
+Body Battery-range svarte raskt fordi Garmin-klienten ikke var innlogget og returnerte tom liste. Det var likevel et live-kall, ikke en lokal lesing.
+
+Etter endringen, samme miljø, n=8:
+
+| Kall | Status | p95 |
+| --- | ---: | ---: |
+| `/api/health/sleep/range` | 200 | 5,2 ms |
+| `/api/health/hrv/range` | 200 | 5,5 ms |
+| `/api/health/body-battery/range` | 200 | 5,2 ms |
+| `/api/analysis/body-battery` | 200 | 4,4 ms |
+| `/api/training-status` | 200 | 5,8 ms |
+| `/api/heart-rate` | 200 | 7,1 ms |
+| `/api/all` | 200 | 6,2 ms |
+| `/api/health/sleep/{dato}` uten rad | 404 | 4,4 ms |
+
+Produksjonsbygget beholdt lazy lasting: `/analyse/form`, `/analyse/belastning`, `/analyse/restitusjon` og `/analyse/sammenhenger` hadde First Load JS 151 kB. Felles First Load JS var 89,5 kB.
+
+### Gjenstående begrensninger
+
+- Kald coaching kan fortsatt ta lang tid. Vanlig GET venter ikke på den.
+- Denne VM-en har tom aktivitets- og søvnhistorikk. Planregelen med lagret plan er dekket av tester, ikke av en lagret ukeplan i den lokale nettleserkjøringen.
+- `wait=true` venter fortsatt på bakgrunnsjobben, med kø og timeout.
+- Full historikkskanning unngås ved aggregater (`count`/`max`/`sum`), ikke ved en egen revisjonstabell.

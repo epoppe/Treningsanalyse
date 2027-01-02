@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
   EmptyState,
@@ -30,6 +30,8 @@ import {
 import { formatDateNb, formatDistance, formatDuration, formatHeartRate, formatPaceFromElapsed, isValidCustomPeriod } from "@/utils/displayFormat";
 import { statusLabel } from "@/utils/statusLabels";
 import { RecordQualityBadge } from "./RecordQualityBadge";
+import { ChangeExplanation, type ChangeExplanationPayload } from "@/components/changes/ChangeExplanation";
+import { api } from "@/utils/api";
 
 const TABS = [
   ["overview", "Oversikt"],
@@ -108,6 +110,12 @@ export function RecordsArchive() {
   const index = useRecordIndexStatus(true);
   const rebuild = useRebuildRecords();
   const override = useRecordOverride();
+  const [recordChange, setRecordChange] = useState<ChangeExplanationPayload | null>(null);
+  useEffect(() => {
+    api.getRecentChanges({ result_type: "record" }).then((payload) => {
+      setRecordChange((payload.rows || [])[0] || null);
+    }).catch(() => setRecordChange(null));
+  }, []);
 
   const favoriteRows = useMemo(() => {
     const favorites = new Set((overview.data?.favorite_distances_m || []).map((value: number) => Number(value)));
@@ -127,6 +135,7 @@ export function RecordsArchive() {
         title="Mine rekorder"
         description="Observerte prestasjoner med sporbar aktivitet og tidsintervall. Modelljusterte verdier holdes separat."
       />
+      <ChangeExplanation change={recordChange} />
 
       <FilterBar>
         {PERIODS.map(([id, label]) => (

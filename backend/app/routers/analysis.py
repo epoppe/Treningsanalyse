@@ -9,8 +9,7 @@ from ..database.models.sync_state import SyncState
 from ..services.analysis_service import AnalysisService
 from ..services.sleep_data_mapping import apply_sleep_data_to_row
 from ..storage import DataStorage
-from ..dependencies import get_analysis_service, get_db, get_data_storage, get_garmin_client
-from ..services.garmin_client import GarminClient
+from ..dependencies import get_analysis_service, get_db, get_data_storage
 import logging
 from ..database.models.activity import Activity
 from ..services.comparable_session_service import personal_baselines
@@ -960,22 +959,13 @@ def get_body_battery_for_activity(
 async def get_body_battery_data(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    storage: DataStorage = Depends(get_data_storage),
     db: Session = Depends(get_db)
 ):
     """Henter Body Battery-data for en tidsperiode fra databasen"""
     try:
         from ..services.body_battery_service import BodyBatteryService
-        from ..services.garmin_client import GarminClient
-        from ..config import settings
-        
-        # Initialiser Body Battery service
-        garmin_client = GarminClient(
-            email=settings.GARMIN_EMAIL,
-            password=settings.GARMIN_PASSWORD,
-            token_dir=settings.TOKEN_DIR
-        )
-        body_battery_service = BodyBatteryService(garmin_client)
+
+        body_battery_service = BodyBatteryService()
         
         # Bruk standard tidsperiode hvis ikke spesifisert
         if not start_date:
@@ -995,22 +985,13 @@ async def get_body_battery_data(
 
 @router.get("/body-battery/statistics")
 async def get_body_battery_statistics(
-    storage: DataStorage = Depends(get_data_storage),
     db: Session = Depends(get_db)
 ):
     """Henter statistikk for Body Battery-data"""
     try:
         from ..services.body_battery_service import BodyBatteryService
-        from ..services.garmin_client import GarminClient
-        from ..config import settings
-        
-        # Initialiser Body Battery service
-        garmin_client = GarminClient(
-            email=settings.GARMIN_EMAIL,
-            password=settings.GARMIN_PASSWORD,
-            token_dir=settings.TOKEN_DIR
-        )
-        body_battery_service = BodyBatteryService(garmin_client)
+
+        body_battery_service = BodyBatteryService()
         
         # Hent statistikk fra databasen
         result = body_battery_service.get_body_battery_statistics(db)

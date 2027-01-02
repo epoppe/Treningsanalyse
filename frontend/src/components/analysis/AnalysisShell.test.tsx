@@ -29,7 +29,7 @@ describe("AnalysisFiltersBar", () => {
   it("fjerner fritt datointervall når en fast periode velges", () => {
     search = "tab=utvikling&period=90d&from=2026-03-01&to=2026-04-15";
     render(<AnalysisFiltersBar />);
-    fireEvent.click(screen.getByRole("button", { name: "28d" }));
+    fireEvent.click(screen.getByRole("button", { name: "28 dager" }));
     const last = String(replace.mock.calls.at(-1)?.[0] || "");
     expect(last).toContain("period=28d");
     expect(last).not.toContain("from=");

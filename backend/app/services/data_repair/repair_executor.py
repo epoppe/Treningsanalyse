@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -81,7 +82,9 @@ async def execute(
     resume: bool = False,
 ) -> dict[str, Any]:
     start, end = resolve_window(params)
-    before = scan(db, params)
+    # Skanning, lokal gjenfinning, rekalkulering og validering er synkrone.
+    # De kjøres utenfor hendelsesløkken, slik at andre forespørsler kan fortsette.
+    before = await asyncio.to_thread(scan, db, params)
     progress = {
         "phase": "local_recovery",
         "examined_days": before["examined_days"],
@@ -97,6 +100,10 @@ async def execute(
     update_job(db, job_id, status="processing", started_at=datetime.utcnow(), progress=progress)
     started = datetime.utcnow()
     max_runtime = int(params.get("max_runtime_seconds") or DEFAULT_MAX_RUNTIME_SECONDS)
+    # En tidligere avbrutt jobb skal ikke stoppe en ny reparasjon.
+    if not resume:
+        dummy = type("Sync", (), {"db": db, "garmin_client": None})()
+        GarminHealthSyncService(dummy).clear_stop()
 
     def _timed_out() -> bool:
         return (datetime.utcnow() - started).total_seconds() > max_runtime
@@ -105,7 +112,8 @@ async def execute(
         update_job(db, job_id, status="cancelled", outcome="CANCELLED", finished_at=datetime.utcnow(), progress=progress)
         return {"outcome": "CANCELLED", "progress": progress, "garmin_calls": 0}
 
-    local = recover_training_effect_from_local_sources(
+    local = await asyncio.to_thread(
+        recover_training_effect_from_local_sources,
         db,
         data_dir=_data_dir(),
         start_date=start,
@@ -211,13 +219,13 @@ async def execute(
     if should_recalc and not _timed_out():
         progress["phase"] = "recalculate"
         update_job(db, job_id, progress=progress)
-        recalc = recalculate_derived(db, start, end, params.get("activity_ids"))
+        recalc = await asyncio.to_thread(recalculate_derived, db, start, end, params.get("activity_ids"))
         progress["calculated_values"] = recalc["tss_refreshed"]
         progress["stored_values"] = recalc["tss_refreshed"] + recalc["load_days_updated"]
         save_checkpoint(db, job_id, "recalculate", last_date=date.today(), status="completed", payload=recalc)
 
     invalidate_quality_cache()
-    after = validate(db, params, before)
+    after = await asyncio.to_thread(validate, db, params, before)
     progress["phase"] = "validate"
     progress["remaining_missing"] = after["after"]["missing_values"]
     changed_inputs = []
@@ -236,6 +244,9 @@ async def execute(
         "garmin_calls": progress["actual_garmin_requests"],
         "outcome": outcome_hint if outcome_hint != "COMPLETED" or progress["remaining_missing"] == 0 else "PARTIAL_SUCCESS",
     }
+    from .repair_service import summarize_repair_result
+
+    result["summary"] = summarize_repair_result(result)
     if garmin_result.get("status") == "failed":
         result["outcome"] = garmin_result.get("outcome") or "FAILED"
     elif garmin_result.get("status") == "stopped":
@@ -254,4 +265,17 @@ async def execute(
         result=result,
         finished_at=datetime.utcnow(),
     )
+    if status == "completed":
+        try:
+            from ..change_hooks import record_repair
+
+            params = {}
+            job = get_job(db, job_id)
+            if job is not None and isinstance(job.params, dict):
+                params = job.params
+            start = date.fromisoformat(params["start_date"]) if params.get("start_date") else None
+            end = date.fromisoformat(params["end_date"]) if params.get("end_date") else None
+            record_repair(db, job_id=job_id, start=start, end=end)
+        except Exception:
+            logger.exception("Kunne ikke registrere reparasjonsårsak")
     return result

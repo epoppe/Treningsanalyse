@@ -27,7 +27,11 @@ Datastatus og jobbstatus er adskilt. `NULL` er ikke automatisk en feil. Gyldig `
 - `GET /api/data-quality/repair/history`
 - `GET /api/data-quality/repair/results/{job_id}`
 
-Preview er skrivebeskyttet og gjør ingen Garmin-kall.
+Preview er skrivebeskyttet og gjør ingen Garmin-kall. Svaret inneholder `preview_fingerprint` og det bekreftede omfanget. `POST /api/data-quality/repair/start` med samme fingeravtrykk starter jobben bare hvis grunnlaget er uendret. Endret grunnlag gir 409. Samme aktive omfang gjenbruker jobben. Et annet omfang starter ikke en ny jobb mens en reparasjon pågår.
+
+Analysene leser `GET /api/data-quality/analysis-basis`. Lesingen er lokal, gjør ingen Garmin-kall og starter ikke reparasjon. Handlingene i analysen bruker valgt periode og de metrikkene som kan rette den oppgitte årsaken. Forhåndsvisningen fryses før start. Når jobben er ferdig, viser statusfeltet `summary` hva som ble gjenopprettet, hentet og beregnet, og hva som fortsatt mangler. Nedlasting alene regnes ikke som ferdig analyse. Ferdig reparasjon invaliderer helseserier, analyse og datagrunnlag for alle perioder, slik at en eldre reparert natt også oppdaterer historiske visninger.
+
+Søvn og HRV regnes som til stede først når både daglig aggregat og detaljserie finnes. Reparasjonen lagrer aggregatet fra samme Garmin-svar som detaljserien, slik at søvn- og HRV-grafen kan oppdateres. Tidsserien alene er ikke nok for de grafene. Manglende FIT- eller pulsserie på aktiviteter hentes ikke av denne reparasjonen.
 
 Etter ordinær synkronisering startes lokal reparasjon og, når synklåsen er ledig, målrettet Garmin-etterfylling med konservativt kallbudsjett. Planlagt vedlikehold kjører nattlig for 30 dager, ukentlig for 365 dager og lokal historikkontroll første søndag i måneden. Full historikk lastes ikke automatisk ned fra Garmin.
 

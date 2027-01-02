@@ -17,6 +17,7 @@ from ..database.models.coaching_v5 import (
     ShadowRecommendation,
     ValidationRun,
 )
+from ..database.models.body_battery import BodyBattery
 from ..database.models.sleep import HRV, RestingHeartRate, Sleep
 from ..database.models.sync_state import SyncState
 from .adaptive_threshold_service import AdaptiveThresholdService
@@ -210,13 +211,39 @@ class CoachingHealthService:
 
         sleep_row = (
             self.db.query(Sleep.sleep_date)
-            .filter(Sleep.sleep_date.isnot(None), Sleep.sleep_date <= day)
+            .filter(
+                Sleep.sleep_date.isnot(None),
+                Sleep.sleep_date <= day,
+                (Sleep.overall_score.isnot(None)) | (Sleep.sleep_score.isnot(None)),
+            )
             .order_by(Sleep.sleep_date.desc())
             .first()
         )
         sleep_day = sleep_row[0] if sleep_row else None
         out["last_sleep"] = self._freshness_entry(
             "last_sleep", day, sleep_day, SourceType.OBSERVED if sleep_day else SourceType.MISSING
+        )
+
+        hrv_row = (
+            self.db.query(HRV.measurement_date)
+            .filter(HRV.measurement_date.isnot(None), HRV.measurement_date <= day, HRV.rmssd.isnot(None))
+            .order_by(HRV.measurement_date.desc())
+            .first()
+        )
+        hrv_day = hrv_row[0] if hrv_row else None
+        out["last_hrv"] = self._freshness_entry(
+            "last_hrv", day, hrv_day, SourceType.OBSERVED if hrv_day else SourceType.MISSING
+        )
+
+        battery_row = (
+            self.db.query(BodyBattery.date)
+            .filter(BodyBattery.date.isnot(None), BodyBattery.date <= day)
+            .order_by(BodyBattery.date.desc())
+            .first()
+        )
+        battery_day = battery_row[0] if battery_row else None
+        out["body_battery"] = self._freshness_entry(
+            "body_battery", day, battery_day, SourceType.OBSERVED if battery_day else SourceType.MISSING
         )
 
         rhr_row = (

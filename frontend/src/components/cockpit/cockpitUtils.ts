@@ -49,6 +49,22 @@ export function phaseLabel(phase?: string | null): string {
   return PHASE_LABELS[phase] || phase.replace(/_/g, " ");
 }
 
+const WEEK_OBJECTIVE_LABELS: Record<string, string> = {
+  "restore and easy circulation only": "Restitusjon og bare lett sirkulasjon",
+  "aerobic volume within availability": "Aerob volum innenfor tilgjengelig tid",
+  "aerobic volume + spaced quality": "Aerob volum og kvalitetsøkter med mellomrom",
+  "race-specific work that fits the calendar": "Konkurransespesifikk trening som passer kalenderen",
+  "sharpen without stacking hard days": "Skjerping uten å stable harde dager",
+  "reduce load, keep race-pace reminders": "Reduser belastningen og behold påminnelser om konkurransetempo",
+  "keep aerobic volume + one quality session": "Behold aerob volum og én kvalitetsøkt",
+  "aerobic volume + one quality session": "Aerob volum og én kvalitetsøkt",
+};
+
+export function weekObjectiveLabel(objective?: string | null): string {
+  if (!objective) return "";
+  return WEEK_OBJECTIVE_LABELS[objective] || objective;
+}
+
 const REASON_LABELS_NB: Record<string, string> = {
   RECOVERY_LOW: "Restitusjon tilsier moderat belastning",
   RECOVERY_COST_HIGH: "Forventet restitusjonskostnad er høy",
@@ -59,7 +75,7 @@ const REASON_LABELS_NB: Record<string, string> = {
   GOAL_SPECIFICITY: "Tiltaket støtter nåværende treningsmål",
   HARD_SESSION_SPACING: "For kort tid siden forrige harde økt",
   FATIGUE_EXTREME: "Høy utmattelse — restitusjon prioriteres",
-  READINESS_REST: "Dagsformen tilsier hvile",
+  READINESS_REST: "Appens vurdering av dagsform ligger under hvilegrensen",
   ABSTAIN_LOW_EVIDENCE: "For svak evidens til entydig anbefaling",
   DEFAULT_AEROBIC: "Standard aerob vedlikehold",
   EASY_VOLUME_PRIORITY: "Rolig volum prioriteres",
@@ -78,6 +94,7 @@ const WORKOUT_LABELS: Record<string, string> = {
   race_pace: "Konkurransetempo",
   anaerobic: "Anaerob",
   race: "Konkurranse",
+  unknown: "Ukjent",
 };
 
 const TREND_LABELS: Record<string, string> = {
@@ -85,6 +102,11 @@ const TREND_LABELS: Record<string, string> = {
   stable: "Stabil",
   declining: "Synker",
   uncertain: "Usikker",
+  moderate: "Moderat",
+  elevated: "Forhøyet",
+  stable_within_noise: "Stabil innenfor vanlig variasjon",
+  low: "Lav",
+  high: "Høy",
 };
 
 export function reasonTextNb(reason: { code?: string; doc?: string }): string {
@@ -109,8 +131,9 @@ export function trendLabel(trend?: string | null): string {
 export function formatPaceRange(pace?: number | number[] | null): string | null {
   if (pace == null) return null;
   const toStr = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec % 60);
+    const totalSeconds = Math.round(sec);
+    const m = Math.floor(totalSeconds / 60);
+    const s = totalSeconds % 60;
     return `${m}:${String(s).padStart(2, "0")}/km`;
   };
   if (Array.isArray(pace)) {
@@ -151,10 +174,10 @@ export function evidenceBand(strength?: number | null): "strong" | "supported" |
 
 export function evidenceLabel(strength?: number | null): string {
   const labels = {
-    strong: "Sterk",
-    supported: "Støttet",
-    emerging: "Svak evidens",
-    insufficient: "Utilstrekkelig",
+    strong: "Flere lagrede signaler",
+    supported: "Noe støtte i lagrede data",
+    emerging: "Begrenset støtte",
+    insufficient: "Utilstrekkelig datagrunnlag",
   };
   return labels[evidenceBand(strength)];
 }

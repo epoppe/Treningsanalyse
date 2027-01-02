@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -11,6 +11,34 @@ from ..database.models.coaching_v5 import TrainingPlan, TrainingPlanVersion
 from ..schemas.coaching import WeeklyPlanSnapshotV1, dump_validated
 from .coaching_tx import finalize_write
 from .payload_hash import plan_payload_hash
+
+
+def plan_calendar_sunday(week_start: date) -> date:
+    monday = week_start - timedelta(days=week_start.weekday())
+    return monday + timedelta(days=6)
+
+
+def sessions_in_plan_window(week_start: date, sessions: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Behold økter fra planens startdato og ut kalenderuken den startet i.
+
+    day_offset er dager fra planens egen week_start, ikke fra mandag.
+    Økter etter søndag i samme kalenderuke hører ikke til denne planen.
+    """
+    sunday = plan_calendar_sunday(week_start)
+    kept: List[Dict[str, Any]] = []
+    for session in sessions or []:
+        try:
+            offset = int(session.get("day_offset") or 0)
+        except (TypeError, ValueError):
+            continue
+        day = week_start + timedelta(days=offset)
+        if day < week_start or day > sunday:
+            continue
+        item = dict(session)
+        item["date"] = day.isoformat()
+        item["weekday"] = day.weekday()
+        kept.append(item)
+    return kept
 
 
 class TrainingPlanStore:
@@ -132,6 +160,27 @@ class TrainingPlanStore:
         if week_start is not None:
             query = query.filter(TrainingPlan.week_start == week_start)
         plan = query.order_by(TrainingPlan.created_at.desc(), TrainingPlan.id.desc()).first()
+        return self._to_dict(plan) if plan else None
+
+    def get_plan_for_date(self, day: date) -> Optional[Dict[str, Any]]:
+        """Planen som gjelder for en dato.
+
+        En aktiv plan gjelder fra sin egen week_start og ut den kalenderuken
+        (mandag–søndag) som week_start ligger i. Planer fra andre uker brukes ikke.
+        """
+        monday = day - timedelta(days=day.weekday())
+        sunday = monday + timedelta(days=6)
+        plan = (
+            self.db.query(TrainingPlan)
+            .filter(
+                TrainingPlan.is_active.is_(True),
+                TrainingPlan.week_start >= monday,
+                TrainingPlan.week_start <= day,
+                TrainingPlan.week_start <= sunday,
+            )
+            .order_by(TrainingPlan.created_at.desc(), TrainingPlan.id.desc())
+            .first()
+        )
         return self._to_dict(plan) if plan else None
 
     def get_plan(self, plan_id: int) -> Optional[Dict[str, Any]]:

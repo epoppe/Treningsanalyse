@@ -534,6 +534,10 @@ def rebuild_history(
         history_query = history_query.filter(RecordHistory.record_definition_id.in_(definition_ids))
         achievement_query = achievement_query.filter(RecordAchievement.record_definition_id.in_(definition_ids))
         candidate_query = candidate_query.filter(RecordCandidate.record_definition_id.in_(definition_ids))
+    previous_best = {
+        row.record_definition_id: row.metric_value
+        for row in history_query.order_by(RecordHistory.id.asc()).all()
+    }
     previous_achievements = {
         row.event_key: {
             "historical": row.historical,
@@ -595,6 +599,38 @@ def rebuild_history(
             if gap is not None and gap <= 0.02:
                 _add_achievement(db, candidate, definition, "NEAR_RECORD", event_historical, None)
     _rebuild_milestones(db, historical=historical, definition_ids=definition_ids, trigger_activity_id=trigger_activity_id)
+    try:
+        from ..change_explanation_service import publish_change
+
+        detected = datetime.utcnow()
+        for definition_id, metric_value in best.items():
+            previous_value = previous_best.get(definition_id)
+            if previous_value is None or metric_value == previous_value:
+                continue
+            history_row = (
+                db.query(RecordHistory)
+                .filter(RecordHistory.record_definition_id == definition_id)
+                .order_by(RecordHistory.id.desc())
+                .first()
+            )
+            achieved = None if history_row is None else history_row.achieved_date
+            publish_change(
+                db,
+                result_type="record",
+                result_id=definition_id,
+                idempotency_key=f"record:{definition_id}:{previous_value}:{metric_value}:{achieved}",
+                previous_version=str(previous_value),
+                new_version=str(metric_value),
+                previous_value=previous_value,
+                new_value=metric_value,
+                unit="record",
+                achieved_at=achieved,
+                detected_at=detected,
+                historical_record=bool(historical or (achieved is not None and achieved < date.today())),
+                calculated_at=detected,
+            )
+    except Exception:
+        pass
     db.info.pop("record_previous_achievements", None)
     if commit:
         db.commit()

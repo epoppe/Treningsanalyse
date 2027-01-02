@@ -382,8 +382,13 @@ class AdaptiveCoachingV5Tests(unittest.TestCase):
                     with patch.object(self.ppap, "get_tsb", return_value=4.0):
                         with patch.object(self.ppap, "get_hrv_delta_pct", return_value=None):
                             missing = service.recommend(date(2026, 5, 28), engine="cascade")
-        self.assertEqual(missing["decision_status"], "abstain")
-        self.assertEqual(len(missing["safe_alternatives"]), 2)
+        self.assertNotEqual(missing["workout_type"], "rest")
+        self.assertLessEqual(len(missing["safe_alternatives"]), 1)
+        self.assertLessEqual(missing["evidence_strength"], 0.7)
+        self.assertTrue(any(
+            item.get("factor") == "hrv_delta_pct" and item.get("effect") == "missing_not_rest"
+            for item in missing.get("decision_trace") or []
+        ))
 
         with patch.object(service, "_decision_status", wraps=service._decision_status):
             degraded = NextBestWorkoutService._decision_status(
@@ -395,7 +400,7 @@ class AdaptiveCoachingV5Tests(unittest.TestCase):
                 "degraded",
             )
         self.assertEqual(degraded[0], "abstain")
-        self.assertEqual(len(degraded[1]), 2)
+        self.assertLessEqual(len(degraded[1]), 1)
 
         tied = NextBestWorkoutService._decision_status(
             {"hrv_delta_pct": 1.0, "readiness": 70, "musculoskeletal": {}},

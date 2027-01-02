@@ -39,6 +39,15 @@ class FakeClock implements ReplayClock {
 }
 
 describe("replay math", () => {
+  it("does not mark a sample without coordinates as a known GPS position", () => {
+    const samples = prepareSamples([
+      sample(0, 0, null, null),
+      sample(60, 100, null, null),
+    ]);
+    expect(pointAtTime(samples, 0)?.gpsKnown).toBe(false);
+    expect(pointAtTime(samples, 30)?.gpsKnown).toBe(false);
+  });
+
   it("matches test A for distance and time gaps", () => {
     const a = constantRunner(10000, 3000);
     const b = constantRunner(10000, 2880);

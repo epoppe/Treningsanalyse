@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import { ChartHoverGuide, useChartHover } from "@/components/charts/ChartHoverLabel";
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip } from "recharts";
 import {
   CHART_GRID,
@@ -54,13 +55,16 @@ function DayTooltip({ day, metrics }: { day?: TrainingStressDailyPoint; metrics:
 }
 
 function DailyChart({ data, metrics, showZeroLine = false }: ChartProps & { metrics: Metric[]; showZeroLine?: boolean }) {
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
+  const hoverDay = hoverKey ? data.find((day) => day.date === hoverKey) : undefined;
   // Enkeltstående dager mellom to hull er usynlige med bare linjer.
   const isolated = data.some((day, index) => day.tss != null
     && data[index - 1]?.tss == null && data[index + 1]?.tss == null);
   const dot = data.length <= 45 || isolated ? { r: data.length > 365 ? 1 : 2 } : false;
   return (
+    <div className="h-full" onMouseLeave={clearHover}>
     <ResponsiveContainer width="100%" height="100%">
-      <LineChart data={data} margin={CHART_MARGIN.compact} accessibilityLayer>
+      <LineChart data={data} margin={CHART_MARGIN.compact} accessibilityLayer onMouseMove={onMouseMove}>
         <CartesianGrid {...CHART_GRID} vertical={false} />
         <ThemedXAxis
           dataKey="date"
@@ -105,8 +109,24 @@ function DailyChart({ data, metrics, showZeroLine = false }: ChartProps & { metr
             />
           );
         })}
+        <ChartHoverGuide
+          hoverKey={hoverKey}
+          plotLeft={CHART_MARGIN.compact.left + 36}
+          lines={hoverDay ? [
+            { text: formatChartAxisDate(hoverDay.date, "dayMonth"), color: "#0f172a" },
+            ...metrics.flatMap((metric) => {
+              const value = hoverDay[metric];
+              if (value == null) return [];
+              return [{
+                text: `${labels[metric]}: ${formatChartNumber(value, metric === "tss" ? 0 : 1)}`,
+                color: LEGACY_SERIES_COLORS[metric],
+              }];
+            }),
+          ] : []}
+        />
       </LineChart>
     </ResponsiveContainer>
+    </div>
   );
 }
 
@@ -115,7 +135,7 @@ export const TrainingLoadChart = memo(function TrainingLoadChart({ data }: Chart
     <ChartShell
       title="Treningsbelastning over tid"
       subtitle="CTL og ATL er vektede snitt av daglig TSS over henholdsvis 42 og 7 dager. De nyeste dagene teller mest."
-      heightClassName="h-[260px] md:h-[360px]"
+      heightClassName="h-[360px]"
     >
       <DailyChart data={data} metrics={["tss", "ctl", "atl"]} />
     </ChartShell>
@@ -127,7 +147,7 @@ export const TrainingFormChart = memo(function TrainingFormChart({ data }: Chart
     <ChartShell
       title="Belastningsbalanse over tid"
       subtitle="Når balansen er negativ, er den kortsiktige belastningen høyere enn den langsiktige."
-      heightClassName="h-[240px] md:h-[320px]"
+      heightClassName="h-[320px]"
     >
       <DailyChart data={data} metrics={["form"]} showZeroLine />
     </ChartShell>

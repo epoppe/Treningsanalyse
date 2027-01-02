@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..database.models.garmin_health import GarminDailyWellness, GarminHistoryCheckpoint
 from ..database.models.health_data_missing import HealthDataMissing
+from ..database.models.sleep import HRV, Sleep
 from ..database.models.sync_state import SyncState
 from .garmin_auth import GarminRateLimitError, GarminReauthRequiredError
 from .garmin_health_normalizers import (
@@ -32,6 +33,8 @@ from .garmin_health_store import (
     upsert_timeseries,
 )
 from .health_data_missing_helpers import clear_health_data_missing
+from .hrv_fetch import upsert_hrv_to_db
+from .sleep_data_mapping import apply_sleep_data_to_row
 from .stress_detail_series import payload_needs_backfill
 from .training_effect_backfill import recover_training_effect_from_local_sources
 
@@ -244,8 +247,46 @@ class GarminHealthSyncService:
                 self.db.add(row)
         return "DATA_AVAILABLE" if stored or series else "NO_DATA"
 
+    def _store_hrv_aggregate(self, day: date, payload: dict[str, Any]) -> bool:
+        from .garmin_client import GarminClient
+
+        summary = payload.get("hrvSummary") or payload.get("hrv_summary")
+        mapped = GarminClient._map_hrv_summary(summary if isinstance(summary, dict) else None)
+        if not mapped:
+            return False
+        return upsert_hrv_to_db(self.db, day, mapped) is not None
+
+    def _store_sleep_aggregate(self, day: date, payload: dict[str, Any]) -> bool:
+        summary = payload.get("dailySleepDTO") or payload.get("summary") or payload
+        if not isinstance(summary, dict):
+            return False
+
+        def minutes(key_a: str, key_b: str):
+            value = summary.get(key_a, summary.get(key_b))
+            return (value / 60.0) if isinstance(value, (int, float)) else None
+
+        mapped = {
+            "sleep_time": minutes("sleepTimeSeconds", "totalSleepSeconds"),
+            "total_sleep": minutes("sleepTimeSeconds", "totalSleepSeconds"),
+            "deep_sleep": minutes("deepSleepSeconds", "deep_sleep_seconds"),
+            "light_sleep": minutes("lightSleepSeconds", "light_sleep_seconds"),
+            "rem_sleep": minutes("remSleepSeconds", "rem_sleep_seconds"),
+            "awake_time": minutes("awakeSleepSeconds", "awakeSeconds"),
+            "sleep_score": summary.get("sleepScore") or summary.get("sleep_score"),
+        }
+        if mapped["sleep_time"] is None and mapped["deep_sleep"] is None:
+            return False
+        row = self.db.query(Sleep).filter(Sleep.sleep_date == day).first()
+        if row is None:
+            row = Sleep(sleep_date=day)
+            self.db.add(row)
+        apply_sleep_data_to_row(row, mapped)
+        clear_health_data_missing(self.db, "sleep", day)
+        return True
+
     async def _sync_hrv(self, day: date, day_dt: datetime, complete_existing: bool) -> str:
-        if not complete_existing and timeseries_exists(self.db, day, "hrv_night"):
+        aggregate = self.db.query(HRV.id).filter(HRV.measurement_date == day).first()
+        if not complete_existing and timeseries_exists(self.db, day, "hrv_night") and aggregate is not None:
             self._cache_hits += 1
             return "DATA_AVAILABLE"
         payload = await self._garmin_call(lambda: self.garmin.get_hrv_raw(day_dt))
@@ -253,10 +294,12 @@ class GarminHealthSyncService:
             return "NO_DATA"
         series = normalize_hrv_night(day.isoformat(), payload)
         stored = upsert_timeseries(self.db, series)
-        return "DATA_AVAILABLE" if stored else "NO_DATA"
+        aggregate_stored = self._store_hrv_aggregate(day, payload)
+        return "DATA_AVAILABLE" if stored or aggregate_stored else "NO_DATA"
 
     async def _sync_sleep(self, day: date, day_dt: datetime, complete_existing: bool) -> tuple[Optional[dict[str, Any]], str]:
-        if not complete_existing and timeseries_exists(self.db, day, "sleep_timeline"):
+        aggregate = self.db.query(Sleep.id).filter(Sleep.sleep_date == day).first()
+        if not complete_existing and timeseries_exists(self.db, day, "sleep_timeline") and aggregate is not None:
             self._cache_hits += 1
             return None, "DATA_AVAILABLE"
         payload = await self._garmin_call(lambda: self.garmin.get_sleep_data_raw(day_dt))
@@ -266,7 +309,8 @@ class GarminHealthSyncService:
         stored = upsert_timeseries(self.db, series)
         if stored:
             replace_sleep_stages(self.db, day, series)
-        return payload, "DATA_AVAILABLE" if stored else "NO_DATA"
+        aggregate_stored = self._store_sleep_aggregate(day, payload)
+        return payload, "DATA_AVAILABLE" if stored or aggregate_stored else "NO_DATA"
 
     async def _sync_respiration(
         self,
@@ -382,7 +426,8 @@ class GarminHealthSyncService:
         return "DATA_AVAILABLE"
 
     def estimate_garmin_calls(self, metric_types: list[str], start: date, end: date, missing_only: bool) -> int:
-        days = max(0, (end - start).days + 1)
+        health_start = max(start, date(2021, 1, 1))
+        days = max(0, (end - health_start).days + 1) if health_start <= end else 0
         calls = 0
         selected = set(normalize_metric_types(metric_types))
         if "heart_rate_day" in selected:
@@ -558,7 +603,9 @@ class GarminHealthSyncService:
             return report
 
         health_selected = set(selected) & set(HEALTH_METRIC_TYPES)
-        days = _daterange(start, end) if start <= end and health_selected else []
+        # Helsedata har ingen kilde før 2021. Aktivitetsvinduet beholder sin egen start.
+        health_start = max(start, date(2021, 1, 1))
+        days = _daterange(health_start, end) if health_start <= end and health_selected else []
         updated_dates: set[date] = set()
         available_dates: set[date] = set()
         stopped = False
@@ -754,12 +801,20 @@ class GarminHealthSyncService:
         )
         if missing_only:
             query = query.filter(self._activity_needs_metrics_clause(selected))
+        # SQLite-cursoren tåler ikke commit midt i yield_per. Hent id-ene først.
+        activity_ids = [
+            row[0]
+            for row in query.with_entities(Activity.activity_id).order_by(Activity.start_time.desc()).all()
+        ]
         examined = changed = aerobic_updated = anaerobic_updated = epoc_updated = load_updated = 0
         unavailable = failed = 0
         stopped_reason = None
         status = "completed"
         outcome = "COMPLETED"
-        for activity in query.order_by(Activity.start_time.desc()).yield_per(DEFAULT_ACTIVITY_BATCH):
+        for activity_id in activity_ids:
+            activity = self.db.query(Activity).filter(Activity.activity_id == activity_id).one_or_none()
+            if activity is None:
+                continue
             if self.stop_requested():
                 stopped_reason = "user_stop"
                 status = "stopped"

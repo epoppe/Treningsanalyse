@@ -13,10 +13,10 @@ Treningsanalyse.exe (Electron)
   └── BrowserWindow → frontend
 ```
 
-Mutable data lives under Electron `app.getPath('userData')` (typically `%LOCALAPPDATA%\Treningsanalyse\` or `%APPDATA%\treningsanalyse-desktop\`):
+Mutable data lives under Electron `app.getPath('userData')` (typically `%LOCALAPPDATA%\Treningsanalyse\` or `%APPDATA%\treningsanalyse-desktop\`). If a local backend already has `data/treningsanalyse.db`, the packaged app points at that database and reads secrets from the matching `.env` instead of creating a fresh AppData copy:
 
 ```text
-<userData>/
+<userData>/                         # fallback when no local backend DB exists
   data/treningsanalyse.db
   tokens/
   fit/
@@ -24,6 +24,12 @@ Mutable data lives under Electron `app.getPath('userData')` (typically `%LOCALAP
   logs/
   backups/
   exports/
+  config/.env
+
+<local-backend>/                    # preferred when data/treningsanalyse.db exists
+  .env
+  data/treningsanalyse.db
+  tokens/
 ```
 
 `Program Files\Treningsanalyse\resources\` is **read-only**. `app.config` does not mkdir at import time; directories are created only after Settings resolves `TRAININGSANALYSE_DATA_DIR`.
@@ -61,6 +67,17 @@ Synk mot Garmin krever enten:
 2. **Eller** kopier `tokens/garmin_tokens.json` (eller legacy `oauth2_token.json`) fra tidligere installasjon til AppData `tokens/`.
 
 Uten dette returnerer «Synk nye» en tydelig feilmelding (HTTP 422), ikke en generisk 500.
+
+## Existing local database and `.env`
+
+On startup the desktop app looks for an existing local database in this order:
+
+1. `TRAININGSANALYSE_DATA_DIR` / `TRAININGSANALYSE_LOCAL_BACKEND`
+2. Pointer file in AppData `config/local-backend.path`
+3. `%USERPROFILE%\AI_Projects\Treningsanalyse\Treningsanalyse\backend` when `data/treningsanalyse.db` is present
+4. AppData (`%APPDATA%\treningsanalyse-desktop\`)
+
+When the local backend is used, the app reads `backend/.env` and `backend/tokens/` in place. Secrets are never bundled in the installer.
 
 ## Import existing database
 

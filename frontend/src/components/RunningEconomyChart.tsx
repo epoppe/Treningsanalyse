@@ -3,6 +3,7 @@
 import {
   LineChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
 import {
@@ -23,12 +24,20 @@ import { useState } from 'react';
 import { axisLabelProps } from '@/lib/chartFormatters';
 import { economyChartSummary } from '@/lib/runningEconomyChartSummary';
 import { getMetricDefinition, SERIES_LABELS } from '@/lib/metrics';
+import { ChartHoverLabel, useChartHover } from '@/components/charts/ChartHoverLabel';
 import {
   gradeAndTemperatureAdjustedEconomy,
   observedRunningEconomy,
 } from '@/lib/adjustedRunningEconomy';
 
 const economyDef = getMetricDefinition('runningEconomy');
+const ECONOMY_Y_AXIS_WIDTH = 56;
+const ECONOMY_MARGIN = { top: 8, right: 16, left: 8, bottom: 8 };
+
+function formatEconomyValue(value: number | null | undefined) {
+  if (value == null || !isFinite(value)) return 'mangler';
+  return new Intl.NumberFormat('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
 
 interface RunningEconomyChartProps {
   activities: Activity[];
@@ -78,6 +87,7 @@ export default function RunningEconomyChart({
   adjustment = 'observed',
 }: RunningEconomyChartProps) {
   const [showTrend, setShowTrend] = useState(true);
+  const { hoverKey, clearHover, onMouseMove } = useChartHover();
   const adjusted = adjustment === 'grade-temperature';
   const seriesName = adjusted ? 'Justert løpsøkonomi' : economyDef.displayName;
   const economyFor = (activity: Activity) =>
@@ -131,6 +141,7 @@ export default function RunningEconomyChart({
   if (timeFilter === '3m') {
     groupingTitle = '(per aktivitet)';
     chartData = runningActivities.map((a) => ({
+      hoverKey: String(a.activityId),
       date: format(parseISO(a.startTimeLocal), 'dd.MM.yy'),
       economy: economyFor(a),
       name: a.activityName,
@@ -177,6 +188,7 @@ export default function RunningEconomyChart({
           : null;
   
         return {
+          hoverKey: monthKey,
           date: format(monthStart, "MMM yy"),
           groupKey: monthKey,
           year: year,
@@ -216,6 +228,7 @@ export default function RunningEconomyChart({
           : null;
   
         return {
+          hoverKey: weekKey,
           date: format(weekStart, "dd.MM.yy"),
           groupKey: weekKey,
           year: year,
@@ -229,9 +242,10 @@ export default function RunningEconomyChart({
   const dataWithMovingAverage = calculateMovingAverage(chartData, movingAveragePeriod);
   const summary = economyChartSummary(dataWithMovingAverage);
   const formatSummary = (value: number | null | undefined) =>
-    value == null
-      ? '—'
-      : new Intl.NumberFormat('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+    value == null ? '—' : formatEconomyValue(value);
+  const hoverRow = hoverKey
+    ? dataWithMovingAverage.find((row) => row.hoverKey === hoverKey)
+    : undefined;
 
   const yAxisDomain = () => {
     const allValues = dataWithMovingAverage
@@ -278,17 +292,23 @@ export default function RunningEconomyChart({
           </span>
         </div>
       </LegacyInfoPanel>
-      <div className="h-[320px]">
+      <div className="h-[320px]" onMouseLeave={clearHover}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={dataWithMovingAverage}>
+        <LineChart
+          data={dataWithMovingAverage}
+          margin={ECONOMY_MARGIN}
+          onMouseMove={onMouseMove}
+        >
           <ThemedCartesianGrid vertical={false} />
-          <ThemedXAxis dataKey="date" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
+          <ThemedXAxis dataKey="hoverKey" interval={0} tick={<CustomAxisTick data={dataWithMovingAverage} />} />
           <ThemedYAxis
+            width={ECONOMY_Y_AXIS_WIDTH}
             label={axisLabelProps(economyDef.displayName)}
             domain={yAxisDomain()}
             tickFormatter={(tick) => tick.toFixed(2)}
           />
           <ThemedTooltip
+            cursor={{ stroke: '#0f172a', strokeWidth: 1 }}
             formatter={(value: any, name: any) => {
               const isTrend =
                 name === 'movingAverage' ||
@@ -296,22 +316,17 @@ export default function RunningEconomyChart({
                 String(name).includes('Trend');
               const formattedName = isTrend ? SERIES_LABELS.trend6m : seriesName;
               return [
-                typeof value === 'number'
-                  ? new Intl.NumberFormat('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
-                  : value,
+                typeof value === 'number' ? formatEconomyValue(value) : value,
                 formattedName,
               ];
             }}
-            labelFormatter={(label, payload) => {
-              if (
-                timeFilter === "3m" &&
-                payload &&
-                payload.length > 0 &&
-                payload[0].payload.name
-              ) {
-                return `${label}: ${payload[0].payload.name}`;
+            labelFormatter={(_label, payload) => {
+              const row = payload && payload.length > 0 ? payload[0].payload : null;
+              if (!row) return '';
+              if (timeFilter === '3m' && row.name) {
+                return `${row.date}: ${row.name}`;
               }
-              return `Dato: ${label}`;
+              return `Dato: ${row.date}`;
             }}
           />
           <ThemedLegend
@@ -327,6 +342,7 @@ export default function RunningEconomyChart({
             stroke={chartColor(0)}
             name={seriesName}
             connectNulls
+            activeDot={{ r: 4 }}
           />
           {showTrend && (
             <Line
@@ -337,8 +353,40 @@ export default function RunningEconomyChart({
               strokeWidth={2}
               dot={false}
               connectNulls
+              activeDot={{ r: 4 }}
             />
           )}
+          {hoverKey && hoverRow ? (
+            <ReferenceLine
+              x={hoverKey}
+              stroke="#0f172a"
+              strokeWidth={1}
+              ifOverflow="extendDomain"
+              label={
+                <ChartHoverLabel
+                  plotLeft={ECONOMY_MARGIN.left + ECONOMY_Y_AXIS_WIDTH}
+                  lines={[
+                    {
+                      text: timeFilter === '3m' && hoverRow.name
+                        ? `${hoverRow.date}: ${hoverRow.name}`
+                        : String(hoverRow.date),
+                      color: '#0f172a',
+                    },
+                    {
+                      text: `${seriesName}: ${formatEconomyValue(hoverRow.economy)}`,
+                      color: chartColor(0),
+                    },
+                    ...(showTrend
+                      ? [{
+                        text: `${SERIES_LABELS.trend6m}: ${formatEconomyValue(hoverRow.movingAverage)}`,
+                        color: LEGACY_SERIES_COLORS.movingAverage,
+                      }]
+                      : []),
+                  ]}
+                />
+              }
+            />
+          ) : null}
         </LineChart>
       </ResponsiveContainer>
       </div>

@@ -16,13 +16,15 @@ logger = logging.getLogger(__name__)
 
 
 class BodyBatteryService:
-    def __init__(self, garmin_client: GarminClient):
+    def __init__(self, garmin_client: Optional[GarminClient] = None):
         self.garmin_client = garmin_client
     
     async def sync_body_battery_data_to_database(self, db: Session, start_date: str, end_date: str) -> Dict[str, Any]:
         """
         Synkroniserer Body Battery-data fra Garmin til database
         """
+        if self.garmin_client is None:
+            raise RuntimeError("Body Battery-synk krever Garmin-klient")
         try:
             start_dt = datetime.strptime(start_date, '%Y-%m-%d').date()
             end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
