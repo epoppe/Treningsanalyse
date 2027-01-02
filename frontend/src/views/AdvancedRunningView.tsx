@@ -784,7 +784,7 @@ export default function AnalyticsPage() {
                     <Grid>
                       <div>
                         <MetricLabel>Critical Speed · siste 12 mnd</MetricLabel>
-                        <MetricValue>{formatNumber(criticalSpeed.critical_speed_mps, 3)} m/s</MetricValue>
+                        <MetricValue>{formatNumber(criticalSpeed.critical_speed_mps * 3.6, 1)} km/t</MetricValue>
                       </div>
                       <div>
                         <MetricLabel>Kritisk pace (CS) · siste 12 mnd</MetricLabel>

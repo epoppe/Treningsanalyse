@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..database.session import get_db
 from ..services.performance_history.service import PerformanceHistoryService
+from ..services.progress_at_hr_service import analyze_progress_at_hr
 
 router = APIRouter(tags=["performance-history"])
 
@@ -88,6 +89,16 @@ def performance_overview(
         preset, as_of, date_from, date_to, reference_from, reference_to,
         route_id, segment_id, target_hr, target_speed, None, activity_type, method, direction,
     ))
+
+
+@router.get("/performance/progress-at-hr")
+def performance_progress_at_hr(
+    target_hr: float = Query(140, ge=100, le=210),
+    as_of: Optional[str] = Query(None),
+    years: int = Query(10, ge=1, le=15),
+    db: Session = Depends(get_db),
+):
+    return analyze_progress_at_hr(db, target_hr=target_hr, as_of=_date(as_of), years=years)
 
 
 @router.get("/performance/fixed-hr")

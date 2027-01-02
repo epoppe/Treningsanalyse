@@ -29,6 +29,7 @@ import {
   usePerformanceEndpoint,
   type PerformanceFilters,
 } from "@/hooks/usePerformanceHistory";
+import ProgressAtHrPanel from "@/components/performance/ProgressAtHrPanel";
 
 const TABS = [
   ["overview", "Oversikt"],
@@ -236,6 +237,8 @@ function FormutviklingInner() {
           </>
         ) : null}
       </section>
+
+      <ProgressAtHrPanel asOf={filters.asOf} />
 
       {formBasisPeriod(filters) ? (
         <AnalysisBasisPanel analysis="form" startDate={formBasisPeriod(filters)?.start} endDate={formBasisPeriod(filters)?.end} />
